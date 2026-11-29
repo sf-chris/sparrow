@@ -157,7 +157,11 @@ variant: `scored` (no model), `flash`, `smart`, or `model=<id>@<effort>`. A judg
 model (`glm-5.3`, high effort) rates every pick 1–5 against the persona's written
 description, which the recommender never sees, and flags titles they have
 probably seen; it also scores variety, novelty, reasons and the persona
-sentence. Catalogue answers are cached beside `--out`, so reruns are cheap.
+sentence. A second judge call rates the shelves under the picks: each shelf's
+fit and whether its titles belong under its name, the titles on it that are
+wrong for the person, and the shelves' breadth (different sides of their
+taste, and at least one sensibly past it) and discovery. Catalogue answers are
+cached beside `--out`, so reruns are cheap.
 
 ```sh
 TMDB_API_KEY=... ZAI_API_KEY=... .venv/bin/python tests/evals/recommend_bench.py \

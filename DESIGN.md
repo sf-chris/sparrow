@@ -129,19 +129,28 @@ The SDK migration decision and remaining live evaluation are recorded in
 
 ### For you — the Recommender
 
-Find shows each person a set of picks before they type. Their taste is worked
-out from what they do (finished, still watching, sampled, abandoned, requested,
-followed, Seen it, Not for me), newer counting more, and grouped into strands
-so one interest never fills the set. Plumbing gathers and scores candidates and
-makes zero decisions about the final set; the Recommender agent, a tool loop
-on the smart model at low effort, reads the taste and the shortlist, explores
-where a strand is missing, and saves a varied set with a short, true reason
-for each and a sentence about their taste. Its tools refuse what it never
-inspected, what they already know, and sets padded with titles they have
-probably seen. New sets arrive on the person's schedule (daily after new
-activity, weekly, or off) and never cost a model call while nothing changed
-until a week has passed. Picks authorise nothing: the title page is where a
-person asks for something.
+Find shows each person a set of picks before they type, and shelves under
+them. Their taste is worked out from what they do (finished, still watching,
+sampled, abandoned, requested, followed) and what they say (Liked it / Didn't
+like it on a title, on a pick after Seen it, or in What did you think? for
+titles they watched lately; Not for me), newer counting more, and grouped into
+strands so one interest never fills the set. What someone says beats what
+watching suggests: a thumbs-down outweighs having watched it all. Plumbing
+gathers and scores candidates and builds candidate shelves (more like a
+favourite, a strand, a director, a language, new this year, already in
+Sparrow, and rows that reach past the usual: their themes in other genres,
+world cinema in their genres, hidden gems, popular this week); it makes zero
+decisions about what is shown. The Recommender agent, a tool loop on the smart
+model at low effort, reads the taste and the shortlist, explores where a
+strand is missing, and saves a varied set with a short, true reason for each,
+four to seven shelves in order with its own names for them, and a sentence
+about their taste. Its tools refuse what it never inspected, what they already
+know, sets padded with titles they have probably seen, shelf names that cite
+titles they haven't watched, and a page of shelves with nothing that broadens
+their taste. Each title shows once on the page. New sets arrive on the
+person's schedule (daily after new activity, weekly, or off) and never cost a
+model call while nothing changed until a week has passed. Picks authorise
+nothing: the title page is where a person asks for something.
 
 ### The Fetch Agent — one session per job
 

@@ -23,7 +23,8 @@ async function settle(page) {
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.locator('h1, dialog[open]').first().waitFor({ timeout: 20000 });
   await page.evaluate(() => document.fonts.ready);
-  await page.evaluate(() => Promise.all([...document.images].map(image => image.decode().catch(() => {}))));
+  // Covers on a shelf past the edge load only when scrolled to: wait a while, not for ever.
+  await page.evaluate(() => Promise.race([Promise.all([...document.images].map(image => image.decode().catch(() => {}))), new Promise(done => setTimeout(done, 5000))]));
   await page.waitForTimeout(500);
 }
 

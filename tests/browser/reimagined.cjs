@@ -37,10 +37,14 @@ fs.mkdirSync(out, { recursive: true });
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       await page.waitForTimeout(150);
       await page.evaluate(() => document.fonts.ready);
+      // Covers on a shelf past the edge load only when scrolled to: wait a while, not for ever.
       await page.evaluate(() =>
-        Promise.all(
-          [...document.images].map((image) => image.decode().catch(() => {})),
-        ),
+        Promise.race([
+          Promise.all(
+            [...document.images].map((image) => image.decode().catch(() => {})),
+          ),
+          new Promise((done) => setTimeout(done, 5000)),
+        ]),
       );
       const layout = await page.evaluate(() => ({
         overflow: document.documentElement.scrollWidth > innerWidth,
