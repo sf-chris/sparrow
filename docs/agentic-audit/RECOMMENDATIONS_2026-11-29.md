@@ -120,9 +120,9 @@ pick numbers compare with runs 1–8.
 | 14 | code only | 4.6 | 35 | 3.58 | 3.43 | 25% | 2.83 | 3.2 | 3.49 | 20% | – |
 | 14 | agent | 4.9 | 31 | 3.63 | 3.52 | 25% | 3.50 | 3.9 | 3.96 | 2% | 6.5¢ |
 
-**Judge noise on shelves.** Re-rating runs 11, 13 and 14 (the table's runs 11,
-12, 13 by their run directories 13, 14, 15) moved a run's mean shelf fit by
-0.1–0.16 and its misfit share by about 3 points. Run 14 re-rated: agent shelf
+**Judge noise on shelves.** Re-rating the same sets of runs 11, 12 and 13
+moved a run's mean shelf fit by 0.1–0.16 and its misfit share by about 3
+points. Run 14 re-rated: agent shelf
 fit 3.67, misfits 21%, broad fit 3.50, breadth 3.7, discovery 4.3; picks 3.98
 with 2% bad. Averaged over both ratings, the branch has picks at about 3.97 (2%
 bad) and shelves at about 3.65 fit, 23% misfits, 3.5 broad fit and 3.8 breadth.
