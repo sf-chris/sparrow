@@ -48,8 +48,8 @@ JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
         "picks": {"type": "array", "items": {"type": "object", "properties": {
-            "id": {"type": "string"}, "fit": {"type": "integer"}, "obvious": {"type": "boolean"},
-            "note": {"type": "string"}}, "required": ["id", "fit", "obvious"]}},
+            "n": {"type": "integer"}, "title": {"type": "string"}, "fit": {"type": "integer"},
+            "obvious": {"type": "boolean"}, "note": {"type": "string"}}, "required": ["n", "title", "fit", "obvious"]}},
         "diversity": {"type": "integer"},
         "novelty": {"type": "integer"},
         "reasons": {"type": "integer"},
@@ -62,7 +62,7 @@ JUDGE_SYSTEM = (
     "You are a demanding film and TV critic rating a recommendation set for one viewer. You get the viewer's "
     "description and history (ground truth about their taste) and a set of recommended titles with the reason "
     "shown for each. Rate honestly; most sets have weak picks.\n"
-    "For each pick: fit 1-5 (5 = this person would very likely love it; 3 = plausible but generic; 1 = wrong for "
+    "Rate every numbered pick once, in order, giving its number (n) and title. For each pick: fit 1-5 (5 = this person would very likely love it; 3 = plausible but generic; 1 = wrong for "
     "them, e.g. a children's film for a horror fan, or something they said they dislike), and obvious = true if "
     "they have almost certainly seen or heard of it already given their history (a direct sequel, the most famous "
     "title in their favourite genre). Note: one short phrase.\n"
@@ -174,11 +174,11 @@ async def judge(result: dict, persona: dict, catalog: Catalog, zai: str, model: 
     from backend.agents import glm_loop
 
     lines = []
-    for p in result["picks"]:
+    for n, p in enumerate(result["picks"], 1):
         t = catalog.cached_title(p["key"])
         kind = "series" if p["media_type"] == "tv" else "film"
         about = f"{', '.join(t.genres[:3])}. {t.overview[:220]}" if t else ""
-        lines.append(f"- id {p['key']}: {p['title']} ({p['year']}, {kind}). Shown reason: \"{p['reason']}\". {about}")
+        lines.append(f"{n}. {p['title']} ({p['year']}, {kind}). Shown reason: \"{p['reason']}\". {about}")
     history = "\n".join(f"- {what}: {name} ({year}, {'series' if kind == 'tv' else 'film'})"
                         + (f", {count} episodes" if kind == "tv" and count > 1 else "")
                         for kind, name, year, what, count, _ in persona["history"])
@@ -187,15 +187,26 @@ async def judge(result: dict, persona: dict, catalog: Catalog, zai: str, model: 
               f"Viewer: {persona['description']}\n\nHistory:\n{history}\n\n"
               f"Persona sentence shown to them: \"{result['persona_text'] or '(none)'}\"\n\n"
               f"Recommended set:\n" + "\n".join(lines))
-    for attempt in range(3):
+    count = len(result["picks"])
+    for attempt in range(4):
         try:
             answer, usage = await glm_loop.structured(zai, model, "high", JUDGE_SYSTEM, prompt, JUDGE_SCHEMA,
                                                       max_tokens=12000)
-            break
-        except glm_loop.GLMStatusError:
-            if attempt == 2:
+        except (glm_loop.GLMStatusError, ValueError):
+            if attempt == 3:
                 raise
             await asyncio.sleep(5 * (attempt + 1))
+            continue
+        # Exactly the picks shown, once each, by number.
+        rated = {}
+        for p in answer["picks"]:
+            if isinstance(p.get("n"), int) and 1 <= p["n"] <= count and p["n"] not in rated:
+                rated[p["n"]] = p
+        if len(rated) == count:
+            break
+        if attempt == 3:
+            raise ValueError(f"The judge rated {len(rated)} of {count} picks.")
+    answer["picks"] = [{**rated[n], "id": result["picks"][n - 1]["key"]} for n in range(1, count + 1)]
     fits = [max(1, min(5, int(p["fit"]))) for p in answer["picks"]]
     return {
         **answer, "mean_fit": round(statistics.mean(fits), 2) if fits else 0,
@@ -261,6 +272,7 @@ async def main():
     parser.add_argument("--no-judge", action="store_true")
     parser.add_argument("--max-dollars", type=float, default=3.0)
     parser.add_argument("--concurrency", type=int, default=3)
+    parser.add_argument("--rejudge", default="", help="re-judge a saved results.json into --out")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     tmdb, zai = keys_from(args.config)
@@ -272,6 +284,24 @@ async def main():
     data = json.loads(PERSONAS.read_text())
     chosen = set(filter(None, args.personas.split(",")))
     personas = {p["id"]: p for p in data["personas"] if not chosen or p["id"] in chosen}
+    if args.rejudge:
+        saved = json.loads(Path(args.rejudge).read_text())
+        saved = [r for r in saved if r["persona"] in personas and r["picks"]]
+
+        async def again(r):
+            r = {k: v for k, v in r.items() if k not in ("judge", "judge_error")}
+            try:
+                r["judge"] = await judge(r, personas[r["persona"]], catalog, zai, args.judge)
+            except Exception as exc:
+                r["judge_error"] = f"{type(exc).__name__}: {exc}"
+            return r
+
+        results = await asyncio.gather(*(again(r) for r in saved))
+        (out / "results.json").write_text(json.dumps(results, indent=2))
+        (out / "report.md").write_text(report(results, personas))
+        print(f"Re-judged {len(results)} sets into {out / 'report.md'}")
+        await catalog.close()
+        return
     variants = args.variants.split(",")
     now = time.time()
     signals = {pid: await signals_for(catalog, p, now) for pid, p in personas.items()}
