@@ -52,7 +52,7 @@ CADENCES = {"daily": DAY, "weekly": WEEK}
 PICKS = 12  # titles in a set
 RESERVES = 8  # scored titles kept to replace ones turned down
 SEEDS = 10  # favourites whose "more like this" lists are read
-DETAILS = 260  # most candidates whose full facts are fetched per run (picks and shelves)
+DETAILS = 320  # most candidates whose full facts are fetched per run (picks and shelves)
 EXPLORES = 2  # catalogue explorations the agent may make per run
 REFRESH_SPACING = 600  # seconds between asked-for refreshes
 CHECK_EVERY = 120
@@ -285,13 +285,16 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
     top = seeds[0][1] if seeds else 1.0
     jobs = []
 
-    async def similar(key, weight):
+    async def similar(key, weight, page=1):
         kind, number = split_key(key)
-        data = await catalog.get(f"/{kind}/{number}/recommendations", "recommendations", language="en-US", page=1)
-        for rank, result in enumerate((data.get("results") or [])[:20]):
-            pool.add(_listed(result, kind), weight / top * (1 - rank / 30), key, "similar")
+        data = await catalog.get(f"/{kind}/{number}/recommendations", "recommendations", language="en-US", page=page)
+        for rank, result in enumerate((data.get("results") or [])[:20], start=20 * (page - 1)):
+            pool.add(_listed(result, kind), weight / top * (1 - rank / 50), key, "similar")
 
     jobs += [similar(k, w) for k, w in seeds]
+    # A second page for the favourites: their More like shelves need room
+    # once the picks and anything below the person's standard come out.
+    jobs += [similar(k, w, 2) for k, w in seeds[:5]]
 
     # People: the strongest few, found through the titles they came from.
     ids = {}
@@ -425,9 +428,12 @@ def prerank(pool: Pool, taste: T.Taste, limit: int = DETAILS) -> list[str]:
         for seed in e["because"]:
             if seed in favourites:
                 groups["like:" + seed].append(e)
+    for key in groups:
+        if key.startswith("like:"):
+            groups[key] = groups[key][:24]  # a favourite's list gets more room than other sources
     keep: dict[str, dict] = {}
-    for entries in groups.values():
-        for e in entries[:14]:
+    for name, entries in groups.items():
+        for e in entries[:24 if name.startswith("like:") else 14]:
             keep.setdefault(e["key"], e)
     for e in ranked:
         if len(keep) >= limit:

@@ -55,6 +55,9 @@ def bayes(t: T.Title) -> float:
 
 
 MATURE = {"R", "NC-17", "TV-MA"}
+# American broadcast networks: case-of-the-week procedurals and sitcoms, a
+# different register from cable and streaming drama.
+BROADCAST = {"CBS", "NBC", "ABC", "FOX", "The CW", "UPN", "The WB"}
 FORMATS = ("Animation", "Documentary")  # genres that are really a kind of title
 
 
@@ -68,6 +71,7 @@ class Habits:
     never: set = field(default_factory=set)
     mature: bool = True
     foreign_series: bool = True
+    broadcast: bool = True  # series from the broadcast networks
 
 
 def habits(taste: T.Taste, titles: dict[str, T.Title]) -> Habits:
@@ -87,6 +91,10 @@ def habits(taste: T.Taste, titles: dict[str, T.Title]) -> Habits:
     rated = share(lambda t: bool(t.certification))
     out.mature = rated < 0.3 or share(lambda t: t.certification in MATURE) >= 0.2 * rated
     out.foreign_series = share(lambda t: t.language not in ("en", "")) >= 0.1
+    series = [(t, w) for t, w in liked if t.media_type == "tv" and t.networks]
+    if len(series) >= 3:
+        on_air = sum(w for t, w in series if set(t.networks) & BROADCAST) / (sum(w for _, w in series) or 1.0)
+        out.broadcast = on_air >= 0.15
     return out
 
 
@@ -105,6 +113,8 @@ def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool
             return False
         if not ways.mature and t.certification in MATURE:
             return False
+        if not ways.broadcast and t.media_type == "tv" and set(t.networks) & BROADCAST:
+            return False
     if set(t.genres) & T.FAMILY_GENRES and taste.kids_share < 0.1:
         return False
     if taste.kids_share >= 0.3 and t.certification not in KID_SAFE \
@@ -114,7 +124,12 @@ def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool
     themes, _ = T.facet_fit(T._values(t, "keywords"), taste.avoid.get("keywords", {}))
     if avoided >= 0.5 or themes >= 0.6:
         return False
-    return bayes(t) >= min(6.4, taste.rating - 1.0)
+    # Near the standard of what they watch: weepies for an arthouse viewer or
+    # procedural filler for a prestige one rate a little lower. Series have
+    # fewer votes, so their ratings sit nearer the middle: a lower bar.
+    if t.media_type == "tv":
+        return bayes(t) >= max(6.0, min(7.0, taste.rating - 0.9))
+    return bayes(t) >= max(6.0, min(7.4, taste.rating - 0.7))
 
 
 def fill(candidates: Iterable[T.Scored], kinds: str, per_maker: Optional[int] = 2, limit: int = KEEP) -> list:
