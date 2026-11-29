@@ -101,7 +101,7 @@ ROLES: dict[str, Role] = {
     "recommender": Role(
         "recommender", "smart", "Recommender: chooses a person's For you set from their taste and a scored shortlist; no acquisition authority",
         # The smart model at low effort: in the persona benchmark it chose
-        # better and wrote truer reasons than the cheap one, for about 2¢ a set
+        # better and made fewer wrong picks than the cheap one, for about 2–3¢ a set
         # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). The allowance is
         # per person per day (its budget scope carries the date); each call
         # reserves three worst cases, so it sits well above what a set costs.
