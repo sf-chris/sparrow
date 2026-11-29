@@ -105,7 +105,10 @@ ROLES: dict[str, Role] = {
         # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). The allowance is
         # per person per day (its budget scope carries the date); each call
         # reserves three worst cases, so it sits well above what a set costs.
-        effort="low", max_steps=10, max_tokens=5000, max_dollars=0.50,
+        # The loop re-reads its own prefix, which the provider caches: a set
+        # with shelves costs about 4¢ though its context runs to 70 KB, and an
+        # uncached estimate refused the last calls of long sets.
+        effort="low", max_steps=10, max_tokens=5000, max_dollars=0.50, cache=True,
         prompt=("backend.agents.recommendations:Recommendations.SYSTEM",),
         tools=("backend.agents.recommendations:Recommendations.tools",)),
     "fetch_scout": Role(

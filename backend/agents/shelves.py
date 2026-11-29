@@ -157,13 +157,20 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     def fits(s, genres=0.5):
         return s.score >= middle and s.fit.get("genres", 0) >= genres
 
+    def alike(s):
+        # More than a shared genre: their themes, their people, or the
+        # catalogue's more-like-this for something they watched.
+        return s.fit.get("keywords", 0) >= 0.25 or s.fit.get("people", 0) > 0 or bool(s.because)
+
     out: list[Shelf] = []
 
     def add(shelf_id, title, kind, basis, items, per_maker=2):
-        if not ways.foreign_series and kind not in ("world", "language"):
+        if not ways.foreign_series and kind != "language":
+            # Series in other languages only for people who watch them (world
+            # rows of anything else filled with fan-rated romance series).
             items = [s for s in items if s.title.media_type != "tv" or s.title.language in ("en", "")]
         items = fill(items, kinds, per_maker)
-        if len(items) < FEWEST:
+        if len(items) < FEWEST or any(other.title == title for other in out):
             return
         top = {s.key for s in items[:8]}
         for other in out:
@@ -193,7 +200,8 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         near = {s.key: T.likeness(s.title, seed) for s in pool if key in s.because}
         add(f"like:{key}", f"More like {seed.title}", "like",
             f"the catalogue's more-like-this for {seed.title}, which they watched",
-            sorted((s for s in pool if near.get(s.key, 0) >= 0.12), key=lambda s: -(s.score + 0.5 * near[s.key])))
+            sorted((s for s in pool if near.get(s.key, 0) >= 0.12 and fits(s, 0.3)),
+                   key=lambda s: -(s.score + 0.5 * near[s.key])))
 
     # Strands of their taste.
     for strand in taste.strands[:4]:
@@ -207,6 +215,10 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
                         and (len(kind) > 1 or s.title.media_type in kind)),
                        key=lambda s: -(s.score + 0.5 * near[s.key]))
         name = strand["name"]
+        label = name.rsplit(" ", 1)[0] if name.endswith((" films", " series")) else name
+        if any(label in T._values(m, "keywords") for m in members):
+            # Named for a theme: only titles about it, so the name holds.
+            items = [s for s in items if label in T._values(s.title, "keywords")]
         add(f"strand:{name}", f"More {name}" if name.endswith(("films", "series")) else f"More {name} stories",
             "strand", f"close to what they watched in this strand ({', '.join(strand['titles'][:3])})", items)
 
@@ -237,7 +249,8 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
             [s for s in ranked if genre in s.title.genres[:2] and fits(s, 0.3)])
 
     add("new", "New this year", "new", "released in the last year or so, close to their taste",
-        [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1 and fits(s)])
+        [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1 and fits(s)
+         and alike(s)])
     add("here", "Ready to watch in Sparrow", "here", "already in Sparrow and not watched by them",
         [s for s in ranked if s.in_library])
 
@@ -246,16 +259,18 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     themes = [k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.2][:4]
 
     def stretch(s):
-        # Well made, sharing their themes or people, and (best) on the
-        # catalogue's more-like-this for something they liked.
-        return (0.5 * T.quality(s.title) + 0.5 * s.fit.get("keywords", 0) + 0.3 * s.fit.get("people", 0)
-                + 0.3 * ("similar" in s.sources))
+        # On the catalogue's more-like-this for several of their favourites,
+        # well made, and sharing their themes or people.
+        return (0.6 * min(1.0, len(s.because) / 3) + 0.4 * T.quality(s.title)
+                + 0.3 * s.fit.get("keywords", 0) + 0.2 * s.fit.get("people", 0))
 
-    if taste.confidence != "low" and themes:  # with little to go on, everything is a stretch
+    if taste.confidence != "low":  # with little to go on, everything is a stretch
+        # Sideways along a path people really take: what fans of their
+        # favourites also watch, outside the genres they mostly watch.
         add("different", "Something different", "different",
-            f"their themes ({', '.join(themes)}) in genres they rarely watch, well rated",
-            sorted((s for s in pool if ("different" in s.sources or s.lane == "stretch")
-                    and not set(s.title.genres[:1]) & (set(genres) - ways.need)
+            "what people who like their favourites also watch, outside their main genres",
+            sorted((s for s in pool if s.because and not set(s.title.genres[:1]) & (set(genres) - ways.need)
+                    and (s.fit.get("genres", 0) > 0 or s.fit.get("keywords", 0) >= 0.25)
                     and T.quality(s.title) >= 0.5), key=lambda s: -stretch(s)))
     if not any(v >= 0.3 for k, v in taste.facets.get("language", {}).items() if k != "en"):
         lead = genres[0].lower() if genres else "films"
@@ -265,9 +280,9 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     famous = 10 ** max(2.0, taste.fame - 0.6)
     add("gems", "Hidden gems", "gems", "very well rated in their genres but not widely seen",
         sorted((s for s in pool if ("gems" in s.sources or s.title.votes < famous) and T.quality(s.title) >= 0.6
-                and fits(s)), key=lambda s: -(s.score + 0.3 * T.quality(s.title))))
+                and fits(s) and alike(s)), key=lambda s: -(s.score + 0.3 * T.quality(s.title))))
     add("popular", "Popular this week", "popular", "what many people are watching this week, in their genres",
-        [s for s in ranked if "popular" in s.sources and fits(s, 0.3)])
+        [s for s in ranked if "popular" in s.sources and fits(s, 0.3) and alike(s)])
     return out
 
 
@@ -295,11 +310,15 @@ def arrange(chosen: list[tuple[Shelf, str, set]], taken: set, show: int = SHOW) 
     """Each chosen shelf's titles, leaving out what's already on the page
     above it, so a title shows once. Shelves left too short are dropped."""
     taken = set(taken)
-    out = []
-    for shelf, title, leave_out in chosen:
+    # The shelf with the fewest titles to choose from claims its titles
+    # first, so a broad row can't empty a narrow one; they show in order.
+    order = sorted(range(len(chosen)), key=lambda i: (len(chosen[i][0].items), i))
+    rows: dict[int, list] = {}
+    for i in order:
+        shelf, _, leave_out = chosen[i]
         items = [s for s in shelf.items if s.key not in taken and s.key not in leave_out][:show]
         if len(items) < FEWEST - 1:
             continue
         taken |= {s.key for s in items}
-        out.append((shelf, title, items))
-    return out
+        rows[i] = items
+    return [(chosen[i][0], chosen[i][1], rows[i]) for i in range(len(chosen)) if i in rows]

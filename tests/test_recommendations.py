@@ -58,17 +58,31 @@ CATALOGUE = {
     ("movie", 24): ("Red Ledger", ["Crime", "Thriller"], ["corruption", "heist"], "Ugo Hale", 2013, 1350),
     ("movie", 25): ("North Precinct", ["Crime", "Drama"], ["police"], "Val Shore", 2019, 1050),
     ("movie", 26): ("Fence", ["Crime", "Thriller"], ["heist", "police"], "Wim Lake", 2011, 1450),
+    ("movie", 50): ("Night Tide", ["Crime", "Thriller"], ["detective", "heist"], "Ana Voss", 2012, 1500),
+    ("movie", 51): ("The Fixer", ["Crime", "Drama"], ["corruption", "police"], "Ben Ward", 2015, 1350),
+    ("movie", 52): ("Burnt Docks", ["Crime", "Thriller"], ["heist", "police"], "Cal Ives", 2018, 1250),
+    ("movie", 53): ("Long Shadow", ["Crime", "Mystery"], ["detective", "corruption"], "Dot Penn", 2009, 1600),
+    ("movie", 54): ("Wharf Rats", ["Crime", "Drama"], ["heist", "detective"], "Ed Mays", 2016, 1150),
+    ("movie", 55): ("Iron Bay", ["Crime", "Thriller"], ["police", "detective"], "Fay Kirk", 2020, 1050),
+    ("movie", 56): ("Coldwater", ["Crime", "Mystery"], ["detective", "police"], "Gus Hart", 2014, 1450),
+    ("movie", 57): ("Black Ledger", ["Crime", "Thriller"], ["corruption", "heist"], "Hal Dunn", 2010, 1550),
+    ("movie", 58): ("Quay Street", ["Crime", "Drama"], ["police", "heist"], "Iva Roth", 2017, 1300),
+    ("movie", 59): ("The Informant", ["Crime", "Drama"], ["detective", "corruption"], "Jem Cox", 2013, 1400),
     # Their themes in other genres: something different.
-    ("movie", 40): ("Gold Train", ["War", "Adventure"], ["heist", "corruption"], "Ray Holt", 2012, 1500),
+    ("movie", 40): ("Gold Train", ["War", "Drama"], ["heist", "corruption"], "Ray Holt", 2012, 1500),
     ("movie", 41): ("Dust Marshal", ["Western"], ["detective", "police"], "Sal Reyes", 2010, 1300),
     ("movie", 42): ("Signal Lost", ["Science Fiction"], ["detective", "corruption"], "Tam Ito", 2016, 1800),
     ("movie", 43): ("Paper Kings", ["History", "Drama"], ["corruption", "police"], "Uma Bell", 2018, 1200),
     ("movie", 44): ("Salt Road", ["Western", "Drama"], ["heist"], "Vic Lowe", 2015, 1000),
     ("movie", 45): ("Iron Choir", ["War"], ["police", "heist"], "Wes Kane", 2019, 1100),
-    ("movie", 46): ("Copper Sky", ["Western"], ["heist", "corruption"], "Xan Roe", 2013, 1250),
+    ("movie", 46): ("Copper Sky", ["Western", "Drama"], ["heist", "corruption"], "Xan Roe", 2013, 1250),
     ("movie", 47): ("Orbit Inquest", ["Science Fiction", "Mystery"], ["detective"], "Yul Ames", 2017, 1400),
     ("movie", 48): ("The Censor", ["History", "Drama"], ["corruption"], "Zoe Lark", 2014, 1300),
     ("movie", 49): ("Bridge at Dawn", ["War", "Drama"], ["heist"], "Abe Cole", 2011, 1350),
+    ("movie", 60): ("Long Rider", ["Western", "Drama"], ["detective", "corruption"], "Kai Lund", 2016, 1250),
+    ("movie", 61): ("Field Hospital", ["War", "Drama"], ["police", "corruption"], "Lea Bard", 2012, 1300),
+    ("movie", 62): ("The Assayer", ["History", "Drama"], ["heist", "detective"], "Max Orr", 2018, 1200),
+    ("movie", 63): ("Frontier Court", ["Western", "History"], ["corruption", "police"], "Nia Holm", 2014, 1150),
 }
 COLLECTION = {("movie", 1): 500, ("movie", 8): 500}
 
@@ -115,7 +129,13 @@ async def fetch(path, params):
     if len(parts) == 3 and parts[2] == "recommendations":
         kind, number = parts[0], int(parts[1])
         strand = CATALOGUE[(kind, number)][1][0]
-        return listing([k for k, v in CATALOGUE.items() if v[1][0] == strand and k != (kind, number)])
+        same = [k for k, v in CATALOGUE.items() if v[1][0] == strand and k != (kind, number)]
+        same = same[number % len(same):] + same[:number % len(same)]  # each its own list
+        # Fans of a crime film also watch a few westerns and war films.
+        others = [40, 41, 43, 44, 46, 49, 60, 61, 62, 63]
+        others = others[number % 10:] + others[:number % 10]
+        across = [("movie", n) for n in others[:6]] if strand == "Crime" else []
+        return listing(across + same)
     return details(parts[0], int(parts[1]))
 
 
@@ -177,7 +197,7 @@ class TasteTests(unittest.TestCase):
         for key, t in titles.items():
             if key in {s.key for s in signals}:
                 continue
-            s = T.score(t, taste, 0.4, ["movie:1"] if "Crime" in t.genres else [], NOW)
+            s = T.score(t, taste, 0.4, ["movie:1", "movie:2"] if t.media_type == "movie" else [], NOW)
             s.sources = ["different"] if not {"Crime", "Documentary"} & set(t.genres) else ["similar"]
             scored.append(s)
         T.mark_famous(scored, taste, now=NOW)
