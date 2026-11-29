@@ -151,9 +151,41 @@ PICKS = {
     212: ("Copper Sky", "tv", ["Science Fiction", "Drama"], ["first contact", "family"]),
     213: ("Hollow Pines", "movie", ["Mystery"], ["forest", "detective"]),
     214: ("Afterglow", "movie", ["Romance"], ["letters", "seaside"]),
+    # Enough beyond the top picks for shelves.
+    215: ("Harbour Lights", "movie", ["Drama", "Romance"], ["lighthouse", "letters"]),
+    216: ("The Quiet Coast", "tv", ["Drama", "Mystery"], ["island", "grief"]),
+    217: ("Saltmarsh", "movie", ["Mystery", "Thriller"], ["storm", "detective"]),
+    218: ("Northern Static", "movie", ["Science Fiction", "Thriller"], ["radio", "night"]),
+    219: ("The Long Field", "movie", ["Drama"], ["family", "farm"]),
+    220: ("Kite Season", "movie", ["Comedy", "Romance"], ["seaside", "festival"]),
+    221: ("Bellwether", "tv", ["Crime", "Drama"], ["detective", "island"]),
+    222: ("Ember Road", "movie", ["Adventure", "Drama"], ["maps", "journey"]),
+    223: ("Undertow", "movie", ["Thriller"], ["storm", "island"]),
+    224: ("The Stargazers", "tv", ["Science Fiction", "Drama"], ["first contact", "night"]),
+    225: ("Glasshouse", "movie", ["Drama", "Mystery"], ["family", "secrets"]),
+    226: ("Pier Pressure", "tv", ["Comedy"], ["seaside", "friendship"]),
+    227: ("The Map Room", "movie", ["Adventure", "Mystery"], ["maps", "island"]),
+    228: ("Winter Letters", "movie", ["Romance", "Drama"], ["letters", "grief"]),
+    229: ("Fogbound", "movie", ["Mystery", "Thriller"], ["lighthouse", "storm"]),
+    230: ("Radio Nowhere", "tv", ["Mystery", "Science Fiction"], ["radio", "night"]),
+    231: ("The Orchard Keeper", "movie", ["Drama"], ["family", "farm"]),
+    232: ("Tidewater", "tv", ["Drama"], ["island", "family"]),
+    233: ("Lantern Bay", "movie", ["Comedy", "Drama"], ["festival", "seaside"]),
+    234: ("The Signalman", "movie", ["Thriller", "Mystery"], ["radio", "detective"]),
+    235: ("Second Sunrise", "movie", ["Romance"], ["letters", "journey"]),
+    236: ("Shipwright", "tv", ["Drama", "Adventure"], ["island", "maps"]),
+    237: ("Moth Hour", "movie", ["Mystery"], ["night", "forest"]),
+    238: ("Brightwater", "movie", ["Comedy"], ["friendship", "seaside"]),
+    239: ("Cold Meridian", "movie", ["Science Fiction", "Adventure"], ["first contact", "maps"]),
+    240: ("The Keeper's Daughter", "movie", ["Drama", "Mystery"], ["lighthouse", "family"]),
+    241: ("The Surveyors", "movie", ["History", "Adventure"], ["maps", "journey"]),
+    242: ("Dust and Lanterns", "movie", ["Western"], ["festival", "lighthouse"]),
+    243: ("Islanders", "movie", ["Documentary"], ["island", "family"]),
+    244: ("The Wireless War", "movie", ["History", "War"], ["radio", "letters"]),
 }
 GENRE_IDS = {"Drama": 18, "Mystery": 9648, "Comedy": 35, "Science Fiction": 878, "Romance": 10749,
-             "Crime": 80, "Adventure": 12, "Thriller": 53}
+             "Crime": 80, "Adventure": 12, "Thriller": 53, "History": 36, "Western": 37, "Documentary": 99,
+             "War": 10752}
 
 
 def pick_details(identity):
@@ -177,7 +209,15 @@ def pick_details(identity):
 async def fixture_catalogue(path, params):
     parts = path.strip("/").split("/")
     listing = [pick_details(i) for i in PICKS]
-    if parts[0] in ("trending", "discover") or (len(parts) > 2 and parts[2] in ("recommendations", "combined_credits")):
+    # Each question gets its own twenty (the catalogue lists twenty a page).
+    turn = sum(map(ord, path + repr(sorted(params.items())))) % len(listing)
+    listing = listing[turn:] + listing[:turn]
+    if parts[0] == "discover" and "without_genres" in params:
+        # Their themes outside their genres.
+        skip = {int(g) for g in params["without_genres"].split(",")}
+        return {"results": [d for d in listing if not skip & set(d["genre_ids"])]}
+    if parts[0] in ("trending", "discover") or (len(parts) > 2 and parts[2] in ("recommendations", "combined_credits")) \
+            or parts[-1] == "top_rated":
         return {"results": listing, "cast": listing, "crew": []}
     identity = int(parts[1])
     if identity in PICKS:

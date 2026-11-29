@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 
+from backend.agents import shelves as S
 from backend.agents import taste as T
 from backend.agents.account_api import COOKIE, install_accounts
 from backend.agents.catalogue import Catalogue
@@ -42,6 +43,32 @@ CATALOGUE = {
     ("tv", 23): ("Mountain Kingdoms", ["Documentary"], ["nature", "mountain"], "Gil Ray", 2021, 400),
     ("movie", 30): ("Little Robot", ["Animation", "Family"], ["robot", "friendship"], "Hal Bee", 2019, 4000),
     ("movie", 31): ("Bunny Town", ["Animation", "Family"], ["animals"], "Hal Bee", 2020, 3000),
+    # More crime, for rows of it.
+    ("movie", 9): ("Pier Nine", ["Crime", "Thriller"], ["heist", "corruption"], "Jo Vance", 2008, 2200),
+    ("movie", 10): ("Blue Line", ["Crime", "Drama"], ["police", "corruption"], "Kit Rowe", 2011, 1900),
+    ("movie", 11): ("Ledger", ["Crime", "Mystery"], ["detective", "corruption"], "Lu Marsh", 2013, 1400),
+    ("movie", 12): ("Last Call", ["Crime", "Thriller"], ["heist", "detective"], "Mo Grant", 2017, 1300),
+    ("movie", 13): ("Cut and Run", ["Crime", "Thriller"], ["heist", "police"], "Ned Shaw", 2020, 1100),
+    ("movie", 14): ("Undertow", ["Crime", "Drama"], ["detective", "police"], "Ola Finch", 2021, 900),
+    ("movie", 15): ("Glass Alibi", ["Crime", "Mystery"], ["detective", "heist"], "Pia Stone", 2009, 1700),
+    ("movie", 16): ("Third Shift", ["Crime", "Drama"], ["police", "heist"], "Quin Dale", 2014, 1250),
+    ("movie", 17): ("Wire Room", ["Crime", "Thriller"], ["police", "detective"], "Rae Moon", 2007, 1600),
+    ("movie", 18): ("Ash Harbour", ["Crime", "Drama"], ["heist", "corruption"], "Sid Pike", 2006, 1400),
+    ("movie", 19): ("Lowtide", ["Crime", "Mystery"], ["detective"], "Tia Ford", 2016, 1150),
+    ("movie", 24): ("Red Ledger", ["Crime", "Thriller"], ["corruption", "heist"], "Ugo Hale", 2013, 1350),
+    ("movie", 25): ("North Precinct", ["Crime", "Drama"], ["police"], "Val Shore", 2019, 1050),
+    ("movie", 26): ("Fence", ["Crime", "Thriller"], ["heist", "police"], "Wim Lake", 2011, 1450),
+    # Their themes in other genres: something different.
+    ("movie", 40): ("Gold Train", ["War", "Adventure"], ["heist", "corruption"], "Ray Holt", 2012, 1500),
+    ("movie", 41): ("Dust Marshal", ["Western"], ["detective", "police"], "Sal Reyes", 2010, 1300),
+    ("movie", 42): ("Signal Lost", ["Science Fiction"], ["detective", "corruption"], "Tam Ito", 2016, 1800),
+    ("movie", 43): ("Paper Kings", ["History", "Drama"], ["corruption", "police"], "Uma Bell", 2018, 1200),
+    ("movie", 44): ("Salt Road", ["Western", "Drama"], ["heist"], "Vic Lowe", 2015, 1000),
+    ("movie", 45): ("Iron Choir", ["War"], ["police", "heist"], "Wes Kane", 2019, 1100),
+    ("movie", 46): ("Copper Sky", ["Western"], ["heist", "corruption"], "Xan Roe", 2013, 1250),
+    ("movie", 47): ("Orbit Inquest", ["Science Fiction", "Mystery"], ["detective"], "Yul Ames", 2017, 1400),
+    ("movie", 48): ("The Censor", ["History", "Drama"], ["corruption"], "Zoe Lark", 2014, 1300),
+    ("movie", 49): ("Bridge at Dawn", ["War", "Drama"], ["heist"], "Abe Cole", 2011, 1350),
 }
 COLLECTION = {("movie", 1): 500, ("movie", 8): 500}
 
@@ -77,6 +104,11 @@ def listing(keys):
 
 async def fetch(path, params):
     parts = path.strip("/").split("/")
+    if len(parts) == 2 and parts[1] == "top_rated":
+        return listing([k for k in CATALOGUE if k[0] == parts[0]])
+    if parts[0] == "discover" and "without_genres" in params:
+        # Their themes outside their genres.
+        return listing([k for k, v in CATALOGUE.items() if k[0] == parts[1] and not {"Crime", "Documentary"} & set(v[1])])
     if parts[0] in ("discover", "trending", "person"):
         kind = parts[1] if parts[0] != "person" else "movie"
         return listing([k for k in CATALOGUE if k[0] == kind])
@@ -123,6 +155,47 @@ class TasteTests(unittest.TestCase):
         self.assertGreater(w["movie:1"], w["movie:3"])
         self.assertGreater(w["movie:3"], w["movie:2"])
         self.assertLess(w["movie:4"], 0)
+
+    def test_saying_what_they_thought_outweighs_watching(self):
+        w = T.weights([
+            T.Signal("movie", 1, "finished", NOW), T.Signal("movie", 1, "liked", NOW),
+            T.Signal("movie", 2, "finished", NOW), T.Signal("movie", 2, "disliked", NOW),
+            T.Signal("movie", 3, "abandoned", NOW), T.Signal("movie", 3, "liked", NOW),
+            T.Signal("movie", 4, "finished", NOW), T.Signal("movie", 5, "dismissed", NOW),
+        ], NOW)
+        self.assertGreater(w["movie:1"], w["movie:4"])  # liked it: more than just finishing
+        self.assertLess(w["movie:2"], 0)  # watched it all, didn't like it
+        self.assertGreater(w["movie:3"], 0)  # stopped early but liked it
+        self.assertLess(w["movie:2"], w["movie:5"])  # didn't like it: more than not for me
+        self.assertLess(w["movie:5"], 0)
+
+    def test_shelves_reach_past_the_usual_and_show_each_title_once(self):
+        titles = self.titles()
+        signals = [T.Signal("movie", n, "finished", NOW - n) for n in (1, 2, 3, 5)]
+        taste = T.build_taste(signals, titles, NOW)
+        scored = []
+        for key, t in titles.items():
+            if key in {s.key for s in signals}:
+                continue
+            s = T.score(t, taste, 0.4, ["movie:1"] if "Crime" in t.genres else [], NOW)
+            s.sources = ["different"] if not {"Crime", "Documentary"} & set(t.genres) else ["similar"]
+            scored.append(s)
+        T.mark_famous(scored, taste, now=NOW)
+        shelves = S.build(scored, taste, titles, signals)
+        kinds = {shelf.kind for shelf in shelves}
+        self.assertIn("like", kinds)
+        different = next(shelf for shelf in shelves if shelf.kind == "different")
+        self.assertTrue(different.broad)
+        self.assertFalse({"Crime"} & {g for s in different.items for g in s.title.genres})
+        # No children's titles on a grown-up's shelves, nor the follow-up to one they watched.
+        on_shelves = {s.key for shelf in shelves for s in shelf.items}
+        self.assertFalse({"movie:30", "movie:31", "movie:8"} & on_shelves)
+        chosen = S.choose(shelves)
+        self.assertTrue(any(shelf.broad for shelf in chosen))
+        rows = S.arrange([(shelf, shelf.title, set()) for shelf in chosen], {"movie:4"})
+        keys = [s.key for _, _, items in rows for s in items]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertNotIn("movie:4", keys)
 
     def test_watch_kind_reads_progress(self):
         self.assertEqual(T.watch_kind(95, 100, False, NOW, NOW), "finished")
@@ -236,7 +309,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.recs.feedback(self.owner["id"], Feedback(media_type="movie", tmdb_id=30, verdict="dismiss"))
         kinds = {(s.key, s.kind) for s in self.recs.signals(self.owner)}
         self.assertEqual(kinds, {("movie:1", "finished"), ("movie:2", "sampled"), ("movie:3", "requested"),
-                                 ("movie:30", "disliked")})
+                                 ("movie:30", "dismissed")})
 
     async def test_fingerprint_changes_when_something_is_finished_not_as_it_plays(self):
         await self.watch("movie", 2, finished=False)
@@ -268,6 +341,8 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         data = self.recs.row(self.owner["id"])
         self.assertTrue(data["cold"])
         self.assertTrue(data["picks"])
+        # Shelves of the best rated, to say what they thought of.
+        self.assertEqual([shelf["title"] for shelf in data["shelves"]][:1], ["Best rated films"])
         await self.watch("movie", 1)
         self.assertTrue(self.recs.due(self.owner, data, NOW + 60))
 
@@ -284,6 +359,12 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse({"movie:1", "movie:2", "movie:3", "tv:20", "movie:4"} & set(keys))
         self.assertTrue(all(p["reason"] for p in data["picks"]))
         self.assertTrue(data["persona"])
+        # Shelves under the picks, one reaching past the usual, each title once on the page.
+        self.assertTrue(data["shelves"])
+        self.assertIn("different", [shelf["kind"] for shelf in data["shelves"]])
+        page = keys + [c["key"] for shelf in data["shelves"] for c in shelf["titles"]]
+        self.assertEqual(len(page), len(set(page)))
+        self.assertFalse({"movie:1", "movie:2", "movie:3", "tv:20", "movie:4"} & set(page))
 
     async def test_household_titles_are_offered_as_already_here(self):
         await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
@@ -330,6 +411,73 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already watched", refusal)
         self.assertIn("probably seen", refusal)
         self.assertTrue(self.recs.row(self.owner["id"])["reserves"])
+
+    async def test_agent_chooses_and_names_shelves_within_guardrails(self):
+        for n in (1, 2, 3, 5):
+            await self.watch("movie", n)
+        real = S.build
+
+        def build(scored, taste, *args, **kwargs):
+            shelves = real(scored, taste, *args, **kwargs)
+            crime = sorted((s for s in scored if "Crime" in s.title.genres and not s.follows), key=lambda s: s.title.year)
+            return shelves + [S.Shelf("genre:Crime", "More crime", "genre", "their genre", crime)]
+
+        picks = [{"id": k, "title": name(k), "reason": "Crime, like what you watched"}
+                 for k in ("movie:4", "movie:6", "movie:9", "movie:10", "movie:40", "movie:41")]
+        calls = [
+            response("taste", {}),
+            response("candidates", {}),
+            response("shelves", {}),
+            # Refused: nothing that broadens, and a name citing a title they haven't watched.
+            response("finish", {"persona": "You like crime.", "picks": picks, "shelves": [
+                {"id": "like:movie:1", "title": "Heists and hard cops"},
+                {"id": "like:movie:1", "title": "Heists again"},
+                {"id": "genre:Crime", "title": "If you liked Gold Train"}]}),
+            response("finish", {"persona": "You like tense crime films.", "picks": picks, "shelves": [
+                {"id": "like:movie:1", "title": "Heists and hard cops", "leave_out": ["movie:7"]},
+                {"id": "different", "title": "Their themes, other genres"},
+                {"id": "genre:Crime", "title": "Crime, oldest first"}]}),
+        ]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", build):
+            data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "agent")
+        names = [shelf["title"] for shelf in data["shelves"]]
+        self.assertEqual(names[:2], ["Heists and hard cops", "Their themes, other genres"])
+        heists = data["shelves"][0]["titles"]
+        self.assertNotIn("movie:7", [c["key"] for c in heists])  # left out
+        page = [p["key"] for p in data["picks"]] + [c["key"] for shelf in data["shelves"] for c in shelf["titles"]]
+        self.assertEqual(len(page), len(set(page)))  # each title once; a shelf left too short is dropped
+        session = self.service.store.get_session(data["session_id"])
+        refusal = next(b["content"] for m in session.messages if isinstance(m.get("content"), list)
+                       for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error"))
+        self.assertIn("haven't watched", refusal)
+        self.assertIn("listed twice", refusal)
+        self.assertIn("broadens", refusal)
+
+    async def test_liked_or_not_from_anywhere_shapes_the_page(self):
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        for n in (1, 2, 3, 5):
+            await self.watch("movie", n)
+        await self.recs.generate(self.owner["id"])
+        view = (await self.client.get("/api/v1/recommendations")).json()
+        # What they watched lately, waiting for a thumbs up or down.
+        self.assertEqual({r["key"] for r in view["rate"]}, {"movie:1", "movie:2", "movie:3", "movie:5"})
+        liked = await self.client.post("/api/v1/recommendations/feedback", json={
+            "media_type": "movie", "tmdb_id": 1, "verdict": "liked"})
+        self.assertNotIn("movie:1", [r["key"] for r in liked.json()["rate"]])
+        verdict = await self.client.get("/api/v1/recommendations/verdict/movie/1")
+        self.assertEqual(verdict.json(), {"verdict": "liked"})
+        # Seen it from a shelf takes it off the shelf.
+        shelf = view["shelves"][0]["titles"][0]
+        after = (await self.client.post("/api/v1/recommendations/feedback", json={
+            "media_type": shelf["media_type"], "tmdb_id": shelf["tmdb_id"], "verdict": "disliked"})).json()
+        self.assertNotIn(shelf["key"], [c["key"] for s in after["shelves"] for c in s["titles"]])
+        cleared = await self.client.post("/api/v1/recommendations/feedback", json={
+            "media_type": "movie", "tmdb_id": 1, "verdict": "clear"})
+        self.assertIn("movie:1", [r["key"] for r in cleared.json()["rate"]])
+        kinds = {(s.key, s.kind) for s in self.recs.signals(self.owner)}
+        self.assertIn((shelf["key"], "disliked"), kinds)
 
     async def test_agent_that_does_not_finish_leaves_the_scored_set(self):
         for n in (1, 2, 3):

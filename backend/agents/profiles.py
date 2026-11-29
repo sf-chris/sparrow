@@ -99,13 +99,13 @@ ROLES: dict[str, Role] = {
         max_steps=8, max_tokens=1400,
         prompt=("backend.agents.discovery:Discovery.register",), tools=("backend.agents.discovery:Discovery.tools",)),
     "recommender": Role(
-        "recommender", "smart", "Recommender: chooses a person's For you set from their taste and a scored shortlist; no acquisition authority",
+        "recommender", "smart", "Recommender: chooses a person's For you set and shelves from their taste and a scored shortlist; no acquisition authority",
         # The smart model at low effort: in the persona benchmark it chose
         # better and made fewer wrong picks than the cheap one, for about 2–3¢ a set
         # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). The allowance is
         # per person per day (its budget scope carries the date); each call
         # reserves three worst cases, so it sits well above what a set costs.
-        effort="low", max_steps=8, max_tokens=4000, max_dollars=0.50,
+        effort="low", max_steps=10, max_tokens=5000, max_dollars=0.50,
         prompt=("backend.agents.recommendations:Recommendations.SYSTEM",),
         tools=("backend.agents.recommendations:Recommendations.tools",)),
     "fetch_scout": Role(

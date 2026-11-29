@@ -2150,6 +2150,128 @@ a.tonight-art:hover .still img {
   background: var(--accent);
   color: var(--on-accent);
 }
+/* Seen it asks: liked it? Over the top of the cover until answered. */
+.pick-ask {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  right: 0.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.55rem 0.55rem;
+  border-radius: var(--radius);
+  background: oklch(19.5% 0.01 75 / 0.88);
+  color: oklch(100% 0 0);
+}
+.pick-ask-q {
+  flex-basis: 100%;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.pick-ask .pick-action {
+  background: oklch(100% 0 0 / 0.16);
+}
+.pick-skip {
+  margin-left: auto;
+  padding: 0.2rem 0.25rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--t-meta);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* Shelves: named rows under the picks that scroll sideways. */
+.shelf {
+  margin-top: 2.4rem;
+}
+.shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 2px solid var(--ink);
+}
+.shelf-head h3 {
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: 850;
+  font-stretch: 78%;
+  line-height: 1.1;
+  text-transform: var(--case-display);
+}
+.shelf-arrows {
+  display: flex;
+  flex: none;
+  gap: 0.2rem;
+}
+.shelf-arrow {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+}
+.shelf-arrow:hover:not(:disabled) {
+  background: var(--paper-sink);
+}
+.shelf-arrow:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .shelf-arrows {
+    display: none;
+  }
+}
+.shelf-row {
+  display: flex;
+  gap: 1.3rem;
+  margin: 0 -0.3rem;
+  padding: 1.2rem 0.3rem 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 0.3rem;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+.shelf-row > li {
+  flex: none;
+  width: min(9.75rem, 40vw);
+  scroll-snap-align: start;
+}
+.shelf-row > li.rate {
+  width: min(8.25rem, 34vw);
+}
+.rate-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
+.rate-action {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.1rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink);
+}
+.rate-action:hover,
+.rate-action:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
 
 /* ─── A title: the hero ─────────────────────────────────────────
    One picture across the screen. On it, only what you came for: what it

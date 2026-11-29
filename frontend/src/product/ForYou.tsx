@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Check, RefreshCw, X } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  ThumbsDown,
+  ThumbsUp,
+  X,
+} from "lucide-react";
 import { api, post } from "./api";
 import { Tick } from "./Brand";
 import { Bar, Cover } from "./ui";
@@ -15,10 +23,15 @@ type Pick = {
   reason: string;
   in_library: boolean;
 };
+type Shelf = { id: string; title: string; kind: string; titles: Pick[] };
+type Watched = Omit<Pick, "reason" | "in_library"> & { item_id: string };
 type Cadence = "daily" | "weekly" | "off";
 type Kinds = "both" | "movie" | "tv";
+type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "clear";
 type Picks = {
   titles: Pick[];
+  shelves: Shelf[];
+  rate: Watched[];
   persona: string;
   settings: { cadence: Cadence; kinds: Kinds };
   state: "new" | "running" | "ready";
@@ -28,10 +41,15 @@ type Picks = {
 
 const put = <T,>(path: string, body: unknown) =>
   api<T>(path, { method: "PUT", body: JSON.stringify(body) });
+const kindName = (pick: { year: string; media_type: string }) =>
+  [pick.year, pick.media_type === "tv" ? "Series" : "Film"]
+    .filter(Boolean)
+    .join(" · ");
 
-/** For you: picks from what this person watches, fresh on their schedule. */
+/** For you: top picks from what this person watches, shelves around their
+ *  taste (and one past it), and the titles they watched lately to say
+ *  whether they liked. Fresh on their schedule. */
 export default function ForYou({ owned }: { owned: Set<string> }) {
-  const location = useLocation();
   const [data, setData] = useState<Picks>();
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -70,12 +88,12 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
     setData({ ...data, settings });
     act(put<Picks>("/recommendations/settings", settings));
   }
-  function feedback(pick: Pick, verdict: "dismiss" | "seen") {
-    setHidden((was) => new Set(was).add(pick.key));
+  function say(title: { key: string; media_type: string; tmdb_id: number }, verdict: Verdict) {
+    setHidden((was) => new Set(was).add(title.key));
     act(
       post<Picks>("/recommendations/feedback", {
-        media_type: pick.media_type,
-        tmdb_id: pick.tmdb_id,
+        media_type: title.media_type,
+        tmdb_id: title.tmdb_id,
         verdict,
       }),
     );
@@ -83,20 +101,23 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
 
   if (!data) return error ? <p className="muted for-you-note">{error}</p> : null;
   const { cadence, kinds } = data.settings;
-  const titles = data.titles.filter(
-    (pick) =>
-      !hidden.has(pick.key) && (kinds === "both" || pick.media_type === kinds),
-  );
-  const from = { from: location.pathname + location.search };
+  const keep = (pick: Pick) =>
+    !hidden.has(pick.key) && (kinds === "both" || pick.media_type === kinds);
+  const titles = data.titles.filter(keep);
+  const shelves = (data.shelves || [])
+    .map((shelf) => ({ ...shelf, titles: shelf.titles.filter(keep) }))
+    .filter((shelf) => shelf.titles.length > 0);
+  const rate = (data.rate || []).filter((title) => !hidden.has(title.key));
   const note =
     cadence === "off"
       ? "Off. Choose daily or weekly for picks from what you watch."
       : error || data.message;
+  const on = cadence !== "off";
   return (
     <section className="for-you" aria-labelledby="for-you" aria-busy={running}>
       <Bar id="for-you" title="For you">
         {running && <span className="bar-note">Choosing…</span>}
-        {cadence !== "off" && (
+        {on && (
           <select
             className="bar-select"
             aria-label="Show"
@@ -121,7 +142,7 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
           <option value="weekly">Weekly</option>
           <option value="off">Off</option>
         </select>
-        {cadence !== "off" && (
+        {on && (
           <button
             type="button"
             className="icon-btn for-you-refresh"
@@ -138,74 +159,300 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
           </button>
         )}
       </Bar>
-      {cadence !== "off" && (data.persona || data.cold) && (
+      {on && (data.persona || data.cold) && (
         <p className="for-you-persona">
           {data.cold
-            ? "Popular this week. Watch something and these become yours."
+            ? "Popular this week. Say what you’ve seen and liked, and these become yours."
             : data.persona}
         </p>
       )}
       {note && <p className="muted for-you-note">{note}</p>}
-      {cadence !== "off" && titles.length > 0 && (
+      {on && titles.length > 0 && (
         <ul className="covers for-you-picks">
-          {titles.map((pick) => {
-            const here =
-              pick.in_library || owned.has(`${pick.media_type}:${pick.tmdb_id}`);
-            return (
-              <li key={pick.key} className="pick">
-                <Link
-                  className="cover-card"
-                  data-nav
-                  to={`/title/${pick.media_type}/${pick.tmdb_id}`}
-                  state={from}
-                >
-                  <span className="cover-wrap">
-                    <Cover title={pick.title} src={pick.poster_url || undefined} />
-                  </span>
-                  <span className="cover-title">
-                    {pick.title}
-                    {here && (
-                      <span className="owned" title="In your collection">
-                        <Tick />
-                        <span className="sr-only">In your collection</span>
-                      </span>
-                    )}
-                  </span>
-                  <span className="meta num">
-                    {[pick.year, pick.media_type === "tv" ? "Series" : "Film"]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  <span className="pick-reason">{pick.reason}</span>
-                </Link>
-                <span className="pick-actions">
-                  <button
-                    type="button"
-                    className="pick-action"
-                    aria-label={`Seen ${pick.title}`}
-                    title="Seen it"
-                    onClick={() => feedback(pick, "seen")}
-                  >
-                    <Check size={15} strokeWidth={3} />
-                  </button>
-                  <button
-                    type="button"
-                    className="pick-action"
-                    aria-label={`Not for me: ${pick.title}`}
-                    title="Not for me"
-                    onClick={() => feedback(pick, "dismiss")}
-                  >
-                    <X size={15} strokeWidth={3} />
-                  </button>
-                </span>
-              </li>
-            );
-          })}
+          {titles.map((pick) => (
+            <PickCard
+              key={pick.key}
+              pick={pick}
+              owned={owned}
+              reason
+              onSay={(verdict) => say(pick, verdict)}
+            />
+          ))}
         </ul>
       )}
-      {cadence !== "off" && running && !titles.length && (
+      {on && running && !titles.length && (
         <p className="muted for-you-note">Choosing your picks…</p>
       )}
+      {on && rate.length > 0 && (
+        <Row id="for-you-rate" title="What did you think?">
+          {rate.map((title) => (
+            <li key={title.key} className="rate">
+              <Link
+                className="cover-card"
+                to={`/title/${title.media_type}/${title.tmdb_id}`}
+              >
+                <span className="cover-wrap">
+                  <Cover title={title.title} src={title.poster_url || undefined} />
+                </span>
+                <span className="cover-title">{title.title}</span>
+              </Link>
+              <span className="rate-actions">
+                <button
+                  type="button"
+                  className="rate-action"
+                  aria-label={`Liked ${title.title}`}
+                  title="Liked it"
+                  onClick={() => say(title, "liked")}
+                >
+                  <ThumbsUp size={17} strokeWidth={2.25} />
+                </button>
+                <button
+                  type="button"
+                  className="rate-action"
+                  aria-label={`Didn’t like ${title.title}`}
+                  title="Didn’t like it"
+                  onClick={() => say(title, "disliked")}
+                >
+                  <ThumbsDown size={17} strokeWidth={2.25} />
+                </button>
+              </span>
+            </li>
+          ))}
+        </Row>
+      )}
+      {on &&
+        shelves.map((shelf) => (
+          <Row key={shelf.id} id={`shelf-${shelf.id}`} title={shelf.title}>
+            {shelf.titles.map((pick) => (
+              <PickCard
+                key={pick.key}
+                pick={pick}
+                owned={owned}
+                onSay={(verdict) => say(pick, verdict)}
+              />
+            ))}
+          </Row>
+        ))}
     </section>
+  );
+}
+
+/** A named row of covers that scrolls sideways, with arrows for a mouse. */
+function Row({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const [ends, setEnds] = useState({ start: true, end: false });
+  const measure = () => {
+    const el = list.current;
+    if (!el) return;
+    setEnds({
+      start: el.scrollLeft < 8,
+      end: el.scrollLeft + el.clientWidth > el.scrollWidth - 8,
+    });
+  };
+  useEffect(() => {
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  const move = (direction: number) =>
+    list.current?.scrollBy({
+      left: direction * list.current.clientWidth * 0.85,
+      behavior: "smooth",
+    });
+  return (
+    <section className="shelf" aria-labelledby={id}>
+      <div className="shelf-head">
+        <h3 id={id}>{title}</h3>
+        {!(ends.start && ends.end) && (
+          <span className="shelf-arrows">
+            <button
+              type="button"
+              className="shelf-arrow"
+              aria-label={`Back: ${title}`}
+              disabled={ends.start}
+              onClick={() => move(-1)}
+            >
+              <ChevronLeft size={18} strokeWidth={2.5} />
+            </button>
+            <button
+              type="button"
+              className="shelf-arrow"
+              aria-label={`More: ${title}`}
+              disabled={ends.end}
+              onClick={() => move(1)}
+            >
+              <ChevronRight size={18} strokeWidth={2.5} />
+            </button>
+          </span>
+        )}
+      </div>
+      <ul className="shelf-row" ref={list} onScroll={measure}>
+        {children}
+      </ul>
+    </section>
+  );
+}
+
+/** One recommended title. Seen it asks whether they liked it; Not for me
+ *  takes it away. */
+function PickCard({
+  pick,
+  owned,
+  reason = false,
+  onSay,
+}: {
+  pick: Pick;
+  owned: Set<string>;
+  reason?: boolean;
+  onSay: (verdict: Verdict) => void;
+}) {
+  const location = useLocation();
+  const [asking, setAsking] = useState(false);
+  const here =
+    pick.in_library || owned.has(`${pick.media_type}:${pick.tmdb_id}`);
+  return (
+    <li className={`pick ${asking ? "asking" : ""}`}>
+      <Link
+        className="cover-card"
+        data-nav
+        to={`/title/${pick.media_type}/${pick.tmdb_id}`}
+        state={{ from: location.pathname + location.search }}
+        title={reason ? undefined : pick.reason}
+      >
+        <span className="cover-wrap">
+          <Cover title={pick.title} src={pick.poster_url || undefined} />
+        </span>
+        <span className="cover-title">
+          {pick.title}
+          {here && (
+            <span className="owned" title="In your collection">
+              <Tick />
+              <span className="sr-only">In your collection</span>
+            </span>
+          )}
+        </span>
+        <span className="meta num">{kindName(pick)}</span>
+        {reason && <span className="pick-reason">{pick.reason}</span>}
+      </Link>
+      {asking ? (
+        <span className="pick-ask" role="group" aria-label={`Did you like ${pick.title}?`}>
+          <span className="pick-ask-q">Liked it?</span>
+          <button
+            type="button"
+            className="pick-action"
+            aria-label={`Liked ${pick.title}`}
+            title="Liked it"
+            onClick={() => onSay("liked")}
+          >
+            <ThumbsUp size={15} strokeWidth={2.5} />
+          </button>
+          <button
+            type="button"
+            className="pick-action"
+            aria-label={`Didn’t like ${pick.title}`}
+            title="Didn’t like it"
+            onClick={() => onSay("disliked")}
+          >
+            <ThumbsDown size={15} strokeWidth={2.5} />
+          </button>
+          <button
+            type="button"
+            className="pick-skip"
+            onClick={() => onSay("seen")}
+          >
+            Skip
+          </button>
+        </span>
+      ) : (
+        <span className="pick-actions">
+          <button
+            type="button"
+            className="pick-action"
+            aria-label={`Seen ${pick.title}`}
+            title="Seen it"
+            onClick={() => setAsking(true)}
+          >
+            <Check size={15} strokeWidth={3} />
+          </button>
+          <button
+            type="button"
+            className="pick-action"
+            aria-label={`Not for me: ${pick.title}`}
+            title="Not for me"
+            onClick={() => onSay("dismiss")}
+          >
+            <X size={15} strokeWidth={3} />
+          </button>
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** On a title: did you like it? Two quiet thumbs beside the ⓘ; the one
+ *  pressed is remembered for For you, and pressing it again forgets it. */
+export function Liked({
+  mediaType,
+  tmdbId,
+  title,
+}: {
+  mediaType: "movie" | "tv";
+  tmdbId: number;
+  title: string;
+}) {
+  const [verdict, setVerdict] = useState<string>();
+  useEffect(() => {
+    api<{ verdict: string }>(`/recommendations/verdict/${mediaType}/${tmdbId}`)
+      .then((answer) => setVerdict(answer.verdict))
+      .catch(() => setVerdict(""));
+  }, [mediaType, tmdbId]);
+  if (verdict === undefined) return null;
+  function choose(next: "liked" | "disliked") {
+    const was = verdict;
+    const chosen = verdict === next ? "clear" : next;
+    setVerdict(chosen === "clear" ? "" : chosen);
+    post("/recommendations/feedback", {
+      media_type: mediaType,
+      tmdb_id: tmdbId,
+      verdict: chosen,
+    }).catch(() => setVerdict(was));
+  }
+  return (
+    <>
+      <button
+        className={`icon-button liked ${verdict === "liked" ? "on" : ""}`}
+        aria-pressed={verdict === "liked"}
+        aria-label={`Liked ${title}`}
+        title={verdict === "liked" ? "You liked this" : "Liked it"}
+        onClick={() => choose("liked")}
+      >
+        <ThumbsUp
+          size={18}
+          strokeWidth={2}
+          fill={verdict === "liked" ? "currentColor" : "none"}
+        />
+      </button>
+      <button
+        className={`icon-button liked ${verdict === "disliked" ? "on" : ""}`}
+        aria-pressed={verdict === "disliked"}
+        aria-label={`Didn’t like ${title}`}
+        title={verdict === "disliked" ? "You didn’t like this" : "Didn’t like it"}
+        onClick={() => choose("disliked")}
+      >
+        <ThumbsDown
+          size={18}
+          strokeWidth={2}
+          fill={verdict === "disliked" ? "currentColor" : "none"}
+        />
+      </button>
+    </>
   );
 }

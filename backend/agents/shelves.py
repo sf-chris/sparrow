@@ -1,0 +1,244 @@
+"""Shelves on For you: the rows under the top picks.
+
+"More like Heat", "Because you like anime", "More from Denis Villeneuve",
+"Korean films", "New this year", and rows that reach past the usual
+("Something different": their themes in other genres; world cinema in their
+genres; hidden gems; what's popular this week). Plumbing: built from one
+run's scored candidates, no model call. The Recommender chooses which to
+show, in what order and under what name, and leaves out misfits; without it
+the best few show under these default names.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Iterable, Optional
+
+from . import taste as T
+
+KEEP = 20  # titles kept per candidate shelf, best first
+FEWEST = 6  # fewer and it isn't a shelf
+SHOW = 12  # titles shown on a shelf
+SHOWN = 6  # shelves shown when no agent chooses
+# Rows that reach past what someone already watches.
+BROAD = {"different", "world", "gems", "popular"}
+# Ratings fit for a family's shelves.
+KID_SAFE = {"G", "PG", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG"}
+
+LANGUAGES = {
+    "ar": "Arabic", "bn": "Bengali", "cn": "Cantonese", "cs": "Czech", "da": "Danish", "de": "German",
+    "el": "Greek", "es": "Spanish", "fa": "Persian", "fi": "Finnish", "fr": "French", "he": "Hebrew",
+    "hi": "Hindi", "hu": "Hungarian", "id": "Indonesian", "is": "Icelandic", "it": "Italian", "ja": "Japanese",
+    "ko": "Korean", "ml": "Malayalam", "nl": "Dutch", "no": "Norwegian", "pl": "Polish", "pt": "Portuguese",
+    "ro": "Romanian", "ru": "Russian", "sv": "Swedish", "ta": "Tamil", "te": "Telugu", "th": "Thai",
+    "tl": "Filipino", "tr": "Turkish", "uk": "Ukrainian", "vi": "Vietnamese", "zh": "Chinese",
+}
+
+
+@dataclass
+class Shelf:
+    id: str
+    title: str  # the default name
+    kind: str  # like | strand | person | genre | language | new | here | different | world | gems | popular
+    basis: str  # how its titles were found, in plain words, for the agent
+    items: list = field(default_factory=list)  # Scored, best first
+
+    @property
+    def broad(self) -> bool:
+        return self.kind in BROAD
+
+
+def bayes(t: T.Title) -> float:
+    return (t.votes * t.rating + 150 * 6.3) / (t.votes + 150)
+
+
+def suitable(s: T.Scored, taste: T.Taste) -> bool:
+    """Fit to sit on any of this person's shelves: not part of a film series
+    they've watched, no children's titles for grown-ups (or grown-up ones for
+    a family), nothing in what they avoid, and not well below their usual."""
+    t = s.title
+    if s.follows:
+        return False
+    if set(t.genres) & T.FAMILY_GENRES and taste.kids_share < 0.1:
+        return False
+    if taste.kids_share >= 0.3 and t.certification not in KID_SAFE \
+            and (t.certification or not set(t.genres) & T.FAMILY_GENRES):
+        return False  # a family's shelves: rated for children, or made for them when unrated
+    avoided, _ = T.facet_fit(t.genres, taste.avoid.get("genres", {}))
+    themes, _ = T.facet_fit(T._values(t, "keywords"), taste.avoid.get("keywords", {}))
+    if avoided >= 0.5 or themes >= 0.6:
+        return False
+    return bayes(t) >= min(6.4, taste.rating - 1.0)
+
+
+def fill(candidates: Iterable[T.Scored], kinds: str, per_maker: Optional[int] = 2, limit: int = KEEP) -> list:
+    """Up to ``limit`` titles: one per film series, a few per director."""
+    out, series, makers = [], set(), Counter()
+    for s in candidates:
+        t = s.title
+        if kinds != "both" and t.media_type != kinds:
+            continue
+        if t.collection_id and t.collection_id in series:
+            continue
+        if per_maker and any(makers[d] >= per_maker for d in t.directors[:1]):
+            continue
+        out.append(s)
+        if t.collection_id:
+            series.add(t.collection_id)
+        makers.update(t.directors[:1])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _kind_word(taste: T.Taste) -> str:
+    tv = taste.kinds.get("tv", 0.0)
+    return "series" if tv >= 0.65 else "films" if tv <= 0.35 else "films and series"
+
+
+def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], signals: list[T.Signal],
+          kinds: str = "both", today: Optional[date] = None) -> list[Shelf]:
+    """Every shelf worth considering for this person, closest to their taste first."""
+    today = today or date.today()
+    pool = [s for s in scored if suitable(s, taste)]
+    ranked = sorted(pool, key=lambda s: -s.score)
+    weights = dict(taste.seeds)
+    out: list[Shelf] = []
+
+    def add(shelf_id, title, kind, basis, items, per_maker=2):
+        items = fill(items, kinds, per_maker)
+        if len(items) < FEWEST:
+            return
+        top = {s.key for s in items[:8]}
+        for other in out:
+            if len(top & {s.key for s in other.items[:8]}) >= 6:
+                return  # nearly the same row as one already here
+        out.append(Shelf(shelf_id, title, kind, basis, items))
+
+    # More like: the latest thing they liked, then each main strand's favourite.
+    seeds: list[str] = []
+    for s in sorted(signals, key=lambda s: -s.at):
+        if s.kind in ("finished", "liked", "watching") and weights.get(s.key, 0) > 0 and s.key in titles:
+            seeds.append(s.key)
+            break
+    for strand in taste.strands[:3]:
+        if strand["seeds"][0] not in seeds:
+            seeds.append(strand["seeds"][0])
+    for key, _ in taste.seeds:
+        if len(seeds) >= 4:
+            break
+        if key not in seeds:
+            seeds.append(key)
+    for key in seeds[:4]:
+        if key not in titles:
+            continue
+        name = titles[key].title
+        add(f"like:{key}", f"More like {name}", "like",
+            f"the catalogue's more-like-this for {name}, which they watched", [s for s in ranked if key in s.because])
+
+    # Strands of their taste.
+    for strand in taste.strands[:4]:
+        if strand["share"] < 0.12 and len(taste.strands) > 1:
+            continue
+        members = [titles[k] for k in strand["seeds"] if k in titles]
+        # A strand of series is a row of series (and of films, films).
+        kind = {m.media_type for m in members}
+        near = {s.key: max((T.likeness(s.title, m) for m in members), default=0.0) for s in pool}
+        items = sorted((s for s in pool if (near[s.key] >= 0.2 or set(s.because) & set(strand["seeds"]))
+                        and (len(kind) > 1 or s.title.media_type in kind)),
+                       key=lambda s: -(s.score + 0.5 * near[s.key]))
+        name = strand["name"]
+        add(f"strand:{name}", f"More {name}" if name.endswith(("films", "series")) else f"More {name} stories",
+            "strand", f"close to what they watched in this strand ({', '.join(strand['titles'][:3])})", items)
+
+    # People who recur in what they watch.
+    for name, strength in list(taste.facets.get("people", {}).items())[:3]:
+        if strength < 0.35:
+            continue
+        items = [s for s in ranked if f"person:{name}" in s.sources or name in s.title.people]
+        directed = [s for s in items if name in s.title.directors]
+        if len(directed) * 2 >= len(items):  # a director's row: what they made, not what they appear in
+            add(f"person:{name}", f"More from {name}", "person", f"titles made by {name}, who recurs in what they "
+                "watched", directed, per_maker=None)
+        else:
+            add(f"person:{name}", f"With {name}", "person", f"titles starring {name}, who recurs in what they "
+                "watched", [s for s in items if name in s.title.cast[:4]], per_maker=None)
+
+    # Languages they choose beyond English.
+    for language, strength in taste.facets.get("language", {}).items():
+        if language == "en" or strength < 0.3:
+            continue
+        word = LANGUAGES.get(language, language)
+        add(f"language:{language}", f"{word} {_kind_word(taste)}", "language",
+            f"titles in {word}, which they watch", [s for s in ranked if s.title.language == language])
+
+    # Their main genres.
+    for genre in list(taste.facets.get("genres", {}))[:2]:
+        add(f"genre:{genre}", f"More {genre.lower()}", "genre", f"their genre {genre}, best matches first",
+            [s for s in ranked if genre in s.title.genres[:2]])
+
+    add("new", "New this year", "new", "released in the last year or so, in their genres",
+        [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1])
+    add("here", "Ready to watch in Sparrow", "here", "already in Sparrow and not watched by them",
+        [s for s in ranked if s.in_library])
+
+    # Reaching past the usual.
+    genres = list(taste.facets.get("genres", {}))[:2]
+    themes = [k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.2][:4]
+
+    def stretch(s):
+        return 0.5 * T.quality(s.title) + 0.5 * s.fit.get("keywords", 0) + 0.3 * s.fit.get("people", 0)
+
+    if taste.confidence != "low" and themes:  # with little to go on, everything is a stretch
+        add("different", "Something different", "different",
+            f"their themes ({', '.join(themes)}) in genres they rarely watch",
+            sorted((s for s in pool if ("different" in s.sources or s.lane == "stretch")
+                    and not set(s.title.genres[:1]) & set(genres)), key=lambda s: -stretch(s)))
+    if not any(v >= 0.3 for k, v in taste.facets.get("language", {}).items() if k != "en"):
+        lead = genres[0].lower() if genres else "films"
+        add("world", f"World {lead}" if genres else "World cinema", "world",
+            f"{lead} from outside the English-speaking world, best rated first",
+            [s for s in ranked if "world" in s.sources and s.title.language not in ("en", "")])
+    famous = 10 ** max(2.0, taste.fame - 0.6)
+    add("gems", "Hidden gems", "gems", "very well rated in their genres but not widely seen",
+        sorted((s for s in pool if "gems" in s.sources or (s.title.votes < famous and T.quality(s.title) >= 0.6)),
+               key=lambda s: -(s.score + 0.3 * T.quality(s.title))))
+    add("popular", "Popular this week", "popular", "what many people are watching this week",
+        [s for s in ranked if "popular" in s.sources])
+    return out
+
+
+ORDER = ["like", "strand", "person", "language", "different", "new", "here", "genre", "world", "gems", "popular"]
+
+
+def choose(shelves: list[Shelf], size: int = SHOWN) -> list[Shelf]:
+    """The shelves to show without an agent: one of each kind in order of how
+    close it is to their taste, a second "More like" and strand after, and
+    always one that reaches past the usual."""
+    by_kind: dict[str, list[Shelf]] = {}
+    for shelf in shelves:
+        by_kind.setdefault(shelf.kind, []).append(shelf)
+    chosen = [by_kind[k][0] for k in ORDER if k in by_kind]
+    chosen += [s for k in ("like", "strand") for s in by_kind.get(k, [])[1:2]]
+    chosen.sort(key=lambda s: (ORDER.index(s.kind), shelves.index(s)))
+    picked = chosen[:size]
+    broad = next((s for s in chosen if s.broad), None)
+    if broad and not any(s.broad for s in picked):
+        picked[-1] = broad
+    return picked
+
+
+def arrange(chosen: list[tuple[Shelf, str, set]], taken: set, show: int = SHOW) -> list[tuple[Shelf, str, list]]:
+    """Each chosen shelf's titles, leaving out what's already on the page
+    above it, so a title shows once. Shelves left too short are dropped."""
+    taken = set(taken)
+    out = []
+    for shelf, title, leave_out in chosen:
+        items = [s for s in shelf.items if s.key not in taken and s.key not in leave_out][:show]
+        if len(items) < FEWEST - 1:
+            continue
+        taken |= {s.key for s in items}
+        out.append((shelf, title, items))
+    return out

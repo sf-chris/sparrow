@@ -32,9 +32,10 @@ SIGNAL_WEIGHT = {
     "abandoned": -0.8,  # stopped early a while ago
     "requested": 1.8,
     "followed": 1.0,
-    "liked": 3.0,
+    "liked": 3.0,  # "Liked it": on top of watching it
     "seen": 1.5,  # seen elsewhere, marked from a recommendation
-    "disliked": -3.0,
+    "dismissed": -1.5,  # "Not for me" without watching it
+    "disliked": -3.0,  # "Didn't like it": outweighs having watched it
 }
 POSITIVE = {k for k, v in SIGNAL_WEIGHT.items() if v > 0}
 
@@ -220,11 +221,21 @@ def weights(signals: Iterable[Signal], now: Optional[float] = None) -> dict[str,
     A series watched across many episodes counts more than one sampled."""
     now = now or time.time()
     out: dict[str, float] = defaultdict(float)
+    said: dict[str, Signal] = {}
     for s in signals:
+        if s.kind in ("liked", "disliked"):
+            said[s.key] = s
+            continue
         base = SIGNAL_WEIGHT.get(s.kind, 0.0)
         if s.media_type == "tv" and s.kind in ("finished", "watching") and s.count > 1:
             base *= 1 + min(1.2, math.log2(s.count) / 3)
         out[s.key] += base * decay(s.at, now)
+    # What someone says about a title beats what watching it suggests: a
+    # thumbs-down is a thumbs-down however much they watched; a thumbs-up
+    # adds to it (and lifts a title they stopped early).
+    for key, s in said.items():
+        verdict = SIGNAL_WEIGHT[s.kind] * decay(s.at, now)
+        out[key] = verdict if s.kind == "disliked" else max(0.0, out.get(key, 0.0)) + verdict
     return dict(out)
 
 
@@ -339,10 +350,13 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
     liked = len(positive)
     liked_facets = shares(positive)
     avoided = shares(negative) if negative else {}
+    # One "Not for me" is a hint, a few thumbs-down a pattern: what they avoid
+    # grows with how much they've turned down.
+    certainty = min(1.0, sum(v for _, v in negative) / 4.5)
     # Turning down one romantic drama doesn't mean avoiding drama they love:
     # what they avoid counts only beyond how much they like it.
-    avoided = {f: {v: round(a - liked_facets.get(f, {}).get(v, 0), 4) for v, a in values.items()
-                   if a > liked_facets.get(f, {}).get(v, 0)} for f, values in avoided.items()}
+    avoided = {f: {v: round(a * certainty - liked_facets.get(f, {}).get(v, 0), 4) for v, a in values.items()
+                   if a * certainty > liked_facets.get(f, {}).get(v, 0)} for f, values in avoided.items()}
     return Taste(
         facets=liked_facets,
         avoid=avoided,
