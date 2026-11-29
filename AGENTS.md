@@ -77,8 +77,9 @@ Everything new lives in `backend/agents/`:
   languages, new releases, unwatched titles already in Sparrow), scores them
   and keeps a varied slate, and builds candidate shelves (`shelves.py`: more
   like a favourite, a strand, a director, a language, new, already here, and
-  rows past the usual: their themes in other genres, world cinema, hidden
-  gems, popular this week). The **Recommender** agent picks the set from that
+  rows past the usual: what fans of their favourites also watch outside their
+  main genres, world cinema, popular this week; each kept to the formats,
+  ratings, register and calibre they watch). The **Recommender** agent picks the set from that
   shortlist with a reason each, chooses and names four to seven shelves, and
   writes a sentence about their taste; its finish tool refuses titles it never
   saw, anything watched, requested or turned down, more than two they've

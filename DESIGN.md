@@ -138,9 +138,10 @@ strands so one interest never fills the set. What someone says beats what
 watching suggests: a thumbs-down outweighs having watched it all. Plumbing
 gathers and scores candidates and builds candidate shelves (more like a
 favourite, a strand, a director, a language, new this year, already in
-Sparrow, and rows that reach past the usual: their themes in other genres,
-world cinema in their genres, hidden gems, popular this week); it makes zero
-decisions about what is shown. The Recommender agent, a tool loop on the smart
+Sparrow, and rows that reach past the usual: what fans of their favourites
+also watch outside their main genres, world cinema in their genres, popular
+this week), each kept to the formats, ratings, register and calibre the
+person watches; it makes zero decisions about what is shown. The Recommender agent, a tool loop on the smart
 model at low effort, reads the taste and the shortlist, explores where a
 strand is missing, and saves a varied set with a short, true reason for each,
 four to seven shelves in order with its own names for them, and a sentence
