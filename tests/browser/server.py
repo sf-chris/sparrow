@@ -152,7 +152,7 @@ PICKS = {
     213: ("Hollow Pines", "movie", ["Mystery"], ["forest", "detective"]),
     214: ("Afterglow", "movie", ["Romance"], ["letters", "seaside"]),
     # Enough beyond the top picks for shelves.
-    215: ("Harbour Lights", "movie", ["Drama", "Romance"], ["lighthouse", "letters"]),
+    215: ("The Lamplighter", "movie", ["Drama", "Romance"], ["lighthouse", "letters"]),
     216: ("The Quiet Coast", "tv", ["Drama", "Mystery"], ["island", "grief"]),
     217: ("Saltmarsh", "movie", ["Mystery", "Thriller"], ["storm", "detective"]),
     218: ("Northern Static", "movie", ["Science Fiction", "Thriller"], ["radio", "night"]),
