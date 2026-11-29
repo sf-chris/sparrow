@@ -197,6 +197,25 @@ class TasteTests(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)))
         self.assertNotIn("movie:4", keys)
 
+    def test_shelves_keep_to_the_formats_and_ratings_they_watch(self):
+        titles = self.titles()
+        nature = T.build_taste([T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21)], titles, NOW)
+        ways = S.habits(nature, titles)
+        self.assertEqual(ways.need, {"Documentary"})  # documentaries only: so are their shelves
+        crime = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3)], titles, NOW)
+        self.assertIn("Documentary", S.habits(crime, titles).never)
+        doc = T.score(titles["tv:22"], crime, 0.2, [], NOW)
+        self.assertFalse(S.suitable(doc, crime, S.habits(crime, titles)))
+        self.assertTrue(S.suitable(T.score(titles["tv:22"], nature, 0.2, [], NOW), nature, ways))
+        # Adult-rated titles stay off the shelves of someone who never watches them.
+        gentle = {k: T.Title.from_dict({**t.to_dict(), "certification": "PG-13"}) for k, t in titles.items()}
+        rated = {**gentle, "movie:9": T.Title.from_dict({**gentle["movie:9"].to_dict(), "certification": "R"})}
+        taste = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3)], rated, NOW)
+        ways = S.habits(taste, rated)
+        self.assertFalse(ways.mature)
+        self.assertFalse(S.suitable(T.score(rated["movie:9"], taste, 0.2, [], NOW), taste, ways))
+        self.assertTrue(S.suitable(T.score(rated["movie:10"], taste, 0.2, [], NOW), taste, ways))
+
     def test_watch_kind_reads_progress(self):
         self.assertEqual(T.watch_kind(95, 100, False, NOW, NOW), "finished")
         self.assertEqual(T.watch_kind(50, 100, False, NOW, NOW), "watching")
@@ -397,7 +416,8 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
                 {"id": "movie:31", "title": "Little Robot", "reason": "A warm robot story"}]}),
         ]
         self.service.runtime._call_api = AsyncMock(side_effect=calls)
-        data = await self.recs.generate(self.owner["id"])
+        with patch("backend.agents.recommendations.S.build", lambda *a, **k: []):  # picks only here
+            data = await self.recs.generate(self.owner["id"])
         self.assertEqual(data["source"], "agent")
         # The slipped id was put right from its title.
         self.assertEqual([p["key"] for p in data["picks"]], ["movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:30"])

@@ -20,7 +20,7 @@ from . import taste as T
 
 KEEP = 20  # titles kept per candidate shelf, best first
 FEWEST = 6  # fewer and it isn't a shelf
-SHOW = 12  # titles shown on a shelf
+SHOW = 10  # titles shown on a shelf
 SHOWN = 6  # shelves shown when no agent chooses
 # Rows that reach past what someone already watches.
 BROAD = {"different", "world", "gems", "popular"}
@@ -54,13 +54,57 @@ def bayes(t: T.Title) -> float:
     return (t.votes * t.rating + 150 * 6.3) / (t.votes + 150)
 
 
-def suitable(s: T.Scored, taste: T.Taste) -> bool:
+MATURE = {"R", "NC-17", "TV-MA"}
+FORMATS = ("Animation", "Documentary")  # genres that are really a kind of title
+
+
+@dataclass
+class Habits:
+    """What someone's watching says about every shelf, beyond genres: a
+    format they always watch (anime; documentaries) or never do, whether
+    they watch adult-rated titles, and series in other languages."""
+
+    need: set = field(default_factory=set)
+    never: set = field(default_factory=set)
+    mature: bool = True
+    foreign_series: bool = True
+
+
+def habits(taste: T.Taste, titles: dict[str, T.Title]) -> Habits:
+    liked = [(titles[k], w) for k, w in taste.seeds if k in titles]
+    total = sum(w for _, w in liked) or 1.0
+
+    def share(test) -> float:
+        return sum(w for t, w in liked if test(t)) / total
+
+    out = Habits()
+    for genre in FORMATS:
+        part = share(lambda t: genre in t.genres)
+        if part >= 0.7:
+            out.need.add(genre)
+        elif part < 0.15:
+            out.never.add(genre)
+    rated = share(lambda t: bool(t.certification))
+    out.mature = rated < 0.3 or share(lambda t: t.certification in MATURE) >= 0.2 * rated
+    out.foreign_series = share(lambda t: t.language not in ("en", "")) >= 0.1
+    return out
+
+
+def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool:
     """Fit to sit on any of this person's shelves: not part of a film series
-    they've watched, no children's titles for grown-ups (or grown-up ones for
-    a family), nothing in what they avoid, and not well below their usual."""
+    they've watched, in the formats they watch, no children's titles for
+    grown-ups (or grown-up ones for a family, or adult-rated ones for someone
+    who never watches them), nothing in what they avoid, and not well below
+    their usual."""
     t = s.title
     if s.follows:
         return False
+    if ways:
+        genres = set(t.genres)
+        if not ways.need <= genres or ways.never & genres:
+            return False
+        if not ways.mature and t.certification in MATURE:
+            return False
     if set(t.genres) & T.FAMILY_GENRES and taste.kids_share < 0.1:
         return False
     if taste.kids_share >= 0.3 and t.certification not in KID_SAFE \
@@ -102,12 +146,22 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
           kinds: str = "both", today: Optional[date] = None) -> list[Shelf]:
     """Every shelf worth considering for this person, closest to their taste first."""
     today = today or date.today()
-    pool = [s for s in scored if suitable(s, taste)]
+    ways = habits(taste, titles)
+    pool = [s for s in scored if suitable(s, taste, ways)]
     ranked = sorted(pool, key=lambda s: -s.score)
     weights = dict(taste.seeds)
+    # A shelf's titles should be ones the person would plausibly pick: at
+    # least half-way up the pool, and in their genres.
+    middle = sorted(s.score for s in pool)[len(pool) // 2] if pool else 0.0
+
+    def fits(s, genres=0.5):
+        return s.score >= middle and s.fit.get("genres", 0) >= genres
+
     out: list[Shelf] = []
 
     def add(shelf_id, title, kind, basis, items, per_maker=2):
+        if not ways.foreign_series and kind not in ("world", "language"):
+            items = [s for s in items if s.title.media_type != "tv" or s.title.language in ("en", "")]
         items = fill(items, kinds, per_maker)
         if len(items) < FEWEST:
             return
@@ -134,9 +188,12 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     for key in seeds[:4]:
         if key not in titles:
             continue
-        name = titles[key].title
-        add(f"like:{key}", f"More like {name}", "like",
-            f"the catalogue's more-like-this for {name}, which they watched", [s for s in ranked if key in s.because])
+        seed = titles[key]
+        # The catalogue's list, kept to titles that really resemble this one.
+        near = {s.key: T.likeness(s.title, seed) for s in pool if key in s.because}
+        add(f"like:{key}", f"More like {seed.title}", "like",
+            f"the catalogue's more-like-this for {seed.title}, which they watched",
+            sorted((s for s in pool if near.get(s.key, 0) >= 0.12), key=lambda s: -(s.score + 0.5 * near[s.key])))
 
     # Strands of their taste.
     for strand in taste.strands[:4]:
@@ -177,10 +234,10 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     # Their main genres.
     for genre in list(taste.facets.get("genres", {}))[:2]:
         add(f"genre:{genre}", f"More {genre.lower()}", "genre", f"their genre {genre}, best matches first",
-            [s for s in ranked if genre in s.title.genres[:2]])
+            [s for s in ranked if genre in s.title.genres[:2] and fits(s, 0.3)])
 
-    add("new", "New this year", "new", "released in the last year or so, in their genres",
-        [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1])
+    add("new", "New this year", "new", "released in the last year or so, close to their taste",
+        [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1 and fits(s)])
     add("here", "Ready to watch in Sparrow", "here", "already in Sparrow and not watched by them",
         [s for s in ranked if s.in_library])
 
@@ -189,13 +246,17 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     themes = [k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.2][:4]
 
     def stretch(s):
-        return 0.5 * T.quality(s.title) + 0.5 * s.fit.get("keywords", 0) + 0.3 * s.fit.get("people", 0)
+        # Well made, sharing their themes or people, and (best) on the
+        # catalogue's more-like-this for something they liked.
+        return (0.5 * T.quality(s.title) + 0.5 * s.fit.get("keywords", 0) + 0.3 * s.fit.get("people", 0)
+                + 0.3 * ("similar" in s.sources))
 
     if taste.confidence != "low" and themes:  # with little to go on, everything is a stretch
         add("different", "Something different", "different",
-            f"their themes ({', '.join(themes)}) in genres they rarely watch",
+            f"their themes ({', '.join(themes)}) in genres they rarely watch, well rated",
             sorted((s for s in pool if ("different" in s.sources or s.lane == "stretch")
-                    and not set(s.title.genres[:1]) & set(genres)), key=lambda s: -stretch(s)))
+                    and not set(s.title.genres[:1]) & (set(genres) - ways.need)
+                    and T.quality(s.title) >= 0.5), key=lambda s: -stretch(s)))
     if not any(v >= 0.3 for k, v in taste.facets.get("language", {}).items() if k != "en"):
         lead = genres[0].lower() if genres else "films"
         add("world", f"World {lead}" if genres else "World cinema", "world",
@@ -203,10 +264,10 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
             [s for s in ranked if "world" in s.sources and s.title.language not in ("en", "")])
     famous = 10 ** max(2.0, taste.fame - 0.6)
     add("gems", "Hidden gems", "gems", "very well rated in their genres but not widely seen",
-        sorted((s for s in pool if "gems" in s.sources or (s.title.votes < famous and T.quality(s.title) >= 0.6)),
-               key=lambda s: -(s.score + 0.3 * T.quality(s.title))))
-    add("popular", "Popular this week", "popular", "what many people are watching this week",
-        [s for s in ranked if "popular" in s.sources])
+        sorted((s for s in pool if ("gems" in s.sources or s.title.votes < famous) and T.quality(s.title) >= 0.6
+                and fits(s)), key=lambda s: -(s.score + 0.3 * T.quality(s.title))))
+    add("popular", "Popular this week", "popular", "what many people are watching this week, in their genres",
+        [s for s in ranked if "popular" in s.sources and fits(s, 0.3)])
     return out
 
 
