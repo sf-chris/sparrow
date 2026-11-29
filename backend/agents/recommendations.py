@@ -839,7 +839,8 @@ class Recommendations:
         "(about, genres, themes, people, the titles they watched); never guess a plot, a cast member or a link. "
         "Name the thing they watched or the shared person or theme. Never cite a title they haven't watched. "
         "No hype, no ratings, no spoilers, no 'you'll love'.\n"
-        "Shelves: rows of titles shown under your picks. Choose 4 to 7 from the shelves tool, in the order to show: "
+        "Shelves: rows of titles shown under your picks, the more good ones the better. Choose 4 to 7 from the "
+        "shelves tool, in the order to show: "
         "the strongest first, and at least one that broadens their taste (broadens: true) so the page isn't only "
         "more of the same. Skip a shelf whose titles are mostly wrong for them. Read every title on a shelf you "
         "keep and put in leave_out each id that doesn't fit this person (a genre, tone, age or format they don't "
@@ -1027,7 +1028,7 @@ class Recommendations:
             out = []
             for shelf in work["shelves"]:
                 lines = []
-                for s in shelf.items[:S.SHOW]:
+                for s in shelf.items[:S.SHOW + 4]:  # spares for what's left out or picked
                     t = s.title
                     bits = [t.year, *(g.lower() for g in t.genres[:2])]
                     if t.language not in ("en", ""):
@@ -1123,8 +1124,9 @@ class Recommendations:
             candidates = {shelf.id: shelf for shelf in work["shelves"]}
             wanted = args.get("shelves") if isinstance(args.get("shelves"), list) else []
             shelves, used = [], set()
-            if len(candidates) >= 3 and len(wanted) < 3:
-                problems.append("choose 3 to 7 shelves from the shelves tool (call it first if you haven't)")
+            fewest = min(4, len(candidates))
+            if len(wanted) < fewest:
+                problems.append(f"choose {fewest} to 7 shelves from the shelves tool (call it first if you haven't)")
             for row in wanted[:8]:
                 if not isinstance(row, dict):
                     continue
@@ -1147,6 +1149,15 @@ class Recommendations:
             if len(candidates) >= 3 and any(c.broad for c in candidates.values()) \
                     and shelves and not any(shelf.broad for shelf, _, _ in shelves):
                 problems.append("include a shelf that broadens their taste (one marked broadens)")
+            if shelves:
+                # A shelf left too short once the picks and leave_out come off
+                # isn't shown: say so, rather than quietly showing fewer.
+                kept = {shelf.id for shelf, _, _ in S.arrange(shelves, {s.key for s, _ in chosen})}
+                short = [name for shelf, name, _ in shelves if shelf.id not in kept]
+                if short:
+                    problems.append(f"{', '.join(repr(n) for n in short)} would keep fewer than {S.FEWEST - 1} titles "
+                                    "once your picks, leave_out and the shelves above take theirs; leave out fewer "
+                                    "there, or choose another shelf")
             if taste.confidence == "low":
                 # Reading one title too deeply: its own themes across most of the set.
                 theirs = {k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.3}

@@ -458,7 +458,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         real = S.build
 
         def build(scored, taste, *args, **kwargs):
-            shelves = real(scored, taste, *args, **kwargs)
+            shelves = [s for s in real(scored, taste, *args, **kwargs) if s.id in ("like:movie:1", "different")]
             crime = sorted((s for s in scored if "Crime" in s.title.genres and not s.follows), key=lambda s: s.title.year)
             return shelves + [S.Shelf("genre:Crime", "More crime", "genre", "their genre", crime)]
 
@@ -468,9 +468,11 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             response("taste", {}),
             response("candidates", {}),
             response("shelves", {}),
-            # Refused: nothing that broadens, and a name citing a title they haven't watched.
+            # Refused: nothing that broadens, a name citing a title they haven't
+            # watched, and a shelf left too short to show.
             response("finish", {"persona": "You like crime.", "picks": picks, "shelves": [
-                {"id": "like:movie:1", "title": "Heists and hard cops"},
+                {"id": "like:movie:1", "title": "Heists and hard cops",
+                 "leave_out": [f"movie:{n}" for n in range(4, 30)]},
                 {"id": "like:movie:1", "title": "Heists again"},
                 {"id": "genre:Crime", "title": "If you liked Gold Train"}]}),
             response("finish", {"persona": "You like tense crime films.", "picks": picks, "shelves": [
@@ -494,6 +496,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("haven't watched", refusal)
         self.assertIn("listed twice", refusal)
         self.assertIn("broadens", refusal)
+        self.assertIn("would keep fewer", refusal)
 
     async def test_liked_or_not_from_anywhere_shapes_the_page(self):
         await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
