@@ -955,17 +955,25 @@ class Recommendations:
                 if settings["kinds"] == "both" and taste.kinds.get(kind, 0) < 0.15 and len(some) > 1:
                     problems.append(f"they rarely watch {word}, so one at most ({', '.join(some)})")
             watched = {k for k, _ in taste.seeds} | {s.key for s in work["signals"]}
-            names = {t.title: k for k, t in work["titles"].items() if len(t.title) >= 5 and k not in watched}
+            seen_names = {t.title.casefold() for k, t in work["titles"].items() if k in watched}
+            seen_names |= {s.title.casefold() for s in work["signals"] if s.title}
+            # Titles of two words or more (one word is too often an ordinary
+            # word or part of a name), not shared with something they watched.
+            names = {t.title: k for k, t in work["titles"].items()
+                     if k not in watched and len(t.title.split()) >= 2 and t.title.casefold() not in seen_names}
             for s, reason in chosen:
-                cited = [n for n, k in names.items() if k != s.key and re.search(rf"(?<!\w){re.escape(n)}(?!\w)", reason)]
+                cited = [n for n, k in names.items() if k != s.key and re.search(
+                    rf"(?<![\w-]){re.escape(n)}(?![\w-]|\s+[A-Z0-9])", reason)]
                 if cited:
                     problems.append(f"the reason for {s.title.title} names {cited[0]}, which they haven't watched; "
                                     "name what they did watch, or a shared person or theme")
             if taste.confidence == "low":
-                themes = Counter(k for s, _ in chosen for k in set(T._values(s.title, "keywords")))
-                heavy = [k for k, n in themes.items() if n > 3]
+                # Reading one title too deeply: its own themes across most of the set.
+                theirs = {k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.3}
+                themes = Counter(k for s, _ in chosen for k in set(T._values(s.title, "keywords")) if k in theirs)
+                heavy = [k for k, n in themes.items() if n > 4]
                 if heavy:
-                    problems.append(f"with so little to go on, keep to three titles about {heavy[0]}; vary the rest")
+                    problems.append(f"with so little to go on, keep to four titles about {heavy[0]}; vary the rest")
             makers = Counter(d for s, _ in chosen for d in s.title.directors[:1])
             crowded = [d for d, n in makers.items() if n > 2]
             if crowded:
