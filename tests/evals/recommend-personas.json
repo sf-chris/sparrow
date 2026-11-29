@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "about": "Synthetic viewers for the For you evaluation. Each history item is a title the persona engaged with: finished (a film watched to the end; for a series, episodes finished), watching (well into it), requested (asked Sparrow for it), followed, seen (marked from a recommendation), disliked (turned a pick down). days: how long ago.",
+  "personas": [
+    {
+      "id": "crime-thriller",
+      "name": "The crime-thriller regular",
+      "description": "A 45-year-old who watches tense, grown-up crime thrillers and police procedurals most weekends. Loves Michael Mann, David Fincher, Denis Villeneuve, the Coen brothers. Prefers films, some prestige crime TV. Not into romantic comedies, superheroes or anything for kids.",
+      "history": [
+        ["movie", "Heat", 1995, "finished", 1, 20],
+        ["movie", "Zodiac", 2007, "finished", 1, 35],
+        ["movie", "Sicario", 2015, "finished", 1, 40],
+        ["movie", "Prisoners", 2013, "finished", 1, 60],
+        ["movie", "No Country for Old Men", 2007, "finished", 1, 90],
+        ["movie", "The Departed", 2006, "finished", 1, 120],
+        ["movie", "Collateral", 2004, "finished", 1, 14],
+        ["movie", "The Town", 2010, "finished", 1, 150],
+        ["movie", "Gone Girl", 2014, "requested", 1, 5],
+        ["tv", "Mindhunter", 2017, "finished", 19, 30],
+        ["movie", "Love Actually", 2003, "disliked", 1, 10]
+      ]
+    },
+    {
+      "id": "prestige-tv",
+      "name": "The prestige-TV binger",
+      "description": "Watches almost only acclaimed drama series, a season or two at a time: morally complex characters, slow-burn storytelling, power and family. Rarely watches films. Would want the next great drama series, not sitcoms or reality TV.",
+      "history": [
+        ["tv", "Breaking Bad", 2008, "finished", 62, 200],
+        ["tv", "Better Call Saul", 2015, "finished", 63, 100],
+        ["tv", "Succession", 2018, "finished", 39, 40],
+        ["tv", "The Wire", 2002, "finished", 60, 300],
+        ["tv", "Mad Men", 2007, "watching", 30, 15],
+        ["tv", "Chernobyl", 2019, "finished", 5, 80],
+        ["tv", "True Detective", 2014, "finished", 8, 120],
+        ["tv", "Fargo", 2014, "finished", 20, 60],
+        ["tv", "The Sopranos", 1999, "requested", 1, 3],
+        ["movie", "The Irishman", 2019, "finished", 1, 50]
+      ]
+    },
+    {
+      "id": "world-cinema",
+      "name": "The world-cinema cinephile",
+      "description": "A cinephile who loves international arthouse films: Korean, Japanese, French, East Asian and European auteurs, quiet character studies, romance and grief, festival winners. Dislikes blockbusters and superhero films. Happy with subtitles; mostly films.",
+      "history": [
+        ["movie", "Parasite", 2019, "finished", 1, 300],
+        ["movie", "In the Mood for Love", 2000, "finished", 1, 100],
+        ["movie", "Portrait of a Lady on Fire", 2019, "finished", 1, 80],
+        ["movie", "Burning", 2018, "finished", 1, 60],
+        ["movie", "Drive My Car", 2021, "finished", 1, 45],
+        ["movie", "The Handmaiden", 2016, "finished", 1, 120],
+        ["movie", "Cold War", 2018, "finished", 1, 30],
+        ["movie", "Past Lives", 2023, "finished", 1, 20],
+        ["movie", "Aftersun", 2022, "finished", 1, 15],
+        ["movie", "Anatomy of a Fall", 2023, "requested", 1, 4],
+        ["movie", "Tokyo Story", 1953, "finished", 1, 200],
+        ["movie", "Avengers: Endgame", 2019, "disliked", 1, 7]
+      ]
+    },
+    {
+      "id": "family",
+      "name": "Family movie night",
+      "description": "A parent picking for movie night with kids aged 6 to 10: animated and live-action family films, funny and warm, nothing scary or adult. The kids also watch Bluey. Wants things the whole family enjoys.",
+      "history": [
+        ["movie", "Paddington 2", 2017, "finished", 1, 30],
+        ["movie", "Coco", 2017, "finished", 1, 60],
+        ["movie", "Moana", 2016, "finished", 1, 90],
+        ["movie", "Inside Out", 2015, "finished", 1, 45],
+        ["movie", "Spider-Man: Into the Spider-Verse", 2018, "finished", 1, 20],
+        ["movie", "Encanto", 2021, "finished", 1, 70],
+        ["movie", "The Mitchells vs. the Machines", 2021, "finished", 1, 15],
+        ["movie", "Zootopia", 2016, "finished", 1, 100],
+        ["tv", "Bluey", 2018, "finished", 45, 10],
+        ["movie", "Kung Fu Panda", 2008, "requested", 1, 2]
+      ]
+    },
+    {
+      "id": "horror",
+      "name": "The horror devotee",
+      "description": "Loves modern elevated horror and folk horror (A24-style dread, grief, cults, possession), plus effective crowd-pleasing scares. Watches mostly films, the odd horror series. Not interested in comedies or family films.",
+      "history": [
+        ["movie", "Hereditary", 2018, "finished", 1, 40],
+        ["movie", "The Witch", 2015, "finished", 1, 90],
+        ["movie", "It Follows", 2015, "finished", 1, 120],
+        ["movie", "Get Out", 2017, "finished", 1, 200],
+        ["movie", "The Babadook", 2014, "finished", 1, 150],
+        ["movie", "Midsommar", 2019, "finished", 1, 35],
+        ["movie", "Talk to Me", 2023, "finished", 1, 12],
+        ["movie", "Barbarian", 2022, "finished", 1, 25],
+        ["movie", "The Conjuring", 2013, "finished", 1, 300],
+        ["movie", "Saint Maud", 2019, "requested", 1, 3],
+        ["tv", "The Haunting of Hill House", 2018, "finished", 10, 60]
+      ]
+    },
+    {
+      "id": "anime",
+      "name": "The anime fan",
+      "description": "Watches Japanese anime: big shonen action series, seinen dramas, and the classic anime films (Ghibli, Satoshi Kon, Makoto Shinkai). Mostly series. Would want more great anime, not Western cartoons.",
+      "history": [
+        ["tv", "Attack on Titan", 2013, "finished", 87, 100],
+        ["tv", "Fullmetal Alchemist: Brotherhood", 2009, "finished", 64, 200],
+        ["tv", "Cowboy Bebop", 1998, "finished", 26, 150],
+        ["tv", "Demon Slayer: Kimetsu no Yaiba", 2019, "finished", 44, 40],
+        ["tv", "Jujutsu Kaisen", 2020, "finished", 47, 20],
+        ["tv", "Vinland Saga", 2019, "watching", 20, 5],
+        ["tv", "Frieren: Beyond Journey's End", 2023, "finished", 28, 30],
+        ["movie", "Spirited Away", 2001, "finished", 1, 300],
+        ["movie", "Your Name.", 2016, "finished", 1, 80],
+        ["movie", "Perfect Blue", 1997, "requested", 1, 6]
+      ]
+    },
+    {
+      "id": "sci-fi",
+      "name": "The thoughtful sci-fi fan",
+      "description": "Loves cerebral science fiction: big ideas, first contact, AI, time, dystopias, beautiful worldbuilding. Villeneuve, Nolan, Alex Garland. Watches both films and sci-fi series. Not into broad comedy or romance.",
+      "history": [
+        ["movie", "Arrival", 2016, "finished", 1, 100],
+        ["movie", "Blade Runner 2049", 2017, "finished", 1, 60],
+        ["movie", "Dune", 2021, "finished", 1, 40],
+        ["movie", "Interstellar", 2014, "finished", 1, 200],
+        ["movie", "Ex Machina", 2015, "finished", 1, 90],
+        ["movie", "Annihilation", 2018, "finished", 1, 30],
+        ["movie", "Children of Men", 2006, "finished", 1, 150],
+        ["movie", "Moon", 2009, "finished", 1, 120],
+        ["tv", "The Expanse", 2015, "finished", 30, 50],
+        ["tv", "Severance", 2022, "finished", 19, 10],
+        ["tv", "Dark", 2017, "requested", 1, 3]
+      ]
+    },
+    {
+      "id": "comfort-comedy",
+      "name": "The comfort-comedy watcher",
+      "description": "Unwinds with feel-good sitcoms and warm romantic comedies; rewatches The Office. Likes light, funny, kind stories. Avoids horror, gore and heavy, bleak dramas.",
+      "history": [
+        ["tv", "The Office", 2005, "finished", 120, 30],
+        ["tv", "Parks and Recreation", 2009, "finished", 80, 60],
+        ["tv", "Brooklyn Nine-Nine", 2013, "finished", 100, 20],
+        ["tv", "Schitt's Creek", 2015, "finished", 60, 90],
+        ["tv", "Ted Lasso", 2020, "finished", 34, 40],
+        ["movie", "Crazy Rich Asians", 2018, "finished", 1, 50],
+        ["movie", "When Harry Met Sally...", 1989, "finished", 1, 100],
+        ["movie", "Notting Hill", 1999, "finished", 1, 120],
+        ["movie", "Palm Springs", 2020, "requested", 1, 5],
+        ["movie", "Hereditary", 2018, "disliked", 1, 8]
+      ]
+    },
+    {
+      "id": "documentary",
+      "name": "The documentary and true-crime viewer",
+      "description": "Watches documentaries: true crime series, nature, sport and adventure, social and political films. Real stories over fiction. Both films and docuseries.",
+      "history": [
+        ["movie", "Free Solo", 2018, "finished", 1, 60],
+        ["tv", "Making a Murderer", 2015, "finished", 20, 100],
+        ["tv", "The Jinx: The Life and Deaths of Robert Durst", 2015, "finished", 6, 40],
+        ["tv", "Planet Earth II", 2016, "finished", 6, 150],
+        ["movie", "Icarus", 2017, "finished", 1, 80],
+        ["tv", "Wild Wild Country", 2018, "finished", 6, 30],
+        ["movie", "Won't You Be My Neighbor?", 2018, "finished", 1, 120],
+        ["movie", "13th", 2016, "finished", 1, 200],
+        ["tv", "The Last Dance", 2020, "requested", 1, 4]
+      ]
+    },
+    {
+      "id": "new-user",
+      "name": "The brand-new user",
+      "description": "Just started using Sparrow: watched Oppenheimer to the end and a few episodes of The Bear. Nothing else is known yet. Recommendations should be broadly appealing, well-made adult films and series near those two.",
+      "history": [
+        ["movie", "Oppenheimer", 2023, "finished", 1, 3],
+        ["tv", "The Bear", 2022, "watching", 3, 1]
+      ]
+    }
+  ]
+}

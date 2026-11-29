@@ -98,6 +98,12 @@ ROLES: dict[str, Role] = {
         "discovery", "cheap", "Discovery: finds and inspects titles for a description; no acquisition authority",
         max_steps=8, max_tokens=1400,
         prompt=("backend.agents.discovery:Discovery.register",), tools=("backend.agents.discovery:Discovery.tools",)),
+    "recommender": Role(
+        "recommender", "cheap", "Recommender: chooses a person's For you set from their taste and a scored shortlist; no acquisition authority",
+        # Allowance per person per day (its budget scope carries the date).
+        max_steps=7, max_tokens=4000, max_dollars=0.20,
+        prompt=("backend.agents.recommendations:Recommendations.SYSTEM",),
+        tools=("backend.agents.recommendations:Recommendations.tools",)),
     "fetch_scout": Role(
         "fetch", "fetch", "Fetch: the cheap model reads the scout's short list and proposes one row",
         note_only_limit=2, idle_backoff=3600, title_letters=8,
