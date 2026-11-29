@@ -87,6 +87,11 @@ async def fetch(path, params):
     return details(parts[0], int(parts[1]))
 
 
+def name(key):
+    kind, number = key.split(":")
+    return CATALOGUE[(kind, int(number))][0]
+
+
 def title(kind, number) -> T.Title:
     t = T.title_from_tmdb(kind, details(kind, number))
     return t
@@ -301,16 +306,20 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             response("candidates", {}),
             # Refused: a title it never saw, one already watched, and three it has probably seen.
             response("finish", {"persona": "You like crime.", "picks": [
-                {"id": "movie:999", "reason": "Invented"}, {"id": "movie:1", "reason": "Watched"},
-                *[{"id": k, "reason": "Fits"} for k in ("movie:4", "movie:6", "tv:22", "movie:7", "movie:8")]]}),
+                {"id": "movie:999", "title": "Invented", "reason": "Invented"},
+                {"id": "movie:1", "title": "Harbour Heist", "reason": "Watched"},
+                *[{"id": k, "title": name(k), "reason": "Fits"} for k in ("movie:4", "movie:6", "tv:22", "movie:7", "movie:8")]]}),
+            # A slipped id: Little Robot's title with Bunny Town's id.
             response("finish", {"persona": "You go for crime films and nature series.", "picks": [
-                {"id": k, "reason": f"Like what you watched ({k})"}
-                for k in ("movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:31")]}),
+                *[{"id": k, "title": name(k), "reason": f"Like what you watched ({k})"}
+                  for k in ("movie:4", "movie:6", "tv:23", "movie:7", "movie:8")],
+                {"id": "movie:31", "title": "Little Robot", "reason": "A warm robot story"}]}),
         ]
         self.service.runtime._call_api = AsyncMock(side_effect=calls)
         data = await self.recs.generate(self.owner["id"])
         self.assertEqual(data["source"], "agent")
-        self.assertEqual([p["key"] for p in data["picks"]], ["movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:31"])
+        # The slipped id was put right from its title.
+        self.assertEqual([p["key"] for p in data["picks"]], ["movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:30"])
         self.assertEqual(data["persona"], "You go for crime films and nature series.")
         session = self.service.store.get_session(data["session_id"])
         self.assertEqual(session.status, SessionStatus.CLOSED)

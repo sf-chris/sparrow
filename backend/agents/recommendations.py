@@ -40,6 +40,7 @@ from . import taste as T
 from .models import AgentKind, AgentSession, CaseState, Event, SessionStatus
 from .node_executor import canonical
 from .runtime import AgentSpec, ToolDef, ToolError
+from .title_index import plain
 
 log = logging.getLogger("sparrow.agents.recommendations")
 
@@ -84,6 +85,18 @@ def normalise_genres(title: T.Title) -> T.Title:
         genres.extend(TV_GENRE_WORDS.get(g, [g]))
     title.genres = list(dict.fromkeys(genres))
     return title
+
+
+def same_title(a: str, b: str) -> bool:
+    """Two plain titles naming the same thing: equal, one the start of the
+    other ("demon slayer" for the full series name), or nearly the same."""
+    if not a or not b:
+        return False
+    if a == b or b.startswith(a + " ") or a.startswith(b + " "):
+        return True
+    from rapidfuzz import fuzz
+
+    return fuzz.ratio(a, b) >= 90
 
 
 def poster(path: str) -> Optional[str]:
@@ -924,12 +937,30 @@ class Recommendations:
             picks = picks[: PICKS + 2]  # the first ones, in the order given
             settings = self.row(ctx.session.user_id)["settings"]
             seen, series, problems, chosen = set(), {}, [], []
+            by_name: dict[str, list[str]] = defaultdict(list)
+            for k, cand in work["pool"].items():
+                by_name[plain(cand.title.title)].append(k)
             for p in picks:
                 if not isinstance(p, dict):
-                    problems.append("each pick needs an id and a reason")
+                    problems.append("each pick needs an id, its title and a reason")
                     continue
                 key = str(p.get("id", ""))
+                named = plain(str(p.get("title") or ""))
                 s = work["pool"].get(key)
+                # The id and the title must be the same title: a slipped id
+                # would show one film under another's reason.
+                if named and key not in work["exclude"] and (not s or not same_title(named, plain(s.title.title))):
+                    # Put a slipped id right only from an exact title.
+                    matches = by_name.get(named, [])
+                    if len(matches) == 1:
+                        ctx.facts.setdefault("ids_corrected", []).append(f"{key}->{matches[0]}")
+                        key, s = matches[0], work["pool"][matches[0]]
+                    elif s:
+                        problems.append(f"{key} is {s.title.title}, not {p.get('title')}; use the id shown for the title you mean")
+                        continue
+                elif not named and s:
+                    problems.append(f"give the title with {key} ({s.title.title})")
+                    continue
                 reason = " ".join(str(p.get("reason") or "").split())
                 if key in work["exclude"]:
                     name = work["titles"][key].title if key in work["titles"] else key
@@ -1018,11 +1049,12 @@ class Recommendations:
                   "language": {"type": "string"}, "sort": {"type": "string", "enum": ["best", "popular", "new"]}},
                  ["media_type"], explore_tool),
             tool("details", "A candidate's story and fuller facts.", identity, ["media_type", "tmdb_id"], details_tool),
-            tool("finish", "Save the set: picks in the order to show, each with its id (as given) and a short reason, "
-                 "and the persona.",
+            tool("finish", "Save the set: picks in the order to show, each with its id and title exactly as given and a "
+                 "short reason, and the persona.",
                  {"persona": {"type": "string"},
                   "picks": {"type": "array", "items": {"type": "object", "properties": {
-                      "id": {"type": "string"}, "reason": {"type": "string"}}, "required": ["id", "reason"]}}},
+                      "id": {"type": "string"}, "title": {"type": "string"}, "reason": {"type": "string"}},
+                      "required": ["id", "title", "reason"]}}},
                  ["persona", "picks"], finish_tool),
         ]
 
