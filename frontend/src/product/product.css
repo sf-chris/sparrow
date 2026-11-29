@@ -2059,7 +2059,18 @@ a.tonight-art:hover .still img {
   padding: 0 0.2rem;
 }
 
-/* For you: picks under the search box, before anything is typed. */
+/* For you: picks under the search box, before anything is typed. Columns:
+   six across on a desktop (two rows of six picks), four on a tablet; shelves
+   page through the same columns. A phone swipes every row sideways. */
+.for-you {
+  --cols: 6;
+  --gap: clamp(0.9rem, 1.4vw, 1.4rem);
+}
+@media (max-width: 1180px) {
+  .for-you {
+    --cols: 4;
+  }
+}
 .for-you .bar {
   flex-wrap: wrap;
   row-gap: 0.4rem;
@@ -2097,6 +2108,8 @@ a.tonight-art:hover .still img {
   animation: spin 1s linear infinite;
 }
 .for-you-picks {
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 1.9rem var(--gap);
   padding-top: 1.25rem;
 }
 .pick {
@@ -2227,14 +2240,14 @@ a.tonight-art:hover .still img {
   color: var(--ink-3);
   cursor: default;
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 760px) {
   .shelf-arrows {
-    display: none;
+    display: none; /* rows swipe */
   }
 }
 .shelf-row {
   display: flex;
-  gap: 1.3rem;
+  gap: var(--gap);
   margin: 0 -0.3rem;
   padding: 1.2rem 0.3rem 1rem;
   overflow-x: auto;
@@ -2245,11 +2258,43 @@ a.tonight-art:hover .still img {
 }
 .shelf-row > li {
   flex: none;
-  width: min(9.75rem, 40vw);
+  width: calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));
   scroll-snap-align: start;
 }
 .shelf-row > li.rate {
-  width: min(8.25rem, 34vw);
+  width: calc((100% - (var(--cols) + 1) * var(--gap)) / (var(--cols) + 2));
+}
+@media (max-width: 760px) {
+  /* Every row swipes, edge to edge, the next cover peeking in. */
+  .for-you-picks,
+  .shelf-row {
+    display: flex;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: var(--gutter);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .for-you-picks::-webkit-scrollbar,
+  .shelf-row::-webkit-scrollbar {
+    display: none;
+  }
+  .for-you-picks {
+    padding-bottom: 0.6rem;
+  }
+  .for-you-picks > li {
+    flex: none;
+    width: min(42vw, 13rem);
+    scroll-snap-align: start;
+  }
+  .shelf-row > li {
+    width: min(36vw, 11rem);
+  }
+  .shelf-row > li.rate {
+    width: min(29vw, 9rem);
+  }
 }
 .rate-actions {
   display: flex;

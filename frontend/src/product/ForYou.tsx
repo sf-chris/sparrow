@@ -262,11 +262,13 @@ function Row({
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, []);
-  const move = (direction: number) =>
-    list.current?.scrollBy({
-      left: direction * list.current.clientWidth * 0.85,
-      behavior: "smooth",
-    });
+  // A page at a time: the covers in view plus the gap before the next.
+  const move = (direction: number) => {
+    const el = list.current;
+    if (!el) return;
+    const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+    el.scrollBy({ left: direction * (el.clientWidth + gap), behavior: "smooth" });
+  };
   return (
     <section className="shelf" aria-labelledby={id}>
       <div className="shelf-head">
