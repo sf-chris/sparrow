@@ -145,3 +145,24 @@ SPARROW_RUN_LIVE_BENCH=1 .venv/bin/python tests/evals/search_bench.py live --max
   --record tests/evals/cassettes/search/live-$(date +%Y%m%d) --output tests/evals/results/search-live-$(date +%Y%m%d).json
 .venv/bin/python -m backend.agents.ledger audit --data <state dir> --batch <batch>
 ```
+
+## For you: persona benchmark
+
+`recommend_bench.py` runs ten synthetic viewers (`recommend-personas.json`: a
+crime-thriller regular, a prestige-TV binger, a world-cinema cinephile, family
+movie night, a horror devotee, an anime fan, a sci-fi fan, a comfort-comedy
+watcher, a documentary viewer and a brand-new user) through Sparrow's
+Recommendations exactly as it runs live, against the real catalogue, for each
+variant: `scored` (no model), `flash`, `smart`, or `model=<id>@<effort>`. A judge
+model (`glm-5.3`, high effort) rates every pick 1–5 against the persona's written
+description, which the recommender never sees, and flags titles they have
+probably seen; it also scores variety, novelty, reasons and the persona
+sentence. Catalogue answers are cached beside `--out`, so reruns are cheap.
+
+```sh
+TMDB_API_KEY=... ZAI_API_KEY=... .venv/bin/python tests/evals/recommend_bench.py \
+    --variants scored,flash,smart --out data/recommend-bench/run-1 --max-dollars 3
+```
+
+A judge's scores move by about ±0.15 between identical sets, so compare runs on
+all ten personas, not one. Results: `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.

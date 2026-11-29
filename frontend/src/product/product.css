@@ -2060,8 +2060,16 @@ a.tonight-art:hover .still img {
 }
 
 /* For you: picks under the search box, before anything is typed. */
+.for-you .bar {
+  flex-wrap: wrap;
+  row-gap: 0.4rem;
+}
 .for-you .bar h2 {
   white-space: nowrap;
+}
+.for-you .bar-end {
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 .for-you-persona {
   max-width: 62ch;
@@ -2076,10 +2084,10 @@ a.tonight-art:hover .still img {
 .for-you-refresh {
   width: 1.85rem;
   height: 1.85rem;
-  color: var(--on-reverse);
+  color: inherit;
 }
 .for-you-refresh:hover {
-  background: oklch(100% 0 0 / 0.14);
+  background: color-mix(in oklch, currentColor 16%, transparent);
 }
 .for-you-refresh:disabled {
   background: transparent;

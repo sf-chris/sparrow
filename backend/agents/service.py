@@ -450,6 +450,10 @@ class AgentService:
             await self.emit(event)
         pending = set(self.store.pending_session_ids())
         for s in self.store.get_sessions(open_only=True):
+            if s.agent == AgentKind.RECOMMENDER:
+                # Its shortlist lived in memory; the schedule makes a new set.
+                self._close_unresumable(s, "Sparrow restarted before this set was chosen.")
+                continue
             if s.agent == AgentKind.LIBRARIAN:
                 row = self.curation.row(s.download_id)
                 if row and row["data"].get("session_id") == s.id:
@@ -973,6 +977,16 @@ class AgentService:
 
         return await control_job(self, job_id, "cancel")
 
+    def _close_unresumable(self, session: AgentSession, reason: str) -> None:
+        """Close a session whose working state can't outlive its run (the
+        Recommender's shortlist), so nothing wakes it to no purpose."""
+        session.status = SessionStatus.CLOSED
+        session.outcome = CaseState.CANCELLED
+        session.closed_at = time.time()
+        session.close_reason = reason
+        session.wake_at = 0.0
+        self.store.save_session(session)
+
     # ─── Plumbing loops ──────────────────────────────────────────────────
 
     async def _timer_loop(self) -> None:
@@ -982,6 +996,9 @@ class AgentService:
                 for event in self.store.unrouted_events():
                     await self.emit(event)
                 for s in self.store.due_sessions():
+                    if s.agent == AgentKind.RECOMMENDER:
+                        self._close_unresumable(s, "This set's run ended.")
+                        continue
                     if s.agent == AgentKind.LIBRARIAN:
                         await self.curation.check(s.download_id)
                         continue

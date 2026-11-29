@@ -127,6 +127,22 @@ runtime enforces cancellation, persistence, cost and tool-access contracts.
 The SDK migration decision and remaining live evaluation are recorded in
 `docs/IMPLEMENTATION.md`; a package change is conditional on demonstrated parity.
 
+### For you — the Recommender
+
+Find shows each person a set of picks before they type. Their taste is worked
+out from what they do (finished, still watching, sampled, abandoned, requested,
+followed, Seen it, Not for me), newer counting more, and grouped into strands
+so one interest never fills the set. Plumbing gathers and scores candidates and
+makes zero decisions about the final set; the Recommender agent, a tool loop
+on the smart model at low effort, reads the taste and the shortlist, explores
+where a strand is missing, and saves a varied set with a short, true reason
+for each and a sentence about their taste. Its tools refuse what it never
+inspected, what they already know, and sets padded with titles they have
+probably seen. New sets arrive on the person's schedule (daily after new
+activity, weekly, or off) and never cost a model call while nothing changed
+until a week has passed. Picks authorise nothing: the title page is where a
+person asks for something.
+
 ### The Fetch Agent — one session per job
 
 Owns a job from creation until the library matches the spec. Runs on the
@@ -197,7 +213,8 @@ decisions.
 ### The UI serves the collection and watching experience
 
 - **Home / Discover**: Continue watching and next episodes, plus instant title
-  suggestions and agent-assisted discovery with exact request scope.
+  suggestions, For you picks with their reasons, and agent-assisted discovery
+  with exact request scope.
 - **Title**: Play/Resume or the next useful request; actionable episodes;
   audio/subtitle preferences; progress, recovery and journal detail.
 - **Activity**: active/blocked requests and their next actions, with sessions,

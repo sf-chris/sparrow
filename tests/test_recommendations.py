@@ -355,6 +355,20 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         bad = await self.client.put("/api/v1/recommendations/settings", json={"cadence": "hourly", "kinds": "both"})
         self.assertEqual(bad.status_code, 422)
 
+    async def test_a_restart_closes_a_set_that_was_being_chosen(self):
+        from backend.agents.models import AgentSession
+
+        session = AgentSession(agent=AgentKind.RECOMMENDER, user_id=self.owner["id"], model="glm-5.3")
+        session.status = SessionStatus.HIBERNATING
+        self.service.store.save_session(session)
+        self.recs.update(self.owner["id"], state="running", started_at=NOW)
+        with patch("backend.agents.service.asyncio.sleep", AsyncMock()):
+            await self.service._boot_recovery()
+        self.recs.start()
+        await self.recs.stop()
+        self.assertEqual(self.service.store.get_session(session.id).status, SessionStatus.CLOSED)
+        self.assertEqual(self.recs.row(self.owner["id"])["state"], "ready")
+
     async def test_one_persons_picks_are_not_anothers(self):
         other = self.accounts.create_user("viewer", "fixture-password-456", "Viewer",
                                           invitation=self.accounts.invite("viewer", []))

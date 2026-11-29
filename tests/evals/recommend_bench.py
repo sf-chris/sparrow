@@ -305,7 +305,7 @@ async def main():
         model, effort = variant_profile(variant)
         if model:
             # The reservation is three worst-case calls; the flagship needs more room.
-            room = 0.2 if "flash" in model else 1.0
+            room = 0.2 if "flash" in model else 0.5
             os.environ["SPARROW_PROFILES"] = json.dumps({"recommender": {"model": model, "effort": effort,
                                                                          "max_dollars": room}})
         await asyncio.gather(*(one(pid, variant) for pid in personas))

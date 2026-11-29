@@ -46,6 +46,7 @@ META_KEYWORDS = {
     "spin off", "short film", "black and white", "silent film", "lgbt", "gay theme", "christmas",
 }
 KIDS_GENRES = {"Family", "Kids", "Animation"}
+GROWN_UP = {"R", "NC-17", "TV-MA", "PG-13", "TV-14"}
 FAMILY_GENRES = {"Family", "Kids"}
 
 # The parts of a title that taste is measured on, and how much each counts.
@@ -80,6 +81,8 @@ class Title:
     seasons: int = 0
     keyword_ids: dict = field(default_factory=dict)  # name -> catalogue id
     person_ids: dict = field(default_factory=dict)
+    certification: str = ""  # US age rating: G, PG, PG-13, R; TV-Y, TV-PG, TV-14, TV-MA
+    networks: list = field(default_factory=list)  # a series' channels or services
 
     @property
     def key(self) -> str:
@@ -137,6 +140,16 @@ def title_from_tmdb(media_type: str, data: dict) -> Optional[Title]:
         released = data.get("release_date") or ""
         countries = [c.get("iso_3166_1", "") for c in data.get("production_countries") or []]
     collection = data.get("belongs_to_collection") or {}
+    certification = ""
+    if media_type == "tv":
+        for rating in (data.get("content_ratings") or {}).get("results") or []:
+            if rating.get("iso_3166_1") == "US":
+                certification = rating.get("rating") or ""
+    else:
+        for country in (data.get("release_dates") or {}).get("results") or []:
+            if country.get("iso_3166_1") == "US":
+                certification = next((r.get("certification") for r in country.get("release_dates") or []
+                                      if r.get("certification")), "")
     people = {c.get("name"): c.get("id") for c in [*(data.get("created_by") or []), *(credits.get("crew") or []), *cast[:8]]
               if c.get("name") and c.get("id")}
     return Title(
@@ -162,6 +175,8 @@ def title_from_tmdb(media_type: str, data: dict) -> Optional[Title]:
         seasons=int(data.get("number_of_seasons") or 0),
         keyword_ids={k.get("name", "").lower(): k.get("id") for k in keywords[:20] if k.get("name") and k.get("id")},
         person_ids={n: people[n] for n in [*directors[:3], *[c.get("name") for c in cast[:8]]] if n in people},
+        certification=certification,
+        networks=[n.get("name", "") for n in data.get("networks") or [] if n.get("name")][:2],
     )
 
 
@@ -405,6 +420,8 @@ def describe(taste: Taste, titles: dict[str, Title], top: int = 6) -> dict:
         "avoids": {k: list(v)[:5] for k, v in taste.avoid.items() if k in ("genres", "keywords", "people") and v},
         "favourites": [titles[k].title for k, _ in taste.seeds[:8] if k in titles],
         "typical_rating": taste.rating,
+        "series_from": [n for n, _ in Counter(n for k, _ in taste.seeds if k in titles
+                                              for n in titles[k].networks).most_common(4)],
         "strands": [{"about": st["name"], "share": st["share"], "titles": st["titles"]} for st in taste.strands[:6]],
         "confidence": taste.confidence,
     }
@@ -472,6 +489,9 @@ def score(t: Title, taste: Taste, support: float = 0.0, because: Optional[list] 
     # Children's titles for someone who never watches them.
     kids = bool(set(t.genres) & FAMILY_GENRES)
     kids_cost = 0.18 if kids and taste.kids_share < 0.1 else 0.0
+    # A household that watches children's titles: grown-up ratings step back.
+    if taste.kids_share >= 0.3 and t.certification in GROWN_UP:
+        kids_cost += 0.3 if t.certification in ("R", "NC-17", "TV-MA") else 0.12
     this_year = date.fromtimestamp(now).year
     fresh = t.year.isdigit() and int(t.year) >= this_year - 1
     new_bonus = 0.05 * (0.5 + taste.recent_share) if fresh else 0.0

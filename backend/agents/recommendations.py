@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import sqlite3
 import time
 from collections import Counter, defaultdict
@@ -53,6 +54,7 @@ DETAILS = 140  # most candidates whose full facts are fetched per run
 EXPLORES = 2  # catalogue explorations the agent may make per run
 REFRESH_SPACING = 600  # seconds between asked-for refreshes
 CHECK_EVERY = 120
+VERSION = "2:"  # stored title facts: a new generation refetches them (2 added ratings and networks)
 
 MOVIE_GENRES = {
     "Action": 28, "Adventure": 12, "Animation": 16, "Comedy": 35, "Crime": 80, "Documentary": 99,
@@ -172,17 +174,18 @@ class Catalog:
 
     def cached_title(self, key: str) -> Optional[T.Title]:
         with self._db() as db:
-            row = db.execute("SELECT data FROM titles WHERE key=?", (key,)).fetchone()
-        return T.Title.from_dict(json.loads(row["data"])) if row else None
+            row = db.execute("SELECT data FROM titles WHERE key=?", (VERSION + key,)).fetchone()
+        data = json.loads(row["data"]) if row else None
+        return T.Title.from_dict(data) if data else None
 
     async def title(self, key: str) -> Optional[T.Title]:
         with self._db() as db:
-            row = db.execute("SELECT data, fetched FROM titles WHERE key=?", (key,)).fetchone()
+            row = db.execute("SELECT data, fetched FROM titles WHERE key=?", (VERSION + key,)).fetchone()
         if row and time.time() - row["fetched"] < self.TTL["details"]:
             data = json.loads(row["data"])
             return T.Title.from_dict(data) if data else None
         kind, number = split_key(key)
-        extra = "keywords,credits" if kind == "movie" else "keywords,aggregate_credits"
+        extra = "keywords,credits,release_dates" if kind == "movie" else "keywords,aggregate_credits,content_ratings"
         try:
             self.requests += 1
             details = await self.fetch(f"/{kind}/{number}", {"append_to_response": extra, "language": "en-US"})
@@ -193,7 +196,7 @@ class Catalog:
             normalise_genres(title)
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO titles VALUES (?,?,?)",
-                       (key, json.dumps(title.to_dict() if title else {}), time.time()))
+                       (VERSION + key, json.dumps(title.to_dict() if title else {}), time.time()))
         return title
 
     async def titles(self, keys) -> dict[str, T.Title]:
@@ -685,6 +688,12 @@ class Recommendations:
                 "description": "Choose this person's new For you set. Start with taste, then candidates.",
                 "picks": PICKS,
             }))
+            # Stopped without saving (a reply with no tool, or out of steps): one more turn.
+            latest = service.store.get_session(session.id)
+            if latest and latest.status != SessionStatus.CLOSED:
+                await service.runtime.wake(session.id, Event(kind="finish_now", payload={
+                    "description": "You stopped without saving the set. Call finish now with your picks "
+                                   "from the candidates you've seen."}))
         finally:
             self._work.pop(session.id, None)
             latest = service.store.get_session(session.id)
@@ -711,7 +720,9 @@ class Recommendations:
         "- Cover their strands roughly in proportion to their share; never let one strand fill the set.\n"
         "- Match their mix of films and series.\n"
         "- Favour titles that meet several parts of their taste at once (genre, themes, people, era, tone, "
-        "language) over ones that only share a broad genre. Match tone too: warm stays warm, bleak stays bleak.\n"
+        "language) over ones that only share a broad genre. Match tone and register too: warm stays warm, bleak "
+        "stays bleak, and someone who watches HBO and FX dramas wants that level, not network procedurals or "
+        "reality-style shows (on tells you where a series airs). Respect age ratings for family viewers.\n"
         "- Assume they have already seen the cornerstones of their favourite genres (probably_seen) and the "
         "follow-ups to what they watched (follows_one_they_watched): at most two such titles in the whole set. "
         "A great title they might not know beats a famous one; don't pick obscure or poorly rated titles just "
@@ -779,6 +790,10 @@ class Recommendations:
                 out["strand"] = strand
         if t.language not in ("en", ""):
             out["language"] = t.language
+        if t.certification:
+            out["rated"] = t.certification
+        if t.networks:
+            out["on"] = t.networks[0]
         if s.because:
             out["like"] = [titles[k].title for k in s.because[:3] if k in titles]
         if s.lane in ("new", "here", "stretch"):
@@ -904,8 +919,9 @@ class Recommendations:
             if not persona or len(persona) > 400:
                 raise ToolError("Write a persona of one or two short sentences (under 400 characters).")
             fewest = min(6, len(work["pool"]))
-            if not fewest <= len(picks) <= PICKS + 2:
-                raise ToolError(f"Choose between {fewest} and {PICKS + 2} titles.")
+            if len(picks) < fewest:
+                raise ToolError(f"You gave {len(picks)} titles; choose at least {fewest}.")
+            picks = picks[: PICKS + 2]  # the first ones, in the order given
             settings = self.row(ctx.session.user_id)["settings"]
             seen, series, problems, chosen = set(), {}, [], []
             for p in picks:
@@ -933,6 +949,23 @@ class Recommendations:
                     if s.title.collection_id:
                         series[s.title.collection_id] = s.title.title
                     chosen.append((s, reason))
+            taste = work["taste"]
+            for kind, word in (("movie", "films"), ("tv", "series")):
+                some = [s.title.title for s, _ in chosen if s.title.media_type == kind]
+                if settings["kinds"] == "both" and taste.kinds.get(kind, 0) < 0.15 and len(some) > 1:
+                    problems.append(f"they rarely watch {word}, so one at most ({', '.join(some)})")
+            watched = {k for k, _ in taste.seeds} | {s.key for s in work["signals"]}
+            names = {t.title: k for k, t in work["titles"].items() if len(t.title) >= 5 and k not in watched}
+            for s, reason in chosen:
+                cited = [n for n, k in names.items() if k != s.key and re.search(rf"(?<!\w){re.escape(n)}(?!\w)", reason)]
+                if cited:
+                    problems.append(f"the reason for {s.title.title} names {cited[0]}, which they haven't watched; "
+                                    "name what they did watch, or a shared person or theme")
+            if taste.confidence == "low":
+                themes = Counter(k for s, _ in chosen for k in set(T._values(s.title, "keywords")))
+                heavy = [k for k, n in themes.items() if n > 3]
+                if heavy:
+                    problems.append(f"with so little to go on, keep to three titles about {heavy[0]}; vary the rest")
             makers = Counter(d for s, _ in chosen for d in s.title.directors[:1])
             crowded = [d for d, n in makers.items() if n > 2]
             if crowded:
@@ -942,7 +975,13 @@ class Recommendations:
                 problems.append(f"{len(known)} picks they've probably seen or that follow one they watched "
                                 f"({', '.join(known)}); keep at most two and swap the rest for titles they may not know")
             if problems:
-                raise ToolError("Not saved: " + "; ".join(problems[:6]) + ".")
+                # Name good swaps so one more call can fix the set.
+                taken = {s.key for s, _ in chosen} | seen
+                swaps = [s for s in sorted(work["pool"].values(), key=lambda s: -s.score)
+                         if s.key not in taken and s.key not in work["exclude"] and not s.famous and not s.follows
+                         and (settings["kinds"] == "both" or s.title.media_type == settings["kinds"])][:6]
+                hint = (" Possible swaps: " + "; ".join(f"{s.key} {s.title.title}" for s in swaps) + ".") if swaps else ""
+                raise ToolError("Not saved: " + "; ".join(problems[:6]) + "." + hint)
             cards = [self.card(s, reason, work["library"]) for s, reason in chosen]
             reserves = self.scored_cards(work, skip=seen)[:RESERVES]
             data = self.row(ctx.session.user_id)
@@ -1027,6 +1066,12 @@ class Recommendations:
             await asyncio.sleep(CHECK_EVERY)
 
     def start(self):
+        # A run in progress when Sparrow stopped didn't survive it.
+        with self.accounts.connect() as db:
+            running = [r["user_id"] for r in db.execute("SELECT user_id FROM recommendations "
+                                                         "WHERE json_extract(data, '$.state')='running'")]
+        for user_id in running:
+            self.update(user_id, state="ready")
         self._task = asyncio.create_task(self.loop())
 
     async def stop(self):

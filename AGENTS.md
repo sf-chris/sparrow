@@ -65,6 +65,23 @@ Everything new lives in `backend/agents/`:
   itself once a TMDB key is set, refreshed daily (new, upcoming, trending) and
   weekly (everything). `/api/v1/suggest` answers from it; `more` asks the page
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
+- `taste.py`, `recommendations.py` — For you on Find. What each person
+  watched (and how far), requested, follows, and marked Seen it / Not for me
+  becomes their taste: weighted genres, themes, people, decades, languages and
+  strands (true crime; nature; sport). On their schedule (Daily, the default:
+  a new set once a day after something new; Weekly; Off), and a week on
+  regardless, plumbing gathers candidates (the catalogue's "more like this"
+  for their favourites, their people's work, their genres and themes and
+  languages, new releases, unwatched titles already in Sparrow), scores them
+  and keeps a varied slate. The **Recommender** agent picks the set from that
+  shortlist with a reason each and a sentence about their taste; its finish
+  tool refuses titles it never saw, anything watched, requested or turned
+  down, more than two they've probably seen, three by one director, and
+  reasons that name a title they haven't watched. No model key: the scored
+  slate shows with plain reasons. Nothing watched yet: popular this week.
+  Picks authorise nothing; they open the title page. Catalogue answers are
+  cached in `taste.sqlite3`. `tests/evals/recommend_bench.py` runs ten
+  synthetic viewers through it with a judge model.
 - `curation.py` — personal subscriptions, versioned authority and changed-fact
   checks that wake the Librarian only for eligible work.
 - `accounts.py`, `nodes.py`, `node_executor.py`, `catalogue.py`, `playback.py` —
@@ -159,6 +176,12 @@ Everything new lives in `backend/agents/`:
   runtimes, detects samples/fakes, names and places files, updates
   inventory, and **reports back to the Fetch Agent** — that closed loop is
   what makes "done means spec met" real.
+- **Recommender** (smart tier at low effort, one closed session per set):
+  reads the person's taste and the scored shortlist, explores the catalogue at
+  most twice, and saves a set of about twelve with reasons. Sessions never
+  wake themselves; the allowance is per person per day ($0.50 ceiling, about
+  2¢ a set). The benchmark that chose the smart model is
+  `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Librarian** (cheap tier, personal subscription sessions): reasons over eligible
   aired episodes, gaps and explicitly authorized upgrades. Unchanged idle facts
   cause no model calls; unfinished reviews retain their session and retry timer.
@@ -169,6 +192,9 @@ Everything new lives in `backend/agents/`:
 - `GET /api/resolve?q=` — direct TMDB lookup → annotated poster cards (no
   model call; the product's search box uses `/api/v1/suggest` and Discovery).
 - `POST /api/jobs`, `GET /api/jobs[/{id}]`, nudge/pause/resume/cancel.
+- `GET /api/v1/recommendations` (picks, persona, settings, state),
+  `PUT …/settings` (`cadence` daily|weekly|off, `kinds` both|movie|tv),
+  `POST …/refresh`, `POST …/feedback` (`dismiss` | `seen` | `liked` | `clear`).
 - `GET /api/journal`, `GET /api/agent-sessions` — the ops console.
 - WebSocket `/ws` events: `journal`, `job_added`, `job_update`,
   `session_update` (plus legacy events).
@@ -187,7 +213,8 @@ Everything new lives in `backend/agents/`:
   policy. Pass relevant values to agents and use the same contract in UI/tools.
 - Current model defaults: Fetch cheap with smart review and escalation
   (`SPARROW_FETCH_SCOUT=off` keeps it smart throughout), Media cheap with self-escalation,
-  Librarian and Discovery cheap with bounded turns and spend. Cheap is
+  Librarian and Discovery cheap with bounded turns and spend, the Recommender
+  smart at low effort (better picks and truer reasons for about 2¢ a set). Cheap is
   `glm-5.3-flash`, smart is `glm-5.3` (Z.ai key in Settings → Connections or
   `ZAI_API_KEY`). The subtitle agent (household switch) is managed by `glm-5.3`
   at high effort. Cheap page checkers (`glm-5.3-flash`, `glm-5.3` second opinion
