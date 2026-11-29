@@ -134,6 +134,64 @@ async def suggest(query, *args, **kwargs):
     ]
 
 
+# A fictional catalogue for For you: titles beyond the collection, with
+# genres, themes and people, so taste and picks run for real offline.
+PICKS = {
+    201: ("Salt and Iron", "movie", ["Drama", "Mystery"], ["lighthouse", "island"]),
+    202: ("The Glass Orchard", "movie", ["Drama"], ["family", "grief"]),
+    203: ("Low Tide Club", "tv", ["Comedy", "Drama"], ["seaside", "friendship"]),
+    204: ("Signal Fire", "movie", ["Science Fiction", "Mystery"], ["radio", "first contact"]),
+    205: ("Paper Lanterns", "movie", ["Romance", "Drama"], ["festival", "letters"]),
+    206: ("Night Ferry", "tv", ["Crime", "Mystery"], ["island", "detective"]),
+    207: ("Borrowed Light", "movie", ["Drama"], ["lighthouse", "grief"]),
+    208: ("The Cartographer", "movie", ["Adventure", "Drama"], ["maps", "island"]),
+    209: ("Small Hours", "tv", ["Drama", "Mystery"], ["radio", "night"]),
+    210: ("Driftwood Kings", "movie", ["Comedy"], ["seaside", "friendship"]),
+    211: ("The Ninth Wave", "movie", ["Thriller", "Mystery"], ["storm", "island"]),
+    212: ("Copper Sky", "tv", ["Science Fiction", "Drama"], ["first contact", "family"]),
+    213: ("Hollow Pines", "movie", ["Mystery"], ["forest", "detective"]),
+    214: ("Afterglow", "movie", ["Romance"], ["letters", "seaside"]),
+}
+GENRE_IDS = {"Drama": 18, "Mystery": 9648, "Comedy": 35, "Science Fiction": 878, "Romance": 10749,
+             "Crime": 80, "Adventure": 12, "Thriller": 53}
+
+
+def pick_details(identity):
+    name, kind, genres, themes = PICKS[identity]
+    people = [{"id": 900 + identity % 4, "name": ["Petra Lind", "Arno Vale", "Ines Moreau", "Kofi Mensah"][identity % 4],
+               "job": "Director", "order": 0}]
+    return {
+        "id": identity, "title": name, "name": name, "media_type": kind,
+        "overview": "An original title from Sparrow's fictional test catalogue.",
+        "release_date": f"20{10 + identity % 15}-03-01", "first_air_date": f"20{10 + identity % 15}-03-01",
+        "original_language": "en", "poster_path": f"/art/{identity}.svg", "vote_average": 7.6 - identity % 5 / 10,
+        "vote_count": 800 + identity * 3, "popularity": 30.0, "genres": [{"name": g} for g in genres],
+        "genre_ids": [GENRE_IDS[g] for g in genres],
+        "keywords": {"keywords" if kind == "movie" else "results": [{"id": 3000 + i, "name": t} for i, t in enumerate(themes)]},
+        "credits": {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}], "crew": people},
+        "aggregate_credits": {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}]},
+        "created_by": people if kind == "tv" else [],
+    }
+
+
+async def fixture_catalogue(path, params):
+    parts = path.strip("/").split("/")
+    listing = [pick_details(i) for i in PICKS]
+    if parts[0] in ("trending", "discover") or (len(parts) > 2 and parts[2] in ("recommendations", "combined_credits")):
+        return {"results": listing, "cast": listing, "crew": []}
+    identity = int(parts[1])
+    if identity in PICKS:
+        return pick_details(identity)
+    base = details(identity)
+    base["keywords"] = {"keywords": [{"id": 3000, "name": "lighthouse"}, {"id": 3001, "name": "island"}]}
+    base["credits"] = {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}],
+                       "crew": [{"id": 900, "name": "Petra Lind", "job": "Director"}]}
+    base["aggregate_credits"] = base["credits"]
+    base["vote_average"], base["vote_count"] = 7.4, 900
+    return base
+
+
+m.recommendations.catalog.fetch = fixture_catalogue
 m.meta_svc.tmdb_quick_suggest = suggest
 # Find searches the title index; the fixture's titles are the whole catalogue,
 # with their covers served locally and no live catalogue search.
@@ -197,6 +255,8 @@ async def lifespan(app):
         art_dir.mkdir(exist_ok=True)
         (art_dir / f"{identity}.svg").write_text(fixture_art(identity, title))
         (art_dir / f"{identity}-backdrop.svg").write_text(fixture_art(identity, title, wide=True))
+    for identity, (title, *_rest) in PICKS.items():
+        (STATE / "art" / f"{identity}.svg").write_text(fixture_art(101 + identity % 6, title))
     titles = title_index.current()
     titles.store(
         (kind, identity, title, "", "2024", 10.0 - identity / 100, 100, 7.0, f"/art/{identity}.svg")

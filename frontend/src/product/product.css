@@ -2059,6 +2059,90 @@ a.tonight-art:hover .still img {
   padding: 0 0.2rem;
 }
 
+/* For you: picks under the search box, before anything is typed. */
+.for-you .bar h2 {
+  white-space: nowrap;
+}
+.for-you-persona {
+  max-width: 62ch;
+  margin-top: 0.9rem;
+  color: var(--ink-2);
+  font-size: var(--t-body);
+  line-height: 1.45;
+}
+.for-you-note {
+  margin-top: 0.9rem;
+}
+.for-you-refresh {
+  width: 1.85rem;
+  height: 1.85rem;
+  color: var(--on-reverse);
+}
+.for-you-refresh:hover {
+  background: oklch(100% 0 0 / 0.14);
+}
+.for-you-refresh:disabled {
+  background: transparent;
+  cursor: default;
+}
+.for-you-refresh .spin {
+  animation: spin 1s linear infinite;
+}
+.for-you-picks {
+  padding-top: 1.25rem;
+}
+.pick {
+  position: relative;
+}
+.pick-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.35;
+}
+.pick .cover-title .owned {
+  margin-left: 0.3rem;
+  vertical-align: -0.3rem;
+}
+/* Seen it / Not for me: on the cover's corner, shown on hover or focus
+   (always on touch screens). */
+.pick-actions {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  display: flex;
+  gap: 0.3rem;
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
+}
+.pick:hover .pick-actions,
+.pick:focus-within .pick-actions {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .pick-actions {
+    opacity: 1;
+  }
+}
+.pick-action {
+  display: grid;
+  place-items: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border: 0;
+  border-radius: 50%;
+  background: oklch(19.5% 0.01 75 / 0.78);
+  color: oklch(100% 0 0);
+}
+.pick-action:hover,
+.pick-action:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 /* ─── A title: the hero ─────────────────────────────────────────
    One picture across the screen. On it, only what you came for: what it
    is, play, request. Follow and the ⓘ sit beside them as two quiet icons;

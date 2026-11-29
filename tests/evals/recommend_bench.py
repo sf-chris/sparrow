@@ -217,14 +217,14 @@ def report(results: list[dict], personas: dict) -> str:
         if not rows:
             continue
 
-        def avg(f):
-            return round(statistics.mean(f(r) for r in rows), 2)
+        def avg(f, places=2):
+            return round(statistics.mean(f(r) for r in rows), places)
 
         out.append(f"| {v} | {avg(lambda r: r['judge']['mean_fit'])} | {avg(lambda r: r['judge']['share_good']):.0%} | "
                    f"{avg(lambda r: r['judge']['share_bad']):.0%} | {avg(lambda r: r['judge']['share_obvious']):.0%} | "
                    f"{avg(lambda r: r['judge']['diversity'])} | {avg(lambda r: r['judge']['novelty'])} | "
                    f"{avg(lambda r: r['judge']['reasons'])} | {avg(lambda r: r['judge']['persona'])} | "
-                   f"${avg(lambda r: r['cost']):.4f} | {avg(lambda r: r['seconds'])} |")
+                   f"${avg(lambda r: r['cost'], 4):.4f} | {avg(lambda r: r['seconds'], 1)} |")
     for pid, persona in personas.items():
         out += ["", f"## {persona['name']}", "", persona["description"], ""]
         for r in results:

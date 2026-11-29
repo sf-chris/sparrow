@@ -379,13 +379,23 @@ def describe(taste: Taste, titles: dict[str, Title], top: int = 6) -> dict:
     def best(facet, n=top, floor=0.2):
         return [v for v, s in f.get(facet, {}).items() if s >= floor][:n]
 
+    # With little to go on, a person or theme seen once isn't a pattern.
+    if taste.confidence == "low":
+        counts: Counter = Counter()
+        for key, _ in taste.seeds:
+            if key in titles:
+                counts.update(set(titles[key].people) | set(_values(titles[key], "keywords")))
+        repeated = {v for v, c in counts.items() if c >= 2}
+    else:
+        repeated = None
+
     fame = taste.fame
     leaning = ("well-known titles" if fame >= 4.0 else "popular titles" if fame >= 3.4
                else "lesser-known titles" if fame >= 2.7 else "deep cuts")
     return {
         "genres": best("genres"),
-        "themes": best("keywords", 10, 0.15),
-        "people": best("people", 8, 0.25),
+        "themes": [v for v in best("keywords", 10, 0.15) if repeated is None or v in repeated],
+        "people": [v for v in best("people", 8, 0.25) if repeated is None or v in repeated],
         "decades": best("decade", 4, 0.25),
         "languages": best("language", 4, 0.15),
         "films_vs_series": {k: round(v, 2) for k, v in taste.kinds.items()},

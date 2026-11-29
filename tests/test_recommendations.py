@@ -1,0 +1,373 @@
+import asyncio
+import json
+import os
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from fastapi import FastAPI
+
+from backend.agents import taste as T
+from backend.agents.account_api import COOKIE, install_accounts
+from backend.agents.catalogue import Catalogue
+from backend.agents.models import AgentKind, Job, SessionStatus
+from backend.agents.recommendations import (
+    DAY, Catalog, Feedback, Recommendations, WEEK, install_recommendations, key_of,
+)
+from backend.agents.service import AgentService
+from backend.models import LibraryItem, MediaType, SparrowConfig
+from backend.storage import Storage
+
+NOW = time.time()
+
+# A small fictional catalogue in three strands: crime films, nature series and
+# children's animation, plus a famous crime classic and a crime-film sequel.
+CATALOGUE = {
+    ("movie", 1): ("Harbour Heist", ["Crime", "Thriller"], ["heist", "detective"], "Ada Kern", 2010, 3000),
+    ("movie", 2): ("Night Precinct", ["Crime", "Drama"], ["detective", "police"], "Ada Kern", 2012, 2500),
+    ("movie", 3): ("Cold Trail", ["Crime", "Mystery"], ["serial killer", "detective"], "Bo Lund", 2015, 2000),
+    ("movie", 4): ("The Long Con", ["Crime", "Thriller"], ["heist", "police"], "Cy Mora", 2016, 1800),
+    ("movie", 5): ("Dock Street", ["Crime", "Drama"], ["police", "detective"], "Dee Hart", 2018, 1600),
+    ("movie", 6): ("Vault", ["Crime", "Thriller"], ["heist"], "Eli Park", 2019, 1500),
+    ("movie", 7): ("Cornerstone", ["Crime", "Drama"], ["police", "detective"], "Old Master", 1990, 30000),
+    ("movie", 8): ("Harbour Heist II", ["Crime", "Thriller"], ["heist", "sequel"], "Ada Kern", 2014, 1200),
+    ("tv", 20): ("Wild Coasts", ["Documentary"], ["nature", "ocean"], "Fen Moss", 2016, 800),
+    ("tv", 21): ("Forest Year", ["Documentary"], ["nature", "forest"], "Fen Moss", 2018, 600),
+    ("tv", 22): ("Deep Blue Lives", ["Documentary"], ["nature", "ocean"], "Gil Ray", 2020, 500),
+    ("tv", 23): ("Mountain Kingdoms", ["Documentary"], ["nature", "mountain"], "Gil Ray", 2021, 400),
+    ("movie", 30): ("Little Robot", ["Animation", "Family"], ["robot", "friendship"], "Hal Bee", 2019, 4000),
+    ("movie", 31): ("Bunny Town", ["Animation", "Family"], ["animals"], "Hal Bee", 2020, 3000),
+}
+COLLECTION = {("movie", 1): 500, ("movie", 8): 500}
+
+
+def details(kind, number):
+    name, genres, themes, maker, year, votes = CATALOGUE[(kind, number)]
+    crew = [{"id": 100 + hash(maker) % 50, "name": maker, "job": "Director"}]
+    data = {
+        "id": number, "title": name, "name": name, "genres": [{"name": g} for g in genres],
+        "keywords": {"keywords" if kind == "movie" else "results": [
+            {"id": 1000 + abs(hash(t)) % 999, "name": t} for t in themes]},
+        "original_language": "en", "vote_average": 7.4, "vote_count": votes, "popularity": 20.0,
+        "release_date": f"{year}-05-01", "first_air_date": f"{year}-05-01", "overview": f"{name}. A fixture.",
+        "poster_path": f"/p{number}.jpg",
+    }
+    if kind == "movie":
+        data["credits"] = {"cast": [{"id": 7, "name": "Ivy Lane", "order": 0}], "crew": crew}
+    else:
+        data["aggregate_credits"] = {"cast": [{"id": 8, "name": "Narrator One", "order": 0}]}
+        data["created_by"] = crew
+    if (kind, number) in COLLECTION:
+        data["belongs_to_collection"] = {"id": COLLECTION[(kind, number)], "name": "Harbour Heist Collection"}
+    return data
+
+
+def listing(keys):
+    out = []
+    for kind, number in keys:
+        d = details(kind, number)
+        out.append({**d, "media_type": kind, "genre_ids": [], "keywords": None})
+    return {"results": out, "cast": [], "crew": []}
+
+
+async def fetch(path, params):
+    parts = path.strip("/").split("/")
+    if parts[0] in ("discover", "trending", "person"):
+        kind = parts[1] if parts[0] != "person" else "movie"
+        return listing([k for k in CATALOGUE if k[0] == kind])
+    if len(parts) == 3 and parts[2] == "recommendations":
+        kind, number = parts[0], int(parts[1])
+        strand = CATALOGUE[(kind, number)][1][0]
+        return listing([k for k, v in CATALOGUE.items() if v[1][0] == strand and k != (kind, number)])
+    return details(parts[0], int(parts[1]))
+
+
+def title(kind, number) -> T.Title:
+    t = T.title_from_tmdb(kind, details(kind, number))
+    return t
+
+
+class Block:
+    type = "tool_use"
+
+    def __init__(self, name, args):
+        self.name, self.input, self.id = name, args, uuid.uuid4().hex
+
+    def to_dict(self):
+        return {"type": self.type, "id": self.id, "name": self.name, "input": self.input}
+
+
+def response(name, args):
+    return SimpleNamespace(content=[Block(name, args)])
+
+
+class TasteTests(unittest.TestCase):
+    def titles(self):
+        return {f"{k}:{n}": title(k, n) for k, n in CATALOGUE}
+
+    def test_finishing_counts_more_than_sampling_and_newer_more_than_older(self):
+        w = T.weights([
+            T.Signal("movie", 1, "finished", NOW), T.Signal("movie", 2, "sampled", NOW),
+            T.Signal("movie", 3, "finished", NOW - 400 * DAY), T.Signal("movie", 4, "disliked", NOW),
+        ], NOW)
+        self.assertGreater(w["movie:1"], w["movie:3"])
+        self.assertGreater(w["movie:3"], w["movie:2"])
+        self.assertLess(w["movie:4"], 0)
+
+    def test_watch_kind_reads_progress(self):
+        self.assertEqual(T.watch_kind(95, 100, False, NOW, NOW), "finished")
+        self.assertEqual(T.watch_kind(50, 100, False, NOW, NOW), "watching")
+        self.assertEqual(T.watch_kind(10, 100, False, NOW, NOW), "sampled")
+        self.assertEqual(T.watch_kind(10, 100, False, NOW - 30 * DAY, NOW), "abandoned")
+        self.assertEqual(T.watch_kind(1, 100, False, NOW, NOW), "")
+
+    def test_taste_finds_strands_people_and_what_they_avoid(self):
+        titles = self.titles()
+        signals = [T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3, 4, 5)]
+        signals += [T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21)]
+        signals.append(T.Signal("movie", 30, "disliked", NOW))
+        taste = T.build_taste(signals, titles, NOW)
+        self.assertEqual(next(iter(taste.facets["genres"])), "Crime")
+        self.assertIn("Ada Kern", taste.facets["people"])
+        self.assertIn("Animation", taste.avoid["genres"])
+        self.assertGreaterEqual(len(taste.strands), 2)
+        self.assertEqual(taste.confidence, "medium")
+        about = T.describe(taste, titles)
+        self.assertIn("Harbour Heist", about["favourites"])
+
+    def test_little_to_go_on_says_less(self):
+        titles = self.titles()
+        taste = T.build_taste([T.Signal("movie", 1, "finished", NOW), T.Signal("tv", 20, "watching", NOW)], titles, NOW)
+        self.assertEqual(taste.confidence, "low")
+        self.assertEqual(T.describe(taste, titles)["people"], [])
+
+    def test_animated_titles_are_known_by_their_makers_not_voices(self):
+        self.assertEqual(title("movie", 30).people, ["Hal Bee"])
+        self.assertIn("Ivy Lane", title("movie", 1).people)
+
+    def test_slate_keeps_one_per_film_series_and_follows_their_mix_and_strands(self):
+        titles = self.titles()
+        signals = [T.Signal("movie", n, "finished", NOW) for n in (2, 3)]
+        signals += [T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21)]
+        taste = T.build_taste(signals, titles, NOW)
+        scored = []
+        for key, t in titles.items():
+            if key in {s.key for s in signals}:
+                continue
+            seed = "movie:2" if t.media_type == "movie" else "tv:20"
+            scored.append(T.score(t, taste, 0.5, [seed], NOW))
+        chosen = T.slate(scored, 6, taste=taste)
+        keys = [s.key for s in chosen]
+        self.assertFalse({"movie:1", "movie:8"} <= set(keys))  # one per film series
+        self.assertTrue(any(k.startswith("tv:") for k in keys))  # the nature strand has a place
+        self.assertTrue(any(k.startswith("movie:") for k in keys))
+
+    def test_famous_titles_and_follow_ups_are_flagged(self):
+        titles = self.titles()
+        taste = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3, 5)], titles, NOW)
+        scored = [T.score(t, taste, 0.2, [], NOW) for k, t in titles.items() if k in ("movie:7", "movie:8", "movie:6")]
+        T.mark_famous(scored, taste, now=NOW)
+        flags = {s.key: (s.famous, s.follows) for s in scored}
+        self.assertTrue(flags["movie:7"][0])
+        self.assertEqual(flags["movie:8"][1], "Harbour Heist Collection")
+        self.assertFalse(flags["movie:6"][0])
+
+
+class RecommendationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.storage = Storage(self.temp.name)
+        await self.storage.load_all()
+        await self.storage.save_config(SparrowConfig(glm_api_key="fixture-not-sent", tmdb_api_key="fixture-not-sent"))
+        self.service = AgentService(self.storage, self.temp.name, AsyncMock())
+        self.service.emit = AsyncMock()
+        self.service.runtime._track_spend = lambda *_: None
+        # No real model call from a test: each one that wants the agent scripts it.
+        self.service.runtime._call_api = AsyncMock(side_effect=AssertionError("unscripted model call"))
+        # Another suite may have loaded a real key into the environment.
+        self.env = patch.dict(os.environ, {"ZAI_API_KEY": ""})
+        self.env.start()
+        self.app = FastAPI()
+        self.accounts = install_accounts(self.app, self.storage, lambda: self.service)
+        self.owner = self.accounts.create_user("owner", "fixture-password-123", "Owner", bootstrap=True)
+        Catalogue(self.storage, None)  # its tables: assets and watch state
+        catalog = Catalog(Path(self.temp.name) / "taste.sqlite3", lambda: "fixture", get=fetch)
+        self.recs = install_recommendations(self.app, self.accounts, self.storage, lambda: self.service, catalog)
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url="http://testserver",
+            headers={"X-Sparrow-Request": "1"}, cookies={COOKIE: self.accounts.new_session(self.owner["id"])})
+
+    async def asyncTearDown(self):
+        await asyncio.gather(*list(self.recs.tasks), return_exceptions=True)
+        await self.client.aclose()
+        self.env.stop()
+        self.temp.cleanup()
+
+    async def watch(self, kind, number, finished=True, user=None):
+        """A library copy of the title, watched by this person."""
+        item_id = f"item-{kind}-{number}"
+        if not self.storage.get_library_item(item_id):
+            await self.storage.add_library_item(LibraryItem(
+                id=item_id, title=CATALOGUE[(kind, number)][0], tmdb_id=number, media_type=MediaType(kind),
+                path=f"/fixture/{number}.mp4"))
+        asset = f"asset-{kind}-{number}"
+        with self.accounts.connect() as db:
+            db.execute("INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?)",
+                       (asset, item_id, "local", "library", f"{number}.mp4", json.dumps({"facts": {"version": "v"}})))
+            db.execute("INSERT OR REPLACE INTO watch_state VALUES (?,?,?,?,?,?,?,0)",
+                       ((user or self.owner)["id"], asset, 100 if finished else 10, 100, int(finished), NOW, "s"))
+
+    async def test_signals_come_from_watching_requests_follows_and_feedback(self):
+        await self.watch("movie", 1)
+        await self.watch("movie", 2, finished=False)
+        self.service.store.save_job(Job(tmdb_id=3, media_type="movie", title="Cold Trail", user_id=self.owner["id"]))
+        self.recs.feedback(self.owner["id"], Feedback(media_type="movie", tmdb_id=30, verdict="dismiss"))
+        kinds = {(s.key, s.kind) for s in self.recs.signals(self.owner)}
+        self.assertEqual(kinds, {("movie:1", "finished"), ("movie:2", "sampled"), ("movie:3", "requested"),
+                                 ("movie:30", "disliked")})
+
+    async def test_fingerprint_changes_when_something_is_finished_not_as_it_plays(self):
+        await self.watch("movie", 2, finished=False)
+        before = self.recs.fingerprint(self.recs.signals(self.owner))
+        with self.accounts.connect() as db:
+            db.execute("UPDATE watch_state SET position=12, updated=?", (NOW + 60,))
+        self.assertEqual(before, self.recs.fingerprint(self.recs.signals(self.owner)))
+        await self.watch("movie", 2, finished=True)
+        self.assertNotEqual(before, self.recs.fingerprint(self.recs.signals(self.owner)))
+
+    async def test_schedule_runs_on_new_activity_and_otherwise_weekly(self):
+        await self.watch("movie", 1)
+        data = self.recs.row(self.owner["id"])
+        self.assertTrue(self.recs.due(self.owner, data))  # nothing shown yet
+        data.update(picks=[{"key": "movie:2"}], generated_at=NOW,
+                    fingerprint=self.recs.fingerprint(self.recs.signals(self.owner)))
+        self.assertFalse(self.recs.due(self.owner, data, NOW + 2 * DAY))  # daily, but nothing new
+        self.assertTrue(self.recs.due(self.owner, data, NOW + WEEK))  # a week on
+        await self.watch("movie", 3)
+        self.assertFalse(self.recs.due(self.owner, data, NOW + DAY / 2))  # not before a day
+        self.assertTrue(self.recs.due(self.owner, data, NOW + DAY))
+        data["settings"]["cadence"] = "weekly"
+        self.assertFalse(self.recs.due(self.owner, data, NOW + 3 * DAY))
+        data["settings"]["cadence"] = "off"
+        self.assertFalse(self.recs.due(self.owner, data, NOW + 30 * DAY))
+
+    async def test_a_first_watch_replaces_the_popular_set_straight_away(self):
+        await self.recs.generate(self.owner["id"], use_agent=False)
+        data = self.recs.row(self.owner["id"])
+        self.assertTrue(data["cold"])
+        self.assertTrue(data["picks"])
+        await self.watch("movie", 1)
+        self.assertTrue(self.recs.due(self.owner, data, NOW + 60))
+
+    async def test_scored_set_without_a_model_leaves_out_what_they_know(self):
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        for n in (1, 2, 3):
+            await self.watch("movie", n)
+        await self.watch("tv", 20)
+        self.recs.feedback(self.owner["id"], Feedback(media_type="movie", tmdb_id=4, verdict="dismiss"))
+        data = await self.recs.generate(self.owner["id"])
+        keys = [p["key"] for p in data["picks"]]
+        self.assertEqual(data["source"], "scored")
+        self.assertTrue(keys)
+        self.assertFalse({"movie:1", "movie:2", "movie:3", "tv:20", "movie:4"} & set(keys))
+        self.assertTrue(all(p["reason"] for p in data["picks"]))
+        self.assertTrue(data["persona"])
+
+    async def test_household_titles_are_offered_as_already_here(self):
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        for n in (1, 2, 3):
+            await self.watch("movie", n)
+        other = self.accounts.create_user("viewer", "fixture-password-456", "Viewer",
+                                          invitation=self.accounts.invite("viewer", []))
+        await self.watch("movie", 5, user=other)  # someone else's: in the library, unwatched by the owner
+        data = await self.recs.generate(self.owner["id"])
+        here = [p for p in data["picks"] if p["in_library"]]
+        self.assertEqual([p["key"] for p in here], ["movie:5"])
+
+    async def test_agent_picks_from_candidates_with_reasons_and_guardrails(self):
+        for n in (1, 2, 3, 5):
+            await self.watch("movie", n)
+        await self.watch("tv", 20)
+        await self.watch("tv", 21)
+        calls = [
+            response("taste", {}),
+            response("candidates", {}),
+            # Refused: a title it never saw, one already watched, and three it has probably seen.
+            response("finish", {"persona": "You like crime.", "picks": [
+                {"id": "movie:999", "reason": "Invented"}, {"id": "movie:1", "reason": "Watched"},
+                *[{"id": k, "reason": "Fits"} for k in ("movie:4", "movie:6", "tv:22", "movie:7", "movie:8")]]}),
+            response("finish", {"persona": "You go for crime films and nature series.", "picks": [
+                {"id": k, "reason": f"Like what you watched ({k})"}
+                for k in ("movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:31")]}),
+        ]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "agent")
+        self.assertEqual([p["key"] for p in data["picks"]], ["movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:31"])
+        self.assertEqual(data["persona"], "You go for crime films and nature series.")
+        session = self.service.store.get_session(data["session_id"])
+        self.assertEqual(session.status, SessionStatus.CLOSED)
+        self.assertEqual(session.agent, AgentKind.RECOMMENDER)
+        refusal = next(b["content"] for m in session.messages if isinstance(m.get("content"), list)
+                       for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error"))
+        self.assertIn("isn't one of the candidates", refusal)
+        self.assertIn("already watched", refusal)
+        self.assertIn("probably seen", refusal)
+        self.assertTrue(self.recs.row(self.owner["id"])["reserves"])
+
+    async def test_agent_that_does_not_finish_leaves_the_scored_set(self):
+        for n in (1, 2, 3):
+            await self.watch("movie", n)
+        self.service.runtime._call_api = AsyncMock(side_effect=[response("taste", {}), SimpleNamespace(content=[])])
+        data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "scored")
+        self.assertTrue(data["picks"])
+        sessions = [s for s in self.service.store.get_sessions() if s.agent == AgentKind.RECOMMENDER]
+        self.assertTrue(all(s.status == SessionStatus.CLOSED for s in sessions))
+
+    async def test_page_api_settings_feedback_and_refresh(self):
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        for n in (1, 2, 3):
+            await self.watch("movie", n)
+        first = await self.client.get("/api/v1/recommendations")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertIn(first.json()["state"], ("running", "ready"))
+        await asyncio.gather(*list(self.recs.tasks))
+        view = (await self.client.get("/api/v1/recommendations")).json()
+        self.assertEqual(view["state"], "ready")
+        shown = view["titles"]
+        reserves = self.recs.row(self.owner["id"])["reserves"]
+        gone = shown[0]
+        view = (await self.client.post("/api/v1/recommendations/feedback", json={
+            "media_type": gone["media_type"], "tmdb_id": gone["tmdb_id"], "verdict": "dismiss"})).json()
+        self.assertNotIn(gone["key"], [p["key"] for p in view["titles"]])
+        # A reserve takes its place when there is one.
+        self.assertEqual(len(view["titles"]), len(shown) if reserves else len(shown) - 1)
+        refused = await self.client.post("/api/v1/recommendations/refresh")
+        self.assertEqual(refused.status_code, 429)
+        off = await self.client.put("/api/v1/recommendations/settings", json={"cadence": "off", "kinds": "both"})
+        self.assertEqual(off.json()["settings"]["cadence"], "off")
+        bad = await self.client.put("/api/v1/recommendations/settings", json={"cadence": "hourly", "kinds": "both"})
+        self.assertEqual(bad.status_code, 422)
+
+    async def test_one_persons_picks_are_not_anothers(self):
+        other = self.accounts.create_user("viewer", "fixture-password-456", "Viewer",
+                                          invitation=self.accounts.invite("viewer", []))
+        self.recs.update(self.owner["id"], picks=[{"key": "movie:9", "media_type": "movie", "tmdb_id": 9}],
+                         generated_at=NOW, persona="Owner's taste")
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url="http://testserver",
+            headers={"X-Sparrow-Request": "1"}, cookies={COOKIE: self.accounts.new_session(other["id"])})
+        view = (await client.get("/api/v1/recommendations")).json()
+        await client.aclose()
+        self.assertNotEqual(view["persona"], "Owner's taste")
+        self.assertNotIn("movie:9", [p.get("key") for p in view["titles"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

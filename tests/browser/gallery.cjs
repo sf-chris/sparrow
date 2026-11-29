@@ -119,7 +119,7 @@ async function playFrame(page) {
     await capture(guest, 'join', spare.path);
     await capture(household, 'home', '/');
     await capture(household, 'library', '/library');
-    await capture(household, 'discover', '/discover');
+    await capture(household, 'discover', '/discover', page => page.locator('.for-you-picks .pick').first().waitFor({ timeout: 30000 }));
     await capture(household, 'discover-results', '/discover?q=the');
     await capture(household, 'title-show', '/title/tv/101');
     await capture(household, 'title-movie', '/title/movie/102');

@@ -26,7 +26,7 @@ import logging
 import math
 import sqlite3
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Literal, Optional
@@ -85,7 +85,9 @@ def normalise_genres(title: T.Title) -> T.Title:
 
 
 def poster(path: str) -> Optional[str]:
-    return f"{POSTER}{path}" if path else None
+    if not path:
+        return None
+    return path if path.startswith(("/art/", "http://", "https://")) else f"{POSTER}{path}"
 
 
 def key_of(media_type: str, tmdb_id) -> str:
@@ -440,9 +442,12 @@ class Recommendations:
         library = {item.id: item for item in self.storage.get_library()}
         out: list[T.Signal] = []
         with self.accounts.connect() as db:
-            watches = db.execute(
-                "SELECT w.position, w.duration, w.watched, w.updated, a.item_id FROM watch_state w "
-                "JOIN assets a ON a.id = w.asset_id WHERE w.user_id=?", (user["id"],)).fetchall()
+            try:
+                watches = db.execute(
+                    "SELECT w.position, w.duration, w.watched, w.updated, a.item_id FROM watch_state w "
+                    "JOIN assets a ON a.id = w.asset_id WHERE w.user_id=?", (user["id"],)).fetchall()
+            except sqlite3.OperationalError:
+                watches = []  # no media recorded yet
             try:
                 follows = db.execute("SELECT media_type, tmdb_id, data FROM subscriptions WHERE user_id=?",
                                      (user["id"],)).fetchall()
@@ -493,8 +498,11 @@ class Recommendations:
 
     def household(self, user: dict) -> dict[str, str]:
         """Titles already in Sparrow this person can watch: key -> item id."""
-        with self.accounts.connect() as db:
-            with_assets = {r["item_id"] for r in db.execute("SELECT DISTINCT item_id FROM assets")}
+        try:
+            with self.accounts.connect() as db:
+                with_assets = {r["item_id"] for r in db.execute("SELECT DISTINCT item_id FROM assets")}
+        except sqlite3.OperationalError:
+            return {}
         out = {}
         for item in self.storage.get_library():
             if item.tmdb_id and item.id in with_assets and self.accounts.can_access(user, item.metadata.get("library_id", "local")):
@@ -710,8 +718,10 @@ class Recommendations:
         "to be different.\n"
         "- One or two new releases if they fit; one or two stretches that share a theme or person in another "
         "genre. Titles marked here are already in Sparrow and watchable now; include up to three when they fit.\n"
-        "- One title per film series. No children's titles unless they watch them. Respect what they turned down.\n"
-        "- When confidence is low, keep picks broadly appealing and well made, near what they did watch.\n"
+        "- One title per film series, at most two by one director or creator, at most three from one era or "
+        "setting (say, WWII). No children's titles unless they watch them. Respect what they turned down.\n"
+        "- When confidence is low, keep picks broadly appealing and well made, spread evenly around each title "
+        "they did watch rather than deep into one reading of it.\n"
         "Reasons: one short line each (under 90 characters), specific and true. Use only facts from the tools "
         "(about, genres, themes, people, the titles they watched); never guess a plot, a cast member or a link. "
         "Name the thing they watched or the shared person or theme. Never cite a title they haven't watched. "
@@ -905,10 +915,11 @@ class Recommendations:
                 key = str(p.get("id", ""))
                 s = work["pool"].get(key)
                 reason = " ".join(str(p.get("reason") or "").split())
-                if not s:
+                if key in work["exclude"]:
+                    name = work["titles"][key].title if key in work["titles"] else key
+                    problems.append(f"{name} is already watched, requested or turned down")
+                elif not s:
                     problems.append(f"{key} isn't one of the candidates or explored titles")
-                elif key in work["exclude"]:
-                    problems.append(f"{s.title.title} is already watched, requested or turned down")
                 elif key in seen:
                     problems.append(f"{s.title.title} is listed twice")
                 elif settings["kinds"] != "both" and s.title.media_type != settings["kinds"]:
@@ -922,6 +933,10 @@ class Recommendations:
                     if s.title.collection_id:
                         series[s.title.collection_id] = s.title.title
                     chosen.append((s, reason))
+            makers = Counter(d for s, _ in chosen for d in s.title.directors[:1])
+            crowded = [d for d, n in makers.items() if n > 2]
+            if crowded:
+                problems.append(f"more than two titles by {', '.join(crowded)}; keep two and vary the rest")
             known = [s.title.title for s, _ in chosen if s.famous or s.follows]
             if len(known) > 2:
                 problems.append(f"{len(known)} picks they've probably seen or that follow one they watched "
@@ -1083,7 +1098,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
     router = APIRouter(prefix="/api/v1/recommendations")
 
     @router.get("")
-    def current(request: Request):
+    async def current(request: Request):
         user = request.state.user
         data = recs.row(user["id"])
         if not data.get("generated_at") and data.get("state") != "running" and data["settings"]["cadence"] != "off" \
@@ -1093,7 +1108,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         return recs.view(user)
 
     @router.put("/settings")
-    def settings(body: Settings, request: Request):
+    async def settings(body: Settings, request: Request):
         user = request.state.user
         data = recs.row(user["id"])
         before = data["settings"]
@@ -1106,7 +1121,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         return recs.view(user)
 
     @router.post("/refresh")
-    def refresh(request: Request):
+    async def refresh(request: Request):
         user = request.state.user
         data = recs.row(user["id"])
         if data.get("state") == "running" and _now() - data.get("started_at", 0) < 1800:
@@ -1120,7 +1135,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         return recs.view(user)
 
     @router.post("/feedback")
-    def feedback(body: Feedback, request: Request):
+    async def feedback(body: Feedback, request: Request):
         recs.feedback(request.state.user["id"], body)
         return recs.view(request.state.user)
 

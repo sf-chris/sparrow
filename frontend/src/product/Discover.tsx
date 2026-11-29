@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { api, type Item } from "./api";
 import { Tick } from "./Brand";
 import { Bar, Cover, ErrorNote, useResource } from "./ui";
+import ForYou from "./ForYou";
 
 type Card = {
   tmdb_id: number;
@@ -20,7 +21,8 @@ type Answer = { titles: Card[]; more: boolean };
 /** Answers seen this visit, so deleting a letter or coming back is instant. */
 const answers = new Map<string, Answer>();
 
-/** Find: a title search. Matches appear as you type. */
+/** Find: a title search (matches appear as you type) and, before anything
+ *  is typed, picks for you. */
 export default function Discover() {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -211,6 +213,7 @@ export default function Discover() {
           No film or series called “{text}”. Check the spelling.
         </p>
       )}
+      {!typed && <ForYou owned={inGuide} />}
     </main>
   );
 }
