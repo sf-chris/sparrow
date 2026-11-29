@@ -191,7 +191,7 @@ Everything new lives in `backend/agents/`:
   most twice, and saves a set of about twelve with reasons plus the shelves
   under it. Sessions never
   wake themselves; the allowance is per person per day ($0.50 ceiling, about
-  2–3¢ a set). The benchmark that chose the smart model is
+  6.5¢ a set with shelves). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Librarian** (cheap tier, personal subscription sessions): reasons over eligible
   aired episodes, gaps and explicitly authorized upgrades. Unchanged idle facts
@@ -226,7 +226,7 @@ Everything new lives in `backend/agents/`:
 - Current model defaults: Fetch cheap with smart review and escalation
   (`SPARROW_FETCH_SCOUT=off` keeps it smart throughout), Media cheap with self-escalation,
   Librarian and Discovery cheap with bounded turns and spend, the Recommender
-  smart at low effort (better picks, fewer wrong ones, for about 2–3¢ a set). Cheap is
+  smart at low effort (better picks, fewer wrong ones, about 6.5¢ a set with shelves). Cheap is
   `glm-5.3-flash`, smart is `glm-5.3` (Z.ai key in Settings → Connections or
   `ZAI_API_KEY`). The subtitle agent (household switch) is managed by `glm-5.3`
   at high effort. Cheap page checkers (`glm-5.3-flash`, `glm-5.3` second opinion

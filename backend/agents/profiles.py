@@ -101,12 +101,12 @@ ROLES: dict[str, Role] = {
     "recommender": Role(
         "recommender", "smart", "Recommender: chooses a person's For you set and shelves from their taste and a scored shortlist; no acquisition authority",
         # The smart model at low effort: in the persona benchmark it chose
-        # better and made fewer wrong picks than the cheap one, for about 2–3¢ a set
-        # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). The allowance is
+        # better and made fewer wrong picks than the cheap one
+        # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). A set with its
+        # shelves costs about 6.5¢ (picks alone were 2.6¢). The allowance is
         # per person per day (its budget scope carries the date); each call
         # reserves three worst cases, so it sits well above what a set costs.
-        # The loop re-reads its own prefix, which the provider caches: a set
-        # with shelves costs about 4¢ though its context runs to 70 KB, and an
+        # The loop re-reads its own prefix, which the provider caches; an
         # uncached estimate refused the last calls of long sets.
         effort="low", max_steps=10, max_tokens=5000, max_dollars=0.50, cache=True,
         prompt=("backend.agents.recommendations:Recommendations.SYSTEM",),

@@ -82,6 +82,65 @@ the bad picks, and reasons and a persona sentence people can read (3.7 and
 4.4 out of 5 against 2.2 and 3.2). The
 scored slate remains the fallback and the shortlist the agent works from.
 
+## Shelves and what people say (30 November)
+
+The owner asked for more than twelve picks: rows like "you like anime? here's
+good anime" and "more like X", reaching past more of the same, and a way to say
+"I liked that" or "I didn't". Runs 9–14 below add **shelves** under the picks
+(`backend/agents/shelves.py`) and **verdicts** (Liked it / Didn't like it from a
+title page, a pick after Seen it, or What did you think? for titles watched
+lately; Not for me). A second judge call rates each shelf: **fit** (would they
+browse it and find things to watch), **coherent** (do the titles belong under
+its name), **misfits** (titles on it wrong for the person, as a share of shelf
+titles), and for the shelves together **breadth** (different sides of their
+taste, at least one sensibly past it). **Broad fit** is the fit of the shelves
+meant to reach past their taste. Personas and the pick judge are unchanged, so
+pick numbers compare with runs 1–8.
+
+| Run | What changed |
+|---|---|
+| 9 | First shelves: more like a favourite, a strand, a director or actor, a language, their main genres, new, already in Sparrow, and four that reach past: their themes in other genres, world cinema in their genres, hidden gems, popular this week. The agent chooses 3–7, names them and leaves out misfits; one must broaden |
+| 10 | A format they always watch (animation, documentary) is required on their shelves and one they never watch left out; adult ratings off for people who never watch them; new, gems and popular need a real fit; More like keeps to lookalikes; ten a shelf. Four agent runs hit the cost guard and fell back (the role wasn't marked as a cached loop) |
+| 11 | Something different follows what fans of their favourites also watch, outside their main genres; world rows films only for people who don't watch series in other languages; a theme-named shelf holds only titles about it; the narrowest shelf claims titles first; the cost estimate fixed |
+| 12 | Finish refuses a shelf that would be left too short and says which; four to seven shelves; fourteen titles a shelf shown to the agent (run 11's agent averaged under three shelves) |
+| 13 | Shelf titles near the calibre of what they watch (films within 0.7 of their usual rating, up to 7.4; series within 0.9, up to 7.0); no broadcast-network series for people who watch cable and streaming; a second page of More like |
+| 14 | The hidden-gems shelf dropped (the weakest in every run). The branch |
+
+| Run | Shelves by | Shelves | Titles | Shelf fit | Coherent | Misfits | Broad fit | Breadth | Pick fit | Bad picks | Cost |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 9 | code only | 5.4 | 56 | 3.44 | 3.15 | 33% | 2.05 | 3.5 | 3.42 | 22% | – |
+| 9 | agent | 5.6 | 58 | 3.38 | 3.08 | 33% | 2.61 | 3.2 | 3.86 | 6% | 4.3¢ |
+| 10 | code only | 5.4 | 48 | 3.68 | 3.22 | 28% | 2.44 | 3.0 | 3.56 | 24% | – |
+| 10 | agent (4 fell back) | 4.8 | 40 | 3.53 | 3.16 | 28% | 2.79 | 3.4 | 3.85 | 8% | 4.0¢ |
+| 11 | code only | 5.4 | 42 | 3.73 | 3.31 | 23% | 3.00 | 3.2 | 3.49 | 18% | – |
+| 11 | agent | 2.8 | 22 | 3.81 | 3.20 | 26% | 3.56 | 3.3 | 3.98 | 3% | 4.2¢ |
+| 12 | agent | 5.5 | 34 | 3.78 | 3.57 | 23% | 3.44 | 3.5 | 3.94 | 5% | 6.1¢ |
+| 13 | code only | 4.8 | 37 | 3.63 | 3.33 | 26% | 2.94 | 3.4 | 3.52 | 18% | – |
+| 13 | agent | 5.2 | 34 | 3.59 | 3.31 | 28% | 3.40 | 3.4 | 3.90 | 6% | 6.9¢ |
+| 14 | code only | 4.6 | 35 | 3.58 | 3.43 | 25% | 2.83 | 3.2 | 3.49 | 20% | – |
+| 14 | agent | 4.9 | 31 | 3.63 | 3.52 | 25% | 3.50 | 3.9 | 3.96 | 2% | 6.5¢ |
+
+**Judge noise on shelves.** Re-rating runs 11, 13 and 14 (the table's runs 11,
+12, 13 by their run directories 13, 14, 15) moved a run's mean shelf fit by
+0.1–0.16 and its misfit share by about 3 points. Run 14 re-rated: agent shelf
+fit 3.67, misfits 21%, broad fit 3.50, breadth 3.7, discovery 4.3; picks 3.98
+with 2% bad. Averaged over both ratings, the branch has picks at about 3.97 (2%
+bad) and shelves at about 3.65 fit, 23% misfits, 3.5 broad fit and 3.8 breadth.
+
+**By shelf kind** (run 14, both ratings, agent shelves): a language they watch
+4.8 of 5 (6% misfits), their main genre 4.0 (8%), a strand of their taste 3.8
+(15%), world cinema in their genres 3.7 (20%), what fans of their favourites
+also watch 3.5 (26%), new this year 3.5 (28%), more like a favourite 3.4 (32%).
+More like X is the shelf the agent chooses most, and the catalogue's own
+more-like-this lists carry filler; it is the main remaining weakness. Misfits
+rise along a row (about 16% in the first two places, 28% after).
+
+**Decision.** Keep the agent for shelves: they fit about as well as code
+alone, but its broadening shelves fit 3.5 against about 3.0, breadth is 3.8
+against 3.35, and its names say what's on them. Without a model key, the
+code's shelves show. Shelves roughly double the agent's work: about 6.5¢ and a
+minute a set, against 2.6¢ for picks alone.
+
 ## What each viewer got
 
 From the middle of the final code's three runs (run 8, first repeat), glm-5.3. Fit is the judge's mean for the set.
@@ -264,5 +323,10 @@ From the middle of the final code's three runs (run 8, first repeat), glm-5.3. F
 - TMDB's ratings for series are generous, so network procedurals and
   reality-style shows can look as good as prestige drama by numbers alone;
   the agent sees where a series airs and is asked to match the register.
-- A brand-new viewer with two titles gets a reasonable but broad set;
-  Seen it / Not for me on the first set is the quickest way to make it theirs.
+- A brand-new viewer with two titles gets a reasonable but broad set; Seen it
+  → Liked it?, Not for me and What did you think? on the first page are the
+  quickest way to make it theirs. Someone with nothing watched gets popular
+  picks and shelves of the best rated, to say what they thought of.
+- "What each viewer got" below is run 9 of the picks-only version; the shelves
+  for each persona on the branch are in the write-up page and in
+  `results.json` of the shelf runs.
