@@ -60,6 +60,11 @@ fs.mkdirSync(out, { recursive: true });
         ]
           .filter((element) => {
             const rect = element.getBoundingClientRect();
+            // A row that scrolls sideways (a shelf) holds controls past the
+            // edge on purpose: they scroll into view.
+            for (let up = element.parentElement; up; up = up.parentElement) {
+              if (/auto|scroll/.test(getComputedStyle(up).overflowX) && up.scrollWidth > up.clientWidth) return false;
+            }
             return (
               rect.width &&
               rect.height &&

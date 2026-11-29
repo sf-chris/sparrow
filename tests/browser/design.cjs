@@ -27,6 +27,10 @@ const path = require('node:path');
         fonts: [...document.fonts].some(f => f.family.replace(/"/g, '') === 'Archivo' && f.status === 'loaded'),
         brokenImages: [...document.images].filter(i => !i.complete || !i.naturalWidth).length,
         clippedControls: [...document.querySelectorAll('button, input, select, textarea')].filter(el => {
+          // Controls in a row that scrolls sideways (a shelf) scroll into view.
+          for (let up = el.parentElement; up; up = up.parentElement) {
+            if (/auto|scroll/.test(getComputedStyle(up).overflowX) && up.scrollWidth > up.clientWidth) return false;
+          }
           const r = el.getBoundingClientRect();
           return r.width && r.height && (r.left < -1 || r.right > innerWidth + 1);
         }).map(el => el.getAttribute('aria-label') || el.textContent.trim()),

@@ -236,6 +236,23 @@ class TasteTests(unittest.TestCase):
         self.assertFalse(S.suitable(T.score(rated["movie:9"], taste, 0.2, [], NOW), taste, ways))
         self.assertTrue(S.suitable(T.score(rated["movie:10"], taste, 0.2, [], NOW), taste, ways))
 
+    def test_shelves_keep_to_the_register_and_calibre_they_watch(self):
+        titles = self.titles()
+        cable = {k: T.Title.from_dict({**t.to_dict(), "networks": ["HBO"]}) for k, t in titles.items()}
+        procedural = T.Title.from_dict({**cable["tv:22"].to_dict(), "networks": ["CBS"]})
+        cable["tv:22"] = procedural
+        taste = T.build_taste([T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21, 23)], cable, NOW)
+        ways = S.habits(taste, cable)
+        self.assertFalse(ways.broadcast)  # all cable: no broadcast-network series on their shelves
+        self.assertFalse(S.suitable(T.score(procedural, taste, 0.2, [], NOW), taste, ways))
+        # Well below what they usually watch: off the shelves; films are held
+        # to a higher bar than series, whose ratings sit nearer the middle.
+        taste.rating = 8.4
+        weak_film = T.Title.from_dict({**titles["movie:9"].to_dict(), "rating": 7.0, "votes": 3000})
+        weak_series = T.Title.from_dict({**titles["tv:23"].to_dict(), "rating": 7.2, "votes": 3000})
+        self.assertFalse(S.suitable(T.score(weak_film, taste, 0.2, [], NOW), taste, S.Habits()))
+        self.assertTrue(S.suitable(T.score(weak_series, taste, 0.2, [], NOW), taste, S.Habits()))
+
     def test_watch_kind_reads_progress(self):
         self.assertEqual(T.watch_kind(95, 100, False, NOW, NOW), "finished")
         self.assertEqual(T.watch_kind(50, 100, False, NOW, NOW), "watching")
