@@ -733,7 +733,7 @@ class Recommendations:
         "setting (say, WWII). No children's titles unless they watch them. Respect what they turned down.\n"
         "- When confidence is low, keep picks broadly appealing and well made, spread evenly around each title "
         "they did watch rather than deep into one reading of it.\n"
-        "Reasons: one short line each (under 90 characters), specific and true. Use only facts from the tools "
+        "Reasons: one short line each (under 90 characters; 110 is refused), specific and true. Use only facts from the tools "
         "(about, genres, themes, people, the titles they watched); never guess a plot, a cast member or a link. "
         "Name the thing they watched or the shared person or theme. Never cite a title they haven't watched. "
         "No hype, no ratings, no spoilers, no 'you'll love'.\n"
@@ -940,8 +940,8 @@ class Recommendations:
                     problems.append(f"{s.title.title} is listed twice")
                 elif settings["kinds"] != "both" and s.title.media_type != settings["kinds"]:
                     problems.append(f"{s.title.title} is the wrong kind for this person's settings")
-                elif not reason or len(reason) > 140:
-                    problems.append(f"{s.title.title} needs a reason under 140 characters")
+                elif not reason or len(reason) > 110:
+                    problems.append(f"{s.title.title} needs a reason under 110 characters (it has {len(reason)})")
                 elif s.title.collection_id and s.title.collection_id in series:
                     problems.append(f"{s.title.title} and {series[s.title.collection_id]} are the same film series")
                 else:
