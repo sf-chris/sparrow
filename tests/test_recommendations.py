@@ -131,10 +131,12 @@ class TasteTests(unittest.TestCase):
         signals = [T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3, 4, 5)]
         signals += [T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21)]
         signals.append(T.Signal("movie", 30, "disliked", NOW))
+        signals.append(T.Signal("movie", 6, "disliked", NOW))  # a crime film they turned down
         taste = T.build_taste(signals, titles, NOW)
         self.assertEqual(next(iter(taste.facets["genres"])), "Crime")
         self.assertIn("Ada Kern", taste.facets["people"])
         self.assertIn("Animation", taste.avoid["genres"])
+        self.assertNotIn("Crime", taste.avoid.get("genres", {}))
         self.assertGreaterEqual(len(taste.strands), 2)
         self.assertEqual(taste.confidence, "medium")
         about = T.describe(taste, titles)

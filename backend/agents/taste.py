@@ -337,9 +337,15 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
     rated = [(titles[k].rating, v) for k, v in positive if titles[k].votes >= 50]
     rating = sum(r * v for r, v in rated) / sum(v for _, v in rated) if rated else 7.0
     liked = len(positive)
+    liked_facets = shares(positive)
+    avoided = shares(negative) if negative else {}
+    # Turning down one romantic drama doesn't mean avoiding drama they love:
+    # what they avoid counts only beyond how much they like it.
+    avoided = {f: {v: round(a - liked_facets.get(f, {}).get(v, 0), 4) for v, a in values.items()
+                   if a > liked_facets.get(f, {}).get(v, 0)} for f, values in avoided.items()}
     return Taste(
-        facets=shares(positive),
-        avoid=shares(negative) if negative else {},
+        facets=liked_facets,
+        avoid=avoided,
         seeds=[(k, round(v, 3)) for k, v in positive],
         kinds={k: round(v, 3) for k, v in kinds.items()},
         fame=round(mean, 3),
