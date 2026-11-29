@@ -534,10 +534,9 @@ def mark_famous(scored: list["Scored"], taste: Taste, share: float = 0.15, now: 
         for s in group:
             t = s.title
             old = t.year.isdigit() and int(t.year) <= this_year - 4
-            # A celebrated older title in their genres: a fan has met it.
-            classic = (t.year.isdigit() and int(t.year) <= this_year - 20 and t.rating >= 7.7
-                       and t.votes >= (1500 if kind == "movie" else 600) and s.fit.get("genres", 0) >= 0.5)
-            if famous(t) or classic or (old and t.votes >= max(cut, 300) and s.fit.get("genres", 0) >= 0.4):
+            # (Counting celebrated older titles as seen too was tried in
+            # benchmark run 6: fewer classics, and worse sets.)
+            if famous(t) or (old and t.votes >= max(cut, 300) and s.fit.get("genres", 0) >= 0.4):
                 s.famous = True
                 s.score = round(s.score - 0.06, 4)
             if t.collection_id and t.collection_id in taste.watched_series:
