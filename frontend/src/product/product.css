@@ -5291,7 +5291,6 @@ button.link:hover {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  margin-left: 0.6rem;
   padding: 0.1rem 0.15rem;
   border: 0;
   background: transparent;
@@ -5306,10 +5305,19 @@ button.link:hover {
 .tone-words {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
   margin-top: 0.55rem;
 }
-.tone-words span {
+.tone-words ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tone-words li {
   padding: 0.15rem 0.55rem;
   border: 1.5px solid var(--rule);
   border-radius: var(--pill);

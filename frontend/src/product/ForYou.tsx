@@ -264,7 +264,16 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
             {data.cold
               ? "Popular this week. Say what you’ve seen and liked, and these become yours."
               : data.persona}
-            {!data.cold && (
+          </p>
+          {!data.cold && (
+            <div className="tone-words">
+              {data.tone?.length > 0 && (
+                <ul aria-label="Your moods">
+                  {data.tone.map((word) => (
+                    <li key={word}>{word}</li>
+                  ))}
+                </ul>
+              )}
               <button
                 type="button"
                 className="taste-edit"
@@ -274,14 +283,7 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
                 <Pencil size={13} strokeWidth={2.5} />
                 Your taste
               </button>
-            )}
-          </p>
-          {!data.cold && data.tone?.length > 0 && (
-            <p className="tone-words" aria-label="Your moods">
-              {data.tone.map((word) => (
-                <span key={word}>{word}</span>
-              ))}
-            </p>
+            </div>
           )}
         </div>
       )}

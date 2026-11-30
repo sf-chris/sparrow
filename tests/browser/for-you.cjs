@@ -46,7 +46,7 @@ const headers = { "X-Sparrow-Request": "1" };
   // Their moods in a few words, when what they watched shows any.
   const first_view = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
   if (first_view.tone && first_view.tone.length)
-    await page.locator(".tone-words span").first().waitFor({ timeout: 30000 });
+    await page.locator(".tone-words li").first().waitFor({ timeout: 30000 });
   // The shelf scrolls sideways with its arrows; the page itself doesn't.
   const more = shelf.locator(".shelf-arrow").last();
   if (await more.isVisible()) {
@@ -95,13 +95,14 @@ const headers = { "X-Sparrow-Request": "1" };
 
   // Your taste: in your own words, kept.
   await page.getByRole("button", { name: "Your taste" }).click();
-  await page.getByLabel("In your words").fill("More lighthouses, fewer storms.");
+  const words = `More lighthouses, fewer storms (${Date.now() % 1000}).`; // fresh, so Save is live on a reused state
+  await page.getByLabel("In your words").fill(words);
   await page.locator(".taste-panel").getByRole("button", { name: "Save" }).click();
   await page.waitForFunction(() =>
     document.querySelector(".taste-panel .btn[type=submit]")?.disabled === true);
   await page.screenshot({ path: `${out}/taste.png` });
   const view = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
-  assert.equal(view.note, "More lighthouses, fewer storms.");
+  assert.equal(view.note, words);
   await page.getByRole("button", { name: "Your taste" }).click();
 
   // A shelf with a theme page: See all opens it, read not made, fast.
