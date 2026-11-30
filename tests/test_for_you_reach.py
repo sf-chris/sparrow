@@ -266,6 +266,22 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reason.startswith("Crime like what you watched"))
         self.assertIn("different", [r["kind"] for r in data["shelves"]])  # a shelf that broadens, added
 
+    async def test_after_one_download_the_agent_cant_fill_the_set_with_its_genre(self):
+        self.recs.model_call = fake_model([])
+        await self.watch("movie", 1)
+        crime = ("movie:14", "movie:6", "movie:17", "movie:11", "movie:9", "movie:12")
+        picks = [{"id": k, "title": R.name(k), "reason": "Crime, like Harbour Heist"} for k in crime]
+        calls = [R.response("taste", {}), R.response("candidates", {}),
+                 R.response("finish", {"persona": "You watched a heist film.", "picks": picks})]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", lambda *a, **k: []):  # picks only here
+            data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "agent")
+        keys = [p["key"] for p in data["picks"]]
+        self.assertEqual(len(keys), 6)
+        self.assertEqual(keys[:3], list(crime[:3]))  # the agent's first half stays
+        self.assertLessEqual(sum("Crime" in genres_of(k) for k in keys), 3)
+
     async def test_only_when_they_ask(self):
         await self.viewer()
         response = await self.client.put("/api/v1/recommendations/settings",

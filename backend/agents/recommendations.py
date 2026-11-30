@@ -1507,7 +1507,8 @@ class Recommendations:
         "- One title per film series, at most two by one director or creator, at most three from one era or "
         "setting (say, WWII). No children's titles unless they watch them. Respect what they turned down.\n"
         "- When confidence is low, keep picks broadly appealing and well made, spread evenly around each title "
-        "they did watch rather than deep into one reading of it.\n"
+        "they did watch rather than deep into one reading of it: at most half in their main genre, and some of the "
+        "kind they haven't watched yet (films after one series).\n"
         "Reasons: one short line each (under 90 characters; 110 is refused), specific and true. Use only facts from the tools "
         "(about, genres, themes, people, the titles they watched); never guess a plot, a cast member or a link. "
         "Name the thing they watched or the shared person or theme. Never cite a title they haven't watched. "
@@ -1976,7 +1977,8 @@ class Recommendations:
             # they rarely watch, more than four on one theme with little to go
             # on, more than two by one director, more than two they've
             # probably seen or that follow one they watched.
-            rare = {k for k in ("movie", "tv") if settings["kinds"] == "both" and taste.kinds.get(k, 0) < 0.15}
+            rare = {k for k in ("movie", "tv") if settings["kinds"] == "both" and taste.kinds.get(k, 0) < 0.15
+                    and taste.confidence != "low"}  # one film watched says nothing against series
             theirs = {k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.3} \
                 if taste.confidence == "low" else set()
             limits = [(lambda s, k=k: s.title.media_type == k, 1) for k in rare]
@@ -1984,6 +1986,15 @@ class Recommendations:
             limits += [(lambda s, d=d: d in s.title.directors[:1], 2)
                        for d in {d for s, _ in chosen for d in s.title.directors[:1]}]
             limits.append((lambda s: s.famous or bool(s.follows), 2))
+            if taste.confidence == "low":
+                # With a download or two, one reading of it mustn't fill the
+                # set: half at most in their main genre, three quarters of one kind.
+                main = next(iter(taste.facets.get("genres", {})), "")
+                if main:
+                    limits.append((lambda s, g=main: g in s.title.genres, len(chosen) // 2))
+                if settings["kinds"] == "both":
+                    for k in ("movie", "tv"):
+                        limits.append((lambda s, k=k: s.title.media_type == k, (len(chosen) * 3) // 4))
             extra = set()
             for test, most in limits:
                 over = [s.key for s, _ in chosen if test(s)][most:]
