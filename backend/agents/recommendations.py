@@ -1513,7 +1513,9 @@ class Recommendations:
         "- Favour titles that meet several parts of their taste at once (genre, themes, people, era, tone, "
         "language) over ones that only share a broad genre. Match tone and register too: warm stays warm, bleak "
         "stays bleak, and someone who watches HBO and FX dramas wants that level, not network procedurals or "
-        "reality-style shows (on tells you where a series airs). Respect age ratings for family viewers.\n"
+        "reality-style shows (on tells you where a series airs). Respect the age ratings and languages they "
+        "watch: a family's or a teenager's ratings, and someone who mostly watches in other languages gets "
+        "English about as often as they choose it.\n"
         "- Assume they have already seen the cornerstones of their favourite genres (probably_seen) and the "
         "follow-ups to what they watched (follows_one_they_watched): at most two such titles in the whole set. "
         "A great title they might not know beats a famous one; don't pick obscure or poorly rated titles just "
@@ -2006,6 +2008,14 @@ class Recommendations:
             limits += [(lambda s, d=d: d in s.title.directors[:1], 2)
                        for d in {d for s, _ in chosen for d in s.title.directors[:1]}]
             limits.append((lambda s: s.famous or bool(s.follows), 2))
+            # Their habits, as the code's set keeps them: someone who rarely
+            # watches adult ratings gets two at most; someone who mostly
+            # watches in other languages, English about as often as they choose it.
+            if not S.habits(taste, work["titles"]).mature:
+                limits.append((lambda s: s.title.certification in S.MATURE, 2))
+            if taste.foreign_share >= 0.5:
+                limits.append((lambda s: s.title.language == "en",
+                               max(1, math.ceil(len(chosen) * (1.1 - taste.foreign_share)))))
             if taste.confidence == "low":
                 # With a download or two, one reading of it mustn't fill the
                 # set: half at most in either main genre, three quarters of one kind.

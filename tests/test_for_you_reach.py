@@ -315,6 +315,49 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(keys[:3], list(crime[:3]))  # the agent's first half stays
         self.assertLessEqual(sum("Crime" in genres_of(k) for k in keys), 3)
 
+    async def agent_set(self, picks, details):
+        """One scripted set with the catalogue's facts changed by ``details``."""
+        real = R.details
+
+        def changed(kind, number):
+            return details(kind, number, real(kind, number))
+
+        calls = [R.response("taste", {}), R.response("candidates", {}),
+                 R.response("finish", {"persona": "You like crime.", "interests": R.INTERESTS, "picks": [
+                     {"id": k, "title": R.name(k), "reason": "Crime, like what you watched"} for k in picks]})]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch.object(R, "details", changed), patch("backend.agents.recommendations.S.build", lambda *a, **k: []):
+            await self.viewer()
+            data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "agent")
+        self.assertEqual(len(data["picks"]), len(picks))
+        return [p["key"] for p in data["picks"]], {f"{k}:{n}": changed(k, n) for k, n in R.CATALOGUE}
+
+    async def test_someone_who_never_watches_adult_ratings_gets_two_at_most(self):
+        adult = {14, 6, 17, 11, 9, 10}
+
+        def rated(kind, number, data):
+            cert = "R" if kind == "movie" and number in adult else "PG-13"
+            return {**data, "release_dates": {"results": [{"iso_3166_1": "US",
+                                                           "release_dates": [{"certification": cert}]}]}}
+
+        keys, facts = await self.agent_set(["movie:14", "movie:6", "movie:17", "movie:11", "movie:12", "movie:13"],
+                                           rated)
+        self.assertEqual(keys[:2], ["movie:14", "movie:6"])  # the agent's first two stay
+        self.assertLessEqual(sum(1 for k in keys if int(k.split(":")[1]) in adult and k.startswith("movie")), 2)
+
+    async def test_someone_who_watches_in_other_languages_gets_english_as_often_as_they_choose(self):
+        korean = {1, 2, 3, 5, 9, 10, 12, 13, 15, 16, 18, 19, 24, 25, 26}
+
+        def language(kind, number, data):
+            return {**data, "original_language": "ko" if kind == "movie" and number in korean else "en"}
+
+        keys, facts = await self.agent_set(["movie:14", "movie:6", "movie:17", "movie:11", "movie:9", "movie:10"],
+                                           language)
+        english = [k for k in keys if facts[k]["original_language"] == "en"]
+        self.assertLessEqual(len(english), 1)
+        self.assertEqual(keys[0], "movie:14")
+
     async def test_rows_that_keep_coming_up_short_stop_wasting_steps(self):
         await self.viewer()
         empty = {"query": {"genres": ["Western"], "themes": ["submarines"]}, "name": "Nothing"}
