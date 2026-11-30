@@ -661,7 +661,8 @@ def prerank(pool: Pool, taste: T.Taste, limit: int = DETAILS) -> list[str]:
     keep: dict[str, dict] = {}
     for name, entries in groups.items():
         # A favourite's list, and the new releases, get more room than other sources.
-        room = 24 if name.startswith("like:") else S.POOL["fresh"] if name == "fresh" \
+        # (New releases: both kinds, both orders, many left out by habits.)
+        room = 24 if name.startswith("like:") else 50 if name == "fresh" \
             else 10 if name.startswith("wild:") else 14
         for e in entries[:room]:
             keep.setdefault(e["key"], e)
