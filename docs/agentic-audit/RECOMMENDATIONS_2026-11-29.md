@@ -310,10 +310,10 @@ code's own choice, and a page without a row named for their taste (a mood,
 strand, genre or maker) gets the closest one; three rows that come up short
 end the row tool. Naming a title they haven't watched is
 still refused. The row tool takes every profile dial (violence was refused,
-a bug) and awards given as a flag. A set now costs **6.5¢** on average (9.5¢
+a bug) and awards given as a flag. A set now costs **6.1¢** on average (13¢
 at most), down from 11¢: on Weekly someone who looks every week costs about
-28¢ a month, Every 3 days about 65¢, Daily at most about $2 (and only on days
-with three new things). The allowance caps the household whatever the mix.
+26¢ a month, Every 3 days about 60¢, Daily at most about $1.80 (and only on
+days with three new things). The allowance caps the household whatever the mix.
 
 ### Results
 
