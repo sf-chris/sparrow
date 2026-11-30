@@ -49,7 +49,7 @@ class ReachTests(unittest.TestCase):
         taste, titles = self.crime()
         axes = S.wild_axes(taste, titles, TODAY, "viewer:1")
         genres = [a.genre for a in axes if a.genre]
-        self.assertEqual(len(genres), 3)
+        self.assertEqual(len(genres), 4)
         self.assertFalse({"Crime", "Thriller", "Drama"} & set(genres))  # not what they watch
         self.assertTrue(any(a.language for a in axes))  # a language they don't
         self.assertTrue(any(a.years and a.years[0] < 2000 for a in axes))  # and an older decade

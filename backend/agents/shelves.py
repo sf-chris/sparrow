@@ -481,9 +481,9 @@ class Axis:
     years: tuple = ()
 
 
-def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str, genres: int = 3,
+def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str, genres: int = 4,
               allowed: Optional[set] = None) -> list[Axis]:
-    """This set's wildcards: a few genres they barely watch, a language and a
+    """This set's wildcards: four genres they barely watch, a language and a
     decade they don't, picked afresh each set (``seed``) so the row moves on.
     Nothing they turned down, and nothing a family shouldn't get. ``allowed``:
     the genres the catalogue has for the kinds they watch (series have no
