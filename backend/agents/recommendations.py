@@ -847,12 +847,15 @@ class Recommendations:
         T.mark_famous(scored, taste, now=now)
         scored.sort(key=lambda s: -s.score)
         kinds = work["kinds"]
-        chosen = T.slate(scored, PICKS + RESERVES, kinds=kinds, taste=taste)
+        ways = S.habits(taste, titles)
+        suitable = [s for s in scored if S.suitable(s, taste, ways)]
+        # The slate keeps to the same habits as the shelves (formats, ratings,
+        # register, calibre, limits) when there are enough such titles.
+        enough = sum(1 for s in suitable if kinds == "both" or s.title.media_type == kinds) >= PICKS + RESERVES
+        chosen = T.slate(suitable if enough else scored, PICKS + RESERVES, kinds=kinds, taste=taste)
         today = date.fromtimestamp(now)
         shelves = S.build(scored, taste, titles, signals, kinds, today, profiles=profiles, awards=awards,
                           interests=data.get("interests"))
-        ways = S.habits(taste, titles)
-        suitable = [s for s in scored if S.suitable(s, taste, ways)]
         famous_votes = {k: min((s.title.votes for s in scored if s.famous and s.title.media_type == k), default=10 ** 9)
                         for k in ("movie", "tv")}
         work.update(taste=taste, titles=titles, scored=scored, slate=chosen, shelves=shelves, profiles=profiles,
