@@ -65,33 +65,60 @@ Everything new lives in `backend/agents/`:
   itself once a TMDB key is set, refreshed daily (new, upcoming, trending) and
   weekly (everything). `/api/v1/suggest` answers from it; `more` asks the page
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
-- `taste.py`, `recommendations.py`, `shelves.py` — For you on Find. What each
-  person watched (and how far), requested, follows, and said (Liked it / Didn't
-  like it from a title, a pick or What did you think?; Not for me) becomes
-  their taste: weighted genres, themes, people, decades, languages and
-  strands (true crime; nature; sport). A thumbs-down outweighs watching; Not
-  for me without watching counts for less. On their schedule (Daily, the default:
-  a new set once a day after something new; Weekly; Off), and a week on
-  regardless, plumbing gathers candidates (the catalogue's "more like this"
-  for their favourites, their people's work, their genres and themes and
-  languages, new releases, unwatched titles already in Sparrow), scores them
-  and keeps a varied slate, and builds candidate shelves (`shelves.py`: more
-  like a favourite, a strand, a director, a language, new, already here, and
-  rows past the usual: what fans of their favourites also watch outside their
-  main genres, world cinema, popular this week; each kept to the formats,
-  ratings, register and calibre they watch). The **Recommender** agent picks the set from that
-  shortlist with a reason each, chooses and names four to seven shelves, and
-  writes a sentence about their taste; its finish tool refuses titles it never
-  saw, anything watched, requested or turned down, more than two they've
-  probably seen, three by one director, reasons or shelf names that name a
-  title they haven't watched, and shelves with none that broadens. Each title
-  shows once on the page. No model key: the scored slate and the closest
-  shelves (always one that broadens) show with plain names. Nothing watched
-  yet: popular this week, with shelves of the best rated to say what they
-  thought of.
-  Picks authorise nothing; they open the title page. Catalogue answers are
-  cached in `taste.sqlite3`. `tests/evals/recommend_bench.py` runs ten
-  synthetic viewers through it with a judge model.
+- `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py` —
+  For you on Find, per person. What each person watched (and how far),
+  requested, follows, and said (Liked it / Didn't like it from a title, a pick
+  or What did you think?; Not for me; and why: too slow, too dark, too violent,
+  too scary, too silly) becomes their taste: weighted genres, themes, people,
+  decades, languages, strands (true crime; nature; sport), moods (the dials
+  they keep to) and limits from their reasons; their own words about their
+  taste (Your taste) go to the agent as authoritative. A thumbs-down outweighs
+  watching; Not for me without watching counts for less. Every title has a
+  profile (`title_profiles.py`): the **Cataloguer** (cheap model, twenty titles
+  per structured call, about 7¢ per thousand titles) scores it once on thirteen
+  dials (dark, pace, demanding, tension, violence, scary, funny, romance,
+  emotion, ending, twisty, comfort, spectacle) with vibe, subject and setting
+  tags and a line on how it feels; profiles are facts, shared by the household,
+  within one daily allowance for the server, estimated from genres without a
+  model. Awards come from Wikidata weekly (two bulk queries; nothing personal
+  sent). On their schedule (Daily, the default: a new set once a day after
+  something new; Weekly; Off), and a week on regardless, but only once they've
+  looked at the last set, plumbing gathers candidates (the catalogue's "more
+  like this" for their favourites, their people's work, their genres, themes
+  and languages, their mood in genres they don't watch, new releases, the next
+  interests and typed shelves described as queries, unwatched titles already
+  in Sparrow), profiles what the run needs (history first, then candidates),
+  scores by genres, themes, people and tone, keeps a varied slate, and builds
+  candidate shelves (`shelves.py`: more like a favourite, kept to titles that
+  feel like it, a strand, a director, a language, micro-genres from their moods
+  (`themes.py`: "Dark true stories", "Slow-burn crime series"), award winners,
+  last time's next interests, new, already here, and rows past the usual: what
+  fans of their favourites also watch outside their main genres, their mood in
+  other genres, world cinema, popular this week; each kept to the formats,
+  ratings, register, calibre and limits they have). The **Recommender** agent
+  picks the set with a reason each, chooses and names five to eight shelves
+  (or writes rows as descriptions with its row tool), proposes two to five
+  next interests as queries, turns each shelf the person typed ("something for
+  a rainy Sunday") into a row whose query is kept, and writes a sentence about
+  their taste; its finish tool refuses titles it never saw, anything watched,
+  requested or turned down, more than two they've probably seen, three by one
+  director, reasons or shelf names that name a title they haven't watched,
+  shelves with none that broadens, missing next interests and typed shelves
+  without a row. Typed shelves and rows for two people who both chose each
+  other ("For you and Sam") always show; the page adds something short (a
+  weeknight) or a series for the weekend by the viewer's clock. Each title
+  shows once on the page. Every row with a theme gets a theme page, built after
+  the set and read instantly: top picks for the theme, then rows by subject,
+  kind, mood, acclaim, era, length, language and maker, with two sliders the
+  browser re-sorts by. Rows seen and opened are counted per person and kind
+  and order the rows (sampled, so new kinds get a chance). No model key: the
+  scored slate and the closest shelves (always one that broadens) show with
+  plain names. Nothing watched yet: popular this week, with shelves of the best
+  rated to say what they thought of.
+  Picks authorise nothing; they open the title page. Catalogue answers and
+  title profiles are cached in `taste.sqlite3`. `tests/evals/recommend_bench.py`
+  runs eighteen synthetic viewers (common viewing habits) through it with
+  checks read by code and a judge model.
 - `curation.py` — personal subscriptions, versioned authority and changed-fact
   checks that wake the Librarian only for eligible work.
 - `accounts.py`, `nodes.py`, `node_executor.py`, `catalogue.py`, `playback.py` —
@@ -187,12 +214,16 @@ Everything new lives in `backend/agents/`:
   inventory, and **reports back to the Fetch Agent** — that closed loop is
   what makes "done means spec met" real.
 - **Recommender** (smart tier at low effort, one closed session per set):
-  reads the person's taste and the scored shortlist, explores the catalogue at
-  most twice, and saves a set of about twelve with reasons plus the shelves
-  under it. Sessions never
-  wake themselves; the allowance is per person per day ($0.50 ceiling, about
-  6.5¢ a set with shelves). The benchmark that chose the smart model is
+  reads the person's taste (moods, limits, their own words) and the scored
+  shortlist, explores the catalogue at most twice, makes rows from
+  descriptions (three catalogue searches at most), and saves a set of about
+  twelve with reasons, the shelves under it, next interests and rows for the
+  shelves they typed. Sessions never wake themselves; the allowance is per
+  person per day ($0.50 ceiling). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
+- **Cataloguer** (cheap tier, structured calls, no session): scores twenty
+  titles per call on the profile dials and tags; about 7¢ per thousand titles,
+  each title once for the household, within $0.30 a day for the server.
 - **Librarian** (cheap tier, personal subscription sessions): reasons over eligible
   aired episodes, gaps and explicitly authorized upgrades. Unchanged idle facts
   cause no model calls; unfinished reviews retain their session and retry timer.
@@ -203,10 +234,15 @@ Everything new lives in `backend/agents/`:
 - `GET /api/resolve?q=` — direct TMDB lookup → annotated poster cards (no
   model call; the product's search box uses `/api/v1/suggest` and Discovery).
 - `POST /api/jobs`, `GET /api/jobs[/{id}]`, nudge/pause/resume/cancel.
-- `GET /api/v1/recommendations` (picks, shelves, rate: titles watched lately
-  without a verdict, persona, settings, state), `PUT …/settings` (`cadence`
-  daily|weekly|off, `kinds` both|movie|tv), `POST …/refresh`, `POST …/feedback`
-  (`dismiss` | `seen` | `liked` | `disliked` | `clear`), `GET …/verdict/{kind}/{id}`.
+- `GET /api/v1/recommendations` (picks, shelves with their theme page, context,
+  rate: titles watched lately without a verdict, persona, tone, note, prompts,
+  settings, state), `PUT …/settings` (`cadence` daily|weekly|off, `kinds`
+  both|movie|tv, `together` household ids), `POST …/refresh`, `POST …/feedback`
+  (`dismiss` | `seen` | `liked` | `disliked` | `clear`, with `reason` slow |
+  dark | violent | scary | silly), `GET …/verdict/{kind}/{id}`, `PUT …/taste`
+  (their own words), `POST …/prompts` and `DELETE …/prompts/{id}` (typed
+  shelves), `GET …/people`, `GET …/theme/{id}`, `POST …/events` (rows seen and
+  opened).
 - `GET /api/journal`, `GET /api/agent-sessions` — the ops console.
 - WebSocket `/ws` events: `journal`, `job_added`, `job_update`,
   `session_update` (plus legacy events).

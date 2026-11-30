@@ -133,25 +133,38 @@ Find shows each person a set of picks before they type, and shelves under
 them. Their taste is worked out from what they do (finished, still watching,
 sampled, abandoned, requested, followed) and what they say (Liked it / Didn't
 like it on a title, on a pick after Seen it, or in What did you think? for
-titles they watched lately; Not for me), newer counting more, and grouped into
-strands so one interest never fills the set. What someone says beats what
+titles they watched lately; Not for me; and why, in a tap: too slow, too
+dark, too violent, too scary, too silly), newer counting more, grouped into
+strands so one interest never fills the set, and read in moods: every title
+has a profile written once by the cheap model (thirteen dials such as how
+dark, fast, demanding and funny it is, with subject and vibe tags), so taste
+is also the dials someone keeps to. Their own words about their taste are
+followed over what their history suggests. What someone says beats what
 watching suggests: a thumbs-down outweighs having watched it all. Plumbing
 gathers and scores candidates and builds candidate shelves (more like a
-favourite, a strand, a director, a language, new this year, already in
-Sparrow, and rows that reach past the usual: what fans of their favourites
-also watch outside their main genres, world cinema in their genres, popular
-this week), each kept to the formats, ratings, register and calibre the
-person watches; it makes zero decisions about what is shown. The Recommender agent, a tool loop on the smart
-model at low effort, reads the taste and the shortlist, explores where a
-strand is missing, and saves a varied set with a short, true reason for each,
-four to seven shelves in order with its own names for them, and a sentence
-about their taste. Its tools refuse what it never inspected, what they already
-know, sets padded with titles they have probably seen, shelf names that cite
-titles they haven't watched, and a page of shelves with nothing that broadens
-their taste. Each title shows once on the page. New sets arrive on the
-person's schedule (daily after new activity, weekly, or off) and never cost a
-model call while nothing changed until a week has passed. Picks authorise
-nothing: the title page is where a person asks for something.
+favourite, a strand, a director, a language, micro-genres that cross their
+moods with their genres and subjects, award winners, new this year, already
+in Sparrow, and rows that reach past the usual: what fans of their favourites
+also watch outside their main genres, their mood in other genres, the next
+interests the agent proposed last time, world cinema, popular this week),
+each kept to the formats, ratings, register, calibre and limits the person
+has; it makes zero decisions about what is shown. The Recommender agent, a
+tool loop on the smart model at low effort, reads the taste and the
+shortlist, explores where a strand is missing, describes rows of its own,
+and saves a varied set with a short, true reason for each, five to eight
+shelves in order with its own names, two to five next interests, a row for
+each shelf the person typed, and a sentence about their taste. Its tools
+refuse what it never inspected, what they already know, sets padded with
+titles they have probably seen, shelf names that cite titles they haven't
+watched, and a page of shelves with nothing that broadens their taste. Each
+title shows once on the page; every row with a theme opens a theme page
+(made with the set, read instantly) of top picks and rows by subject, kind,
+mood, acclaim, era, length, language and maker. Two people who choose each
+other get a row for watching together. New sets arrive on the person's
+schedule (daily after new activity, weekly, or off), only once they've
+looked at the last one, and never cost a model call while nothing changed
+until a week has passed. Picks authorise nothing: the title page is where a
+person asks for something.
 
 ### The Fetch Agent — one session per job
 

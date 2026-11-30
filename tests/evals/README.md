@@ -148,10 +148,13 @@ SPARROW_RUN_LIVE_BENCH=1 .venv/bin/python tests/evals/search_bench.py live --max
 
 ## For you: persona benchmark
 
-`recommend_bench.py` runs ten synthetic viewers (`recommend-personas.json`: a
-crime-thriller regular, a prestige-TV binger, a world-cinema cinephile, family
+`recommend_bench.py` runs eighteen synthetic viewers (`recommend-personas.json`:
+a crime-thriller regular, a prestige-TV binger, a world-cinema cinephile, family
 movie night, a horror devotee, an anime fan, a sci-fi fan, a comfort-comedy
-watcher, a documentary viewer and a brand-new user) through Sparrow's
+watcher, a documentary viewer, a brand-new user, and common viewing habits: a
+blockbuster and superhero fan, a reality and competition-show fan, a British
+mystery viewer, a K-drama devotee, a teenager, a classic film buff, a fantasy
+epic fan and a sports-story fan) through Sparrow's
 Recommendations exactly as it runs live, against the real catalogue, for each
 variant: `scored` (no model), `flash`, `smart`, or `model=<id>@<effort>`. A judge
 model (`glm-5.3`, high effort) rates every pick 1–5 against the persona's written
@@ -160,8 +163,14 @@ probably seen; it also scores variety, novelty, reasons and the persona
 sentence. A second judge call rates the shelves under the picks: each shelf's
 fit and whether its titles belong under its name, the titles on it that are
 wrong for the person, and the shelves' breadth (different sides of their
-taste, and at least one sensibly past it) and discovery. Catalogue answers are
-cached beside `--out`, so reruns are cheap.
+taste, and at least one sensibly past it) and discovery. A third rates the
+first theme page's rows the same way. Each persona's `expect` block is checked
+by code (moods, films or series, languages, countries, genres, era, age
+ratings, row names), with rules every run must pass: nothing they know offered,
+each title once, a row past their usual, theme pages, and the page and a theme
+page read in under 100 ms. Every variant profiles titles with the real cheap
+model; catalogue answers and profiles are cached beside `--out`, so reruns are
+cheap.
 
 ```sh
 TMDB_API_KEY=... ZAI_API_KEY=... .venv/bin/python tests/evals/recommend_bench.py \
@@ -169,4 +178,4 @@ TMDB_API_KEY=... ZAI_API_KEY=... .venv/bin/python tests/evals/recommend_bench.py
 ```
 
 A judge's scores move by about ±0.15 between identical sets, so compare runs on
-all ten personas, not one. Results: `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
+all the personas, not one. Results: `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
