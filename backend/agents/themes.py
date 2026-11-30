@@ -493,6 +493,9 @@ def theme_query(shelf: S.Shelf, titles: dict[str, T.Title], taste: T.Taste, prof
         return Query(genres=main, years=[year - 1, year])
     if shelf.kind == "world" and main:
         return Query(genres=main[:1], language="other", kind="movie")
+    if shelf.kind == "different" and main:
+        # Past their main genres, about what that row's titles share.
+        return Query(without=main, themes=focus(shelf, profiles))
     return None
 
 
