@@ -392,6 +392,7 @@ class Cataloguer:
         self.profiles, self.call, self.model = profiles, call, model
         self.allowance, self.record = allowance, record
         self._limit = asyncio.Semaphore(concurrency)
+        self.pause = 8.0  # seconds before trying a failed batch again
         self._busy: set[str] = set()  # keys a batch is writing now (another run won't repeat them)
         self.written = 0
         self.dollars = 0.0
@@ -424,7 +425,13 @@ class Cataloguer:
             prompt = "Titles:\n" + "\n".join(fact_line(t) for t in batch.values())
             began = time.time()
             try:
-                answer, usage = await self.call(SYSTEM, prompt, SCHEMA)
+                try:
+                    answer, usage = await self.call(SYSTEM, prompt, SCHEMA)
+                except ValueError:
+                    raise
+                except Exception:  # the provider busy or blinking: once more after a pause
+                    await asyncio.sleep(self.pause)
+                    answer, usage = await self.call(SYSTEM, prompt, SCHEMA)
             except ValueError as exc:
                 # Too long an answer: half the batch at a time.
                 if split and len(batch) > 5 and "max_tokens" in str(exc):

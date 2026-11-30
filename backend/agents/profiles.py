@@ -116,8 +116,9 @@ ROLES: dict[str, Role] = {
     "cataloguer": Role(
         "cataloguer", "cheap", "Cataloguer: scores each title once on thirteen dials with vibe, subject and setting "
         "tags, twenty titles per structured call; profiles are shared by the household",
-        # About a fifth of a cent per twenty titles (7¢ per thousand, measured
-        # 30 November 2026). The allowance is for the whole server per day;
+        # About 9¢ per thousand titles (measured over 3,192 titles in the
+        # persona benchmark, 30 November 2026); a new viewer's first set
+        # profiles about 250. The allowance is for the whole server per day;
         # titles past it keep their estimates until the next day.
         effort="low", max_steps=1, max_tokens=8000, max_dollars=0.30,
         prompt=("backend.agents.title_profiles:SYSTEM",), tools=("backend.agents.title_profiles:SCHEMA",)),

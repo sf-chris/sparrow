@@ -75,7 +75,7 @@ Everything new lives in `backend/agents/`:
   taste (Your taste) go to the agent as authoritative. A thumbs-down outweighs
   watching; Not for me without watching counts for less. Every title has a
   profile (`title_profiles.py`): the **Cataloguer** (cheap model, twenty titles
-  per structured call, about 7¢ per thousand titles) scores it once on thirteen
+  per structured call, about 9¢ per thousand titles) scores it once on thirteen
   dials (dark, pace, demanding, tension, violence, scary, funny, romance,
   emotion, ending, twisty, comfort, spectacle) with vibe, subject and setting
   tags and a line on how it feels; profiles are facts, shared by the household,
@@ -222,7 +222,7 @@ Everything new lives in `backend/agents/`:
   person per day ($0.50 ceiling). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Cataloguer** (cheap tier, structured calls, no session): scores twenty
-  titles per call on the profile dials and tags; about 7¢ per thousand titles,
+  titles per call on the profile dials and tags; about 9¢ per thousand titles,
   each title once for the household, within $0.30 a day for the server.
 - **Librarian** (cheap tier, personal subscription sessions): reasons over eligible
   aired episodes, gaps and explicitly authorized upgrades. Unchanged idle facts

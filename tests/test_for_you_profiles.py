@@ -114,6 +114,20 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await cataloguer.ensure(batch), 20)
         self.assertEqual(sizes, [20, 10, 10])
 
+    async def test_a_busy_provider_is_tried_once_more(self):
+        tries = []
+
+        async def call(system, prompt, schema):
+            tries.append(1)
+            if len(tries) == 1:
+                raise ConnectionError("busy")
+            return await fake_model([])("", "", "")(system, prompt, schema)
+
+        cataloguer = P.Cataloguer(self.profiles, call, "glm-5.3-flash")
+        cataloguer.pause = 0
+        self.assertEqual(await cataloguer.ensure(dict(list(self.titles.items())[:3])), 3)
+        self.assertEqual(len(tries), 2)
+
     def test_read_answer_keeps_only_what_was_asked_and_clamps(self):
         batch = {"movie:1": self.titles["movie:1"]}
         found = P.read_answer({"titles": [
