@@ -231,6 +231,16 @@ and drama series, tense and absorbing; its query kept), "For you and Sam"
 and next interests of Nordic noir, true-crime docuseries, 1970s paranoid
 thrillers and Korean crime thrillers.
 
+**Final code, checks read by code.** After the credit ran out, the code-alone
+path was checked on the final code with no model call (profiles cached):
+runs 5–7 fixed the last gaps (the films-and-series mix held at every length,
+not only over the slate with its reserves; theme pages behind mood, new and
+world rows; a row of mood alone searching their other genres; genre rows
+named for what they watch of it, "Documentaries about sport"). Run 7: 162 of
+162 checks, every one of the eighteen viewers passing all; the page read in
+1 ms, a theme page under 1 ms. The agent's run on the final code is set to
+run when the account has credit again.
+
 **Decision.** Keep the agent and profiles: better picks, better broadening,
 better theme pages, no invented titles, and a page that is read, not made.
 The write-up page has every viewer's picks, shelves and first theme page.
