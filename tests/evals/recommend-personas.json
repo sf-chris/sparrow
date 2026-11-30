@@ -1,6 +1,6 @@
 {
- "version": 2,
- "about": "Synthetic viewers for the For you evaluation. Each history item is a title the persona engaged with: finished (a film watched to the end; for a series, episodes finished), watching (well into it), requested (asked Sparrow for it), followed, seen (marked from a recommendation), disliked (turned a pick down). days: how long ago. Version 2 adds eight common viewing habits (blockbusters, reality and competition shows, British mysteries, K-dramas, teen series, classic film, fantasy epics, sport) and an expect block per persona: checks a run must pass, read by code (moods, mix of films and series, languages, countries, genres, era, age ratings, row names, a row past their usual, theme pages), alongside the judge.",
+ "version": 3,
+ "about": "Synthetic viewers for the For you evaluation. Each history item is a title the persona engaged with: finished (a film watched to the end; for a series, episodes finished), watching (well into it), requested (asked Sparrow for it), followed, seen (marked from a recommendation), disliked (turned a pick down). days: how long ago. Version 2 adds eight common viewing habits (blockbusters, reality and competition shows, British mysteries, K-dramas, teen series, classic film, fantasy epics, sport) and an expect block per persona: checks a run must pass, read by code (moods, mix of films and series, languages, countries, genres, era, age ratings, row names, a row past their usual, theme pages), alongside the judge. Version 3 adds two viewers who have watched one thing (a documentary; one crime series), whose pages mustn't be all that genre, and checks on every run for Sparrow's own rows: New releases, and Wildcards from outside their main genres.",
  "personas": [
   {
    "id": "crime-thriller",
@@ -1600,6 +1600,47 @@
    ],
    "expect": {
     "row_words_any": "sport|football|racing|underdog|athlete|boxing|game|team|champion|race"
+   }
+  },
+  {
+   "id": "one-doc",
+   "name": "One documentary so far",
+   "description": "Set up Sparrow last week and has watched one thing: a nature documentary film. Watches a bit of everything with a partner (films more than series, comedies, thrillers, the odd documentary); no strong habits yet. Not into children's titles.",
+   "history": [
+    [
+     "movie",
+     "My Octopus Teacher",
+     2020,
+     "finished",
+     1,
+     3
+    ]
+   ],
+   "expect": {
+    "genre_share_max": {
+     "Documentary": 0.5
+    }
+   }
+  },
+  {
+   "id": "one-series",
+   "name": "One series so far",
+   "description": "New to Sparrow; has watched one thing, all of Breaking Bad, over the last month. Likes gripping drama but is open to films and series of every kind, and wants to find what to watch next without being buried in crime.",
+   "history": [
+    [
+     "tv",
+     "Breaking Bad",
+     2008,
+     "finished",
+     62,
+     4
+    ]
+   ],
+   "expect": {
+    "genre_share_max": {
+     "Crime": 0.6
+    },
+    "films_share_min": 0.15
    }
   }
  ]

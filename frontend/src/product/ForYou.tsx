@@ -35,7 +35,7 @@ type Shelf = {
   theme?: string | null;
 };
 type Watched = Omit<Pick, "reason" | "in_library"> & { item_id: string };
-type Cadence = "daily" | "weekly" | "off";
+type Cadence = "daily" | "3days" | "weekly" | "fortnightly" | "manual" | "off";
 type Kinds = "both" | "movie" | "tv";
 export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "clear";
 export type Reason = "" | "slow" | "dark" | "violent" | "scary" | "silly";
@@ -54,6 +54,7 @@ type Picks = {
   settings: Settings;
   state: "new" | "running" | "ready";
   cold: boolean;
+  limited: boolean;
   message: string;
 };
 
@@ -174,8 +175,12 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
   const momentTitles = moment ? moment.titles.filter(keep) : [];
   const note =
     cadence === "off"
-      ? "Off. Choose daily or weekly for picks from what you watch."
-      : error || data.message;
+      ? "Off. Choose how often for picks from what you watch."
+      : error ||
+        data.message ||
+        (data.limited
+          ? "Simpler picks until next month: this month’s For you allowance is used."
+          : "");
   const on = cadence !== "off";
   const card = (pick: Pick, shelf?: { id: string; kind: string }) => (
     <PickCard
@@ -238,7 +243,10 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
           }
         >
           <option value="daily">Daily</option>
+          <option value="3days">Every 3 days</option>
           <option value="weekly">Weekly</option>
+          <option value="fortnightly">Every 2 weeks</option>
+          <option value="manual">When I ask</option>
           <option value="off">Off</option>
         </select>
         {on && (

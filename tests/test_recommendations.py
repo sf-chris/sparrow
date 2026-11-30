@@ -243,9 +243,15 @@ class TasteTests(unittest.TestCase):
     def test_shelves_keep_to_the_formats_and_ratings_they_watch(self):
         titles = self.titles()
         nature = T.build_taste([T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21)], titles, NOW)
+        # Two documentaries aren't a habit yet: one download mustn't close the page in.
+        self.assertEqual(S.habits(nature, titles).need, set())
+        crime = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3)], titles, NOW)
+        self.assertEqual(S.habits(crime, titles).never, set())
+        patcher = patch.object(S, "HABIT_TITLES", 2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         ways = S.habits(nature, titles)
         self.assertEqual(ways.need, {"Documentary"})  # documentaries only: so are their shelves
-        crime = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3)], titles, NOW)
         self.assertIn("Documentary", S.habits(crime, titles).never)
         doc = T.score(titles["tv:22"], crime, 0.2, [], NOW)
         self.assertFalse(S.suitable(doc, crime, S.habits(crime, titles)))
@@ -254,6 +260,8 @@ class TasteTests(unittest.TestCase):
         gentle = {k: T.Title.from_dict({**t.to_dict(), "certification": "PG-13"}) for k, t in titles.items()}
         rated = {**gentle, "movie:9": T.Title.from_dict({**gentle["movie:9"].to_dict(), "certification": "R"})}
         taste = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3)], rated, NOW)
+        self.assertTrue(S.habits(taste, rated).mature)  # three rated films say little
+        taste = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3, 4)], rated, NOW)
         ways = S.habits(taste, rated)
         self.assertFalse(ways.mature)
         self.assertFalse(S.suitable(T.score(rated["movie:9"], taste, 0.2, [], NOW), taste, ways))
@@ -370,7 +378,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.env.stop()
         self.temp.cleanup()
 
-    async def watch(self, kind, number, finished=True, user=None):
+    async def watch(self, kind, number, finished=True, user=None, at=NOW):
         """A library copy of the title, watched by this person."""
         item_id = f"item-{kind}-{number}"
         if not self.storage.get_library_item(item_id):
@@ -382,7 +390,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             db.execute("INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?)",
                        (asset, item_id, "local", "library", f"{number}.mp4", json.dumps({"facts": {"version": "v"}})))
             db.execute("INSERT OR REPLACE INTO watch_state VALUES (?,?,?,?,?,?,?,0)",
-                       ((user or self.owner)["id"], asset, 100 if finished else 10, 100, int(finished), NOW, "s"))
+                       ((user or self.owner)["id"], asset, 100 if finished else 10, 100, int(finished), at, "s"))
 
     async def test_signals_come_from_watching_requests_follows_and_feedback(self):
         await self.watch("movie", 1)
@@ -402,23 +410,36 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         await self.watch("movie", 2, finished=True)
         self.assertNotEqual(before, self.recs.fingerprint(self.recs.signals(self.owner)))
 
-    async def test_schedule_runs_on_new_activity_and_otherwise_weekly(self):
+    async def test_schedule_waits_for_enough_new_and_their_period(self):
         await self.watch("movie", 1)
         data = self.recs.row(self.owner["id"])
+        self.assertEqual(data["settings"]["cadence"], "weekly")
         self.assertTrue(self.recs.due(self.owner, data))  # nothing shown yet
         data.update(picks=[{"key": "movie:2"}], generated_at=NOW,
                     fingerprint=self.recs.fingerprint(self.recs.signals(self.owner)))
+        data["settings"]["cadence"] = "daily"
         self.assertFalse(self.recs.due(self.owner, data, NOW + WEEK))  # nobody has looked at it: no cost
         data["visited_at"] = NOW + 60
         self.assertFalse(self.recs.due(self.owner, data, NOW + 2 * DAY))  # daily, but nothing new
-        self.assertTrue(self.recs.due(self.owner, data, NOW + WEEK))  # a week on
-        await self.watch("movie", 3)
-        self.assertFalse(self.recs.due(self.owner, data, NOW + DAY / 2))  # not before a day
-        self.assertTrue(self.recs.due(self.owner, data, NOW + DAY))
+        self.assertFalse(self.recs.due(self.owner, data, NOW + 2 * WEEK))  # nothing changed in two weeks
+        self.assertTrue(self.recs.due(self.owner, data, NOW + 4 * WEEK))  # four weeks on, regardless
+        await self.watch("movie", 3, at=NOW + 3600)
+        self.assertFalse(self.recs.due(self.owner, data, NOW + DAY))  # one watch rarely changes a set
+        self.assertTrue(self.recs.due(self.owner, data, NOW + 2 * WEEK))  # two weeks on, it counts
+        await self.watch("movie", 5, at=NOW + 7200)
+        self.recs.feedback(self.owner["id"], Feedback(media_type="movie", tmdb_id=30, verdict="dismiss"))
+        self.assertEqual(self.recs.news(self.owner, data), 3)
+        self.assertFalse(self.recs.due(self.owner, data, NOW + DAY / 2))  # not before their day
+        self.assertTrue(self.recs.due(self.owner, data, NOW + DAY))  # three new things and a day
+        data["settings"]["cadence"] = "3days"
+        self.assertFalse(self.recs.due(self.owner, data, NOW + 2 * DAY))
+        self.assertTrue(self.recs.due(self.owner, data, NOW + 3 * DAY))
         data["settings"]["cadence"] = "weekly"
         self.assertFalse(self.recs.due(self.owner, data, NOW + 3 * DAY))
-        data["settings"]["cadence"] = "off"
-        self.assertFalse(self.recs.due(self.owner, data, NOW + 30 * DAY))
+        self.assertTrue(self.recs.due(self.owner, data, NOW + WEEK))
+        for cadence in ("manual", "off"):  # only when they ask; never
+            data["settings"]["cadence"] = cadence
+            self.assertFalse(self.recs.due(self.owner, data, NOW + 30 * DAY))
 
     async def test_a_first_watch_replaces_the_popular_set_straight_away(self):
         await self.recs.generate(self.owner["id"], use_agent=False)

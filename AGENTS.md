@@ -81,9 +81,11 @@ Everything new lives in `backend/agents/`:
   tags and a line on how it feels; profiles are facts, shared by the household,
   within one daily allowance for the server, estimated from genres without a
   model. Awards come from Wikidata weekly (two bulk queries; nothing personal
-  sent). On their schedule (Daily, the default: a new set once a day after
-  something new; Weekly; Off), and a week on regardless, but only once they've
-  looked at the last set, plumbing gathers candidates (the catalogue's "more
+  sent). On their schedule (Daily, Every 3 days, Weekly (the default), Every 2
+  weeks, When I ask, Off), once they've done at least three new things since
+  the last set (a series counts once), or two weeks on if anything changed,
+  four regardless, and only once they've looked at the last set, plumbing
+  gathers candidates (the catalogue's "more
   like this" for their favourites, their people's work, their genres, themes
   and languages, their mood in genres they don't watch, new releases, the next
   interests and typed shelves described as queries, unwatched titles already
@@ -95,7 +97,18 @@ Everything new lives in `backend/agents/`:
   last time's next interests, new, already here, and rows past the usual: what
   fans of their favourites also watch outside their main genres, their mood in
   other genres, world cinema, popular this week; each kept to the formats,
-  ratings, register, calibre and limits they have). The **Recommender** agent
+  ratings, register, calibre and limits they have; a format or rating habit
+  binds only after five titles show it, and with little to go on no genre
+  fills more than half the set). Two rows are Sparrow's own on every page,
+  third and sixth: New releases (the newest well-liked titles of every genre,
+  in order of fit) and Wildcards (the best loved of three genres, a language
+  and a decade they never watch, chosen afresh each set, closest to their
+  mood first); they keep only the hard rules (limits, children's titles, what
+  they turned down), show ten of a pool a day, and are refound in code (no
+  model) every three days someone looks. The household's For you allowance
+  (household limits, $5 a month by default, Recommender and Cataloguer
+  together) turns the model off until the next month once used; 0 keeps For
+  you to code. The **Recommender** agent
   picks the set with a reason each, chooses and names five to eight shelves
   (or writes rows as descriptions with its row tool), proposes two to five
   next interests as queries, turns each shelf the person typed ("something for
@@ -237,7 +250,7 @@ Everything new lives in `backend/agents/`:
 - `POST /api/jobs`, `GET /api/jobs[/{id}]`, nudge/pause/resume/cancel.
 - `GET /api/v1/recommendations` (picks, shelves with their theme page, context,
   rate: titles watched lately without a verdict, persona, tone, note, prompts,
-  settings, state), `PUT …/settings` (`cadence` daily|weekly|off, `kinds`
+  settings, state, limited), `PUT …/settings` (`cadence` daily|3days|weekly|fortnightly|manual|off, `kinds`
   both|movie|tv, `together` household ids), `POST …/refresh`, `POST …/feedback`
   (`dismiss` | `seen` | `liked` | `disliked` | `clear`, with `reason` slow |
   dark | violent | scary | silly), `GET …/verdict/{kind}/{id}`, `PUT …/taste`

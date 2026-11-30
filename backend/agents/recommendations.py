@@ -50,11 +50,17 @@ log = logging.getLogger("sparrow.agents.recommendations")
 TMDB = "https://api.themoviedb.org/3"
 POSTER = "https://image.tmdb.org/t/p/w342"
 DAY, WEEK = 86400.0, 7 * 86400.0
-CADENCES = {"daily": DAY, "weekly": WEEK}
+# How often a person's set may be remade (each is about 10¢ on the smart
+# model); "manual" only when they ask, "off" hides For you.
+CADENCES = {"daily": DAY, "3days": 3 * DAY, "weekly": WEEK, "fortnightly": 2 * WEEK}
+ENOUGH = 3  # new things they did (watched, rated, turned down) before a scheduled set is worth making
+STALE = 2 * WEEK  # with less than that, a set is still remade this long on (new releases, rested titles)
+FRESHEN = 3 * DAY  # New releases and Wildcards are refound in code (no model) when older than this
+MONTHLY = 5.0  # the household's default For you allowance a month, in dollars (profiles and sets)
 PICKS = 12  # titles in a set
 RESERVES = 8  # scored titles kept to replace ones turned down
 SEEDS = 10  # favourites whose "more like this" lists are read
-DETAILS = 320  # most candidates whose full facts are fetched per run (picks and shelves)
+DETAILS = 360  # most candidates whose full facts are fetched per run (picks, shelves, new releases, wildcards)
 EXPLORES = 2  # catalogue explorations the agent may make per run
 RECALLS = 15  # titles the agent may name from its own knowledge per run
 REFRESH_SPACING = 600  # seconds between asked-for refreshes
@@ -65,7 +71,8 @@ ROWS = 5  # rows the agent may describe per run
 LISTED = 10  # candidate shelves the shelves tool shows, closest kinds first
 PROMPTS = 5  # typed shelves a person may keep
 ROW_KINDS = {"like", "micro", "strand", "person", "interest", "language", "different", "tone", "award", "new",
-             "here", "genre", "world", "popular", "custom", "prompt", "blend", "context", "top", "rate"}
+             "here", "genre", "world", "popular", "custom", "prompt", "blend", "context", "top", "rate",
+             "fresh", "wild"}
 CHECK_EVERY = 120
 VERSION = "2:"  # stored title facts: a new generation refetches them (2 added ratings and networks)
 
@@ -99,6 +106,8 @@ MOOD_GENRES = {
     "intimate": ["Drama"], "slow-burn": ["Drama", "Mystery"], "fast-paced": ["Action", "Adventure"],
     "easy-going": ["Comedy", "Documentary"], "gentle": ["Family", "Documentary"],
 }
+# Children's genres, left out of grown-ups' new releases and wildcards.
+FAMILY_IDS = {"movie": "10751", "tv": "10751,10762"}
 # The world cinema shelf's languages (TMDB's "any of").
 WORLD = "ko|ja|fr|es|de|it|da|sv|no|zh|cn|pt|fa|hi|tr|pl"
 
@@ -409,10 +418,12 @@ async def discover_for(catalog: Catalog, q: "TH.Query", kinds: str, titles: dict
 
 
 async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], exclude: set, kinds: str,
-                 here: dict[str, T.Title], today: Optional[date] = None, extra: Optional[list] = None) -> Pool:
+                 here: dict[str, T.Title], today: Optional[date] = None, extra: Optional[list] = None,
+                 axes: Optional[list] = None) -> Pool:
     """Find candidates for a taste: the catalogue's "more like this" for the
     favourites, the favourite people's work, the favourite genres and themes,
-    new releases, and titles already in Sparrow."""
+    new releases, titles already in Sparrow, and (for Sparrow's own rows) the
+    newest titles of every genre and the wildcards' best loved."""
     today = today or date.today()
     pool = Pool()
     want = {"movie", "tv"} if kinds == "both" else {kinds}
@@ -541,6 +552,31 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
                                      "tone", 0.04))
         # What everyone's watching this week.
         jobs.append(trending(kind))
+        # New releases from every genre, and this set's wildcards: genres,
+        # a language and a decade they don't watch, best loved first. Never
+        # children's titles for grown-ups; a wildcard leaves out their main
+        # genre so it really is somewhere else.
+        family = {"without_genres": FAMILY_IDS[kind]} if taste.kids_share < 0.1 else {}
+        jobs.append(discover(kind, {f"{date_field}.gte": (today - timedelta(days=S.FRESH_DAYS)).isoformat(),
+                                    f"{date_field}.lte": today.isoformat(), "sort_by": "popularity.desc",
+                                    "vote_count.gte": 60 if kind == "movie" else 15, **family}, "fresh", 0.0))
+        for axis in axes or []:
+            if axis.genre and axis.genre not in table:
+                continue
+            params = {"sort_by": "vote_count.desc", "vote_average.gte": 7.0 if kind == "movie" else 7.4,
+                      "vote_count.gte": 300 if kind == "movie" else 80, f"{date_field}.lte": today.isoformat()}
+            if axis.genre:
+                params["with_genres"] = str(table[axis.genre])
+            if axis.language:
+                params.update({"with_original_language": axis.language, "vote_count.gte": 150 if kind == "movie" else 40})
+            if axis.years:
+                params[f"{date_field}.gte"] = f"{axis.years[0]}-01-01"
+                params[f"{date_field}.lte"] = min(f"{axis.years[1]}-12-31", today.isoformat())
+            without = [*([FAMILY_IDS[kind]] if family else []),
+                       *([genre_ids[0]] if genre_ids and axis.genre != genres[0] else [])]
+            if without:
+                params["without_genres"] = ",".join(without)
+            jobs.append(discover(kind, params, f"wild:{axis.id}", 0.0))
 
     # Rows described in words: next interests the Recommender proposed and
     # the person's own typed shelves.
@@ -597,7 +633,10 @@ def prerank(pool: Pool, taste: T.Taste, limit: int = DETAILS) -> list[str]:
             groups[key] = groups[key][:24]  # a favourite's list gets more room than other sources
     keep: dict[str, dict] = {}
     for name, entries in groups.items():
-        for e in entries[:24 if name.startswith("like:") else 14]:
+        # A favourite's list, and the new releases, get more room than other sources.
+        room = 24 if name.startswith("like:") else S.POOL["fresh"] if name == "fresh" \
+            else 10 if name.startswith("wild:") else 14
+        for e in entries[:room]:
             keep.setdefault(e["key"], e)
     for e in ranked:
         if len(keep) >= limit:
@@ -611,7 +650,7 @@ def prerank(pool: Pool, taste: T.Taste, limit: int = DETAILS) -> list[str]:
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    cadence: Literal["daily", "weekly", "off"] = "daily"
+    cadence: Literal["daily", "3days", "weekly", "fortnightly", "manual", "off"] = "weekly"
     kinds: Literal["both", "movie", "tv"] = "both"
     # People in the household to make "for you both" rows with; a row shows
     # only when they've chosen this person too.
@@ -818,14 +857,17 @@ class Recommendations:
         extra = [{"source": f"interest:{TH.slug(i.get('name', ''))}", "query": i.get("query")}
                  for i in data.get("interests", [])]
         extra += [{"source": f"prompt:{p['id']}", "query": p["query"]} for p in data.get("prompts", []) if p.get("query")]
+        # Wildcards chosen afresh each day a set or its rows are made.
+        axes = S.wild_axes(taste, known, date.fromtimestamp(now), f"{user['id']}:{int(now // DAY)}")
         pool = await gather(self.catalog, taste, known, exclude, settings["kinds"], here,
-                            date.fromtimestamp(now), extra=extra)
+                            date.fromtimestamp(now), extra=extra, axes=axes)
         keys = prerank(pool, taste)
         facts = await self.catalog.titles(keys)
         work = {
             "user_id": user["id"], "now": now, "signals": signals, "known": known, "facts": facts,
             "found": pool.found, "order": keys, "exclude": exclude, "library": library, "cold": False,
             "fingerprint": self.fingerprint(signals), "kinds": settings["kinds"], "rows": {}, "searches": 0,
+            "axes": axes,
         }
         self.score_work(work, data)
         return work
@@ -879,6 +921,11 @@ class Recommendations:
         work.update(taste=taste, titles=titles, scored=scored, slate=chosen, shelves=shelves, profiles=profiles,
                     awards=awards, suitable=suitable, anywhere=anywhere, famous_votes=famous_votes)
         work["fixed"] = self.fixed_rows(work, data, suitable, awards)
+        # Sparrow's own rows: whatever the slate takes is left out when shown.
+        rested = set(data.get("wild_seen", {}))
+        wild = S.wild(scored, taste, kinds, work.get("axes", []))
+        wild.sort(key=lambda pair: pair[0].key in rested)  # titles shown in an earlier pool go last
+        work["rotating"] = {"fresh": S.fresh(scored, taste, kinds, today, ways), "wild": wild}
 
     def fixed_rows(self, work: dict, data: dict, suitable: list, awards: dict) -> list:
         """Rows the person asked for themselves (their typed shelves), shown
@@ -907,7 +954,7 @@ class Recommendations:
         from .profiles import resolve
 
         profile = resolve("cataloguer", self.storage.get_config())
-        if not service.runtime.provider_ready(profile.model):
+        if not service.runtime.provider_ready(profile.model) or not self.within_allowance():
             return None
         key = service.runtime._api_key_getter()
         if not key:
@@ -975,6 +1022,27 @@ class Recommendations:
             "lane": s.lane, "in_library": t.key in library, "item_id": library.get(t.key, ""),
         }
 
+    def rotating(self, work: dict, data: dict) -> dict:
+        """New releases and Wildcards as stored: a pool of each, from which
+        the page shows ten a day. A wildcard's reason says where it's from.
+        The last pool's wildcards are remembered for three months, so the
+        next one leads with others."""
+        rot = work.get("rotating")
+        if rot is None:
+            return {}
+        now = _now()
+        seen = {k: at for k, at in data.get("wild_seen", {}).items() if now - at < 90 * DAY}
+        for card in data.get("rotating", {}).get("wild", []):
+            seen.setdefault(card["key"], now)
+        return {
+            "rotating": {
+                "fresh": [self.card(s, T.reason(s, work["titles"]), work["library"]) for s in rot["fresh"]],
+                "wild": [{**self.card(s, f"Wildcard · {axis.label[:1].upper() + axis.label[1:]}", work["library"]),
+                          "axis": axis.id} for s, axis in rot["wild"]],
+            },
+            "rotating_at": now, "wild_seen": seen,
+        }
+
     def publish(self, user_id: str, work: dict, picks: list[dict], persona: str, source: str, reserves=None,
                 offered: bool = True, shelves: Optional[list] = None, context: Optional[dict] = None):
         """Show a set. ``offered`` counts it as shown, so titles offered again
@@ -996,7 +1064,7 @@ class Recommendations:
             shelves=shelves if shelves is not None else [], context=context or {}, impressions=[],
             tone=P.tone_words(taste) if taste else [],
             facts=facts, source=source, generated_at=now, fingerprint=work["fingerprint"], state="ready",
-            message="", cold=work.get("cold", False),
+            message="", cold=work.get("cold", False), limited=False, **self.rotating(work, data),
         )
         self.save(user_id, data)
         return data
@@ -1125,9 +1193,14 @@ class Recommendations:
                 work["blends"] = await self.blends(user, work)
             except Exception:
                 log.exception("Profiles or rows for both failed for %s", user_id)
-            if (work["cold"] or not use_agent or not work["slate"] or not service
+            limited = use_agent and not work["cold"] and not self.within_allowance()
+            if limited:
+                log.info("For you allowance used this month: %s's set is made in code", user_id)
+            if (work["cold"] or not use_agent or limited or not work["slate"] or not service
                     or not service.runtime.provider_ready(resolve("recommender", self.storage.get_config()).model)):
                 result = scored()
+                if limited:
+                    result = self.update(user_id, limited=True)
             else:
                 chosen = await self.curate(user, work, service)
                 result = chosen if chosen.get("source") == "agent" and chosen.get("session_id") else scored()
@@ -1282,7 +1355,7 @@ class Recommendations:
         data = self.row(user_id)
         kinds = {r["id"]: r["kind"] for r in data.get("shelves", [])}
         kinds.update({f"context:{name}": "context" for name in data.get("context", {})})
-        kinds.update({"top": "top", "rate": "rate"})
+        kinds.update({"top": "top", "rate": "rate", "fresh": "fresh", "wild": "wild"})
         noted = set(data.get("impressions", []))
         counted = 0
         with self.accounts.connect() as db:
@@ -1423,7 +1496,9 @@ class Recommendations:
         "really share: specific when they all fit it ('Slow-burn Nordic crime', 'More from Denis Villeneuve'), "
         "broader when they don't; a name the titles don't live up to is worse than a plain one. 'More like X' "
         "only for a title they watched. Don't repeat a shelf's idea in another. Your picks come off the shelves "
-        "automatically.\n"
+        "automatically. Sparrow adds two rows of its own to every page and moves them on daily: New releases "
+        "(the newest from every genre) and Wildcards (loved titles from genres, languages and decades they never "
+        "watch). Don't make shelves like those two.\n"
         "Rows you make: row takes a description (genres, themes in plain words, dials as [lowest, highest], flags "
         "such as true_story, language, years, awards, length, people, or a watched title it feels like) and shows "
         "what matches; search: true looks further in the catalogue. Use it for a row the shelves miss.\n"
@@ -2060,8 +2135,8 @@ class Recommendations:
         """Whether this person should get a new set now."""
         now = now or _now()
         settings = data["settings"]
-        if settings["cadence"] == "off" or self.state(data) == "running":
-            return False
+        if settings["cadence"] not in CADENCES or self.state(data) == "running":
+            return False  # off, or only when they ask
         if data.get("next_try", 0) > now:
             return False
         fingerprint = self.fingerprint(self.signals(user, now))
@@ -2074,9 +2149,77 @@ class Recommendations:
             return False  # nobody has looked at the last set: a new one would cost for nothing
         period = CADENCES[settings["cadence"]]
         elapsed = now - last
-        # Due once a period has passed and something changed; with nothing
-        # new, a week on (new releases, a rested shortlist).
-        return elapsed >= period - 1800 and (fingerprint != data.get("fingerprint") or elapsed >= WEEK - 1800)
+        if elapsed < period - 1800:
+            return False
+        # Worth a new set once their period has passed and they've done
+        # enough to change it (one watch rarely does); with less, after two
+        # weeks if anything changed, after four regardless. New releases and
+        # Wildcards move on in between without one.
+        if self.news(user, data, now) >= ENOUGH:
+            return True
+        changed = fingerprint != data.get("fingerprint")
+        return elapsed >= (STALE if changed else 2 * STALE) - 1800
+
+    def news(self, user: dict, data: dict, now: Optional[float] = None) -> int:
+        """Titles they've done something with since their last set: watched,
+        rated, turned down, requested or followed (a series counts once
+        however many episodes)."""
+        last = data.get("generated_at", 0)
+        return len({s.key for s in self.signals(user, now) if s.at > last and s.kind != "sampled"})
+
+    def stale_rows(self, data: dict, now: Optional[float] = None) -> bool:
+        """New releases and Wildcards are due to be refound (in code, free):
+        they're older than FRESHEN and someone has looked since."""
+        now = now or _now()
+        made = data.get("rotating_at", 0)
+        return bool(data.get("generated_at")) and not data.get("cold") and data["settings"]["cadence"] != "off" \
+            and self.state(data) != "running" and now - made >= FRESHEN and data.get("visited_at", 0) > made
+
+    async def freshen(self, user_id: str):
+        """Refind New releases and Wildcards without remaking the set: the
+        catalogue and code only, no model call."""
+        user = self.accounts.user(user_id)
+        if not user or user.get("disabled"):
+            return
+        async with self.locks[user_id]:
+            try:
+                work = await self.prepare(user, self.row(user_id))
+            except Exception:
+                log.exception("New releases and Wildcards failed for %s", user_id)
+                self.update(user_id, rotating_at=_now())  # not again until FRESHEN has passed
+                return
+            if not work.get("cold"):
+                data = self.row(user_id)
+                data.update(self.rotating(work, data))
+                self.save(user_id, data)
+
+    # The household's allowance ------------------------------------------------
+
+    def allowance(self) -> float:
+        """What For you may spend a month for the whole household (profiles
+        and sets); 0 keeps it to code."""
+        policy = self.accounts.server_settings().get("policy") or {}
+        return float(policy.get("for_you_dollars", MONTHLY))
+
+    def month_spend(self, now: Optional[float] = None) -> float:
+        """For you's model spend this calendar month: the Recommender and the Cataloguer."""
+        service = self.get_service()
+        if not service:
+            return 0.0
+        from . import ledger
+
+        start = datetime.fromtimestamp(now or _now()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        try:
+            with ledger._db(service.store) as db:
+                row = db.execute("SELECT COALESCE(SUM(cost), 0) FROM ledger_calls WHERE ts>=? "
+                                 "AND agent IN ('recommender', 'cataloguer')", (start.timestamp(),)).fetchone()
+        except sqlite3.Error:
+            return 0.0
+        return float(row[0] or 0)
+
+    def within_allowance(self) -> bool:
+        limit = self.allowance()
+        return limit > 0 and self.month_spend() < limit
 
     async def tick(self):
         if self.awards.due():
@@ -2088,6 +2231,8 @@ class Recommendations:
             try:
                 if self.due(user, data):
                     await self.generate(user["id"])
+                elif self.stale_rows(data):
+                    await self.freshen(user["id"])
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -2165,9 +2310,9 @@ class Recommendations:
             if any(c["key"] in gone for c in shelf["titles"]):
                 shelf["titles"] = [c for c in shelf["titles"] if c["key"] not in gone]
                 changed = True
-        for name, cards in data.get("context", {}).items():
+        for name, cards in [*data.get("context", {}).items(), *data.get("rotating", {}).items()]:
             if any(c["key"] in gone for c in cards):
-                data["context"][name] = [c for c in cards if c["key"] not in gone]
+                cards[:] = [c for c in cards if c["key"] not in gone]
                 changed = True
         if changed:
             self.save(user_id, data)
@@ -2254,13 +2399,23 @@ class Recommendations:
         data = self.row(user["id"])
         settings = data["settings"]
         next_at = None
-        if settings["cadence"] != "off" and data.get("generated_at"):
+        if settings["cadence"] in CADENCES and data.get("generated_at"):
             next_at = data["generated_at"] + CADENCES[settings["cadence"]]
         ready = set(self.themes_ready(user["id"]))
         shelves = []
         for shelf in data.get("shelves", []):
             if shelf["titles"]:
                 shelves.append({**shelf, "theme": shelf.get("theme") if shelf.get("theme") in ready else None})
+        # Sparrow's own rows, ten of each pool a day: third and sixth.
+        taken = {c["key"] for c in data.get("picks", [])} | {c["key"] for r in shelves for c in r["titles"]}
+        taken |= {c["key"] for cards in data.get("context", {}).values() for c in cards}
+        day = date.today().toordinal()
+        for row_id, name, at, step in (("fresh", "New releases", 2, 3), ("wild", "Wildcards", 5, 4)):
+            cards = S.today_row(data.get("rotating", {}).get(row_id, []), day, taken, step)
+            if len(cards) >= S.FEWEST - 1:
+                shelves.insert(min(at, len(shelves)), {"id": row_id, "title": name, "kind": row_id, "titles": cards,
+                                                       "theme": None})
+                taken |= {c["key"] for c in cards}
         return {
             "titles": data.get("picks", []),
             "shelves": shelves,
@@ -2276,6 +2431,7 @@ class Recommendations:
             "state": self.state(data),
             "source": data.get("source", ""),
             "cold": data.get("cold", False),
+            "limited": data.get("limited", False),
             "generated_at": data.get("generated_at"),
             "next_at": next_at,
             "message": data.get("message", ""),

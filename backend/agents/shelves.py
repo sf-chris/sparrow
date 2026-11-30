@@ -10,10 +10,18 @@ what's popular this week). Plumbing: built from one run's scored
 candidates, no model call. The Recommender chooses which to show, in what
 order and under what name, and leaves out misfits; without it the best few
 show under these default names.
+
+Two rows are Sparrow's own on every page and move on daily: New releases
+(the newest well-liked titles across every genre, in order of fit) and
+Wildcards (the best-loved titles of genres, languages and decades the
+person never watches, a few each set, chosen afresh). They keep only the
+hard rules (``acceptable``: limits, children's titles, what they turned
+down), never the habits, so one download can't close the page in.
 """
 
 from __future__ import annotations
 
+import random
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -69,6 +77,7 @@ MATURE = {"R", "NC-17", "TV-MA"}
 BROADCAST = {"CBS", "NBC", "ABC", "FOX", "The CW", "UPN", "The WB"}
 FORMATS = ("Animation", "Documentary")  # genres that are really a kind of title
 PROCEDURAL = {"Crime", "Drama", "Mystery"}  # what a network series is held back for
+HABIT_TITLES = 5  # titles they liked before a format habit (always, never) binds
 
 
 @dataclass
@@ -92,14 +101,19 @@ def habits(taste: T.Taste, titles: dict[str, T.Title]) -> Habits:
         return sum(w for t, w in liked if test(t)) / total
 
     out = Habits()
+    # A habit binds only when enough of their watching shows it: one
+    # documentary mustn't make every row documentaries, nor one PG film
+    # rule out everything rated R.
+    count = len(liked)
     for genre in FORMATS:
         part = share(lambda t: genre in t.genres)
-        if part >= 0.7:
+        if part >= 0.7 and count >= HABIT_TITLES:
             out.need.add(genre)
-        elif part < 0.15:
+        elif part < 0.15 and count >= HABIT_TITLES + 1:
             out.never.add(genre)
     rated = share(lambda t: bool(t.certification))
-    out.mature = rated < 0.3 or share(lambda t: t.certification in MATURE) >= 0.2 * rated
+    out.mature = sum(1 for t, _ in liked if t.certification) < 4 or rated < 0.3 \
+        or share(lambda t: t.certification in MATURE) >= 0.2 * rated
     out.foreign_series = share(lambda t: t.language not in ("en", "")) >= 0.1
     series = [(t, w) for t, w in liked if t.media_type == "tv" and t.networks]
     if len(series) >= 3:
@@ -108,18 +122,34 @@ def habits(taste: T.Taste, titles: dict[str, T.Title]) -> Habits:
     return out
 
 
-def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool:
-    """Fit to sit on any of this person's shelves: not part of a film series
-    they've watched, in the formats they watch, no children's titles for
-    grown-ups (or grown-up ones for a family, or adult-rated ones for someone
-    who never watches them), nothing in what they avoid, and not well below
-    their usual."""
+def acceptable(s: T.Scored, taste: T.Taste) -> bool:
+    """The hard rules, on every row including the ones that reach furthest:
+    not a follow-up to a film series they've watched, inside the limits they
+    set (too dark, too slow, too violent), no children's titles for grown-ups
+    or grown-up ones for a family, nothing in what they turned down."""
     t = s.title
     if s.follows:
         return False
     if T.over_limits(s.profile, taste) >= 1.0:
-        return False  # well past what they said was too dark, too slow, too violent
+        return False
     if s.profile is not None and "made_for_kids" in s.profile.flags and taste.kids_share < 0.1:
+        return False
+    if set(t.genres) & T.FAMILY_GENRES and taste.kids_share < 0.1:
+        return False
+    if taste.kids_share >= 0.3 and t.certification not in KID_SAFE \
+            and (t.certification or not set(t.genres) & T.FAMILY_GENRES):
+        return False  # a family's rows: rated for children, or made for them when unrated
+    avoided, _ = T.facet_fit(t.genres, taste.avoid.get("genres", {}))
+    themes, _ = T.facet_fit(T._values(t, "keywords"), taste.avoid.get("keywords", {}))
+    return avoided < 0.5 and themes < 0.6
+
+
+def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool:
+    """Fit to sit on any of this person's shelves: the hard rules, in the
+    formats they watch, no adult-rated titles for someone who never watches
+    them, and not well below their usual."""
+    t = s.title
+    if not acceptable(s, taste):
         return False
     if ways:
         genres = set(t.genres)
@@ -130,15 +160,6 @@ def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool
         if not ways.broadcast and t.media_type == "tv" and set(t.networks) & BROADCAST \
                 and set(t.genres) & PROCEDURAL and "Comedy" not in t.genres:
             return False  # network procedurals for cable and streaming drama viewers; sitcoms are another matter
-    if set(t.genres) & T.FAMILY_GENRES and taste.kids_share < 0.1:
-        return False
-    if taste.kids_share >= 0.3 and t.certification not in KID_SAFE \
-            and (t.certification or not set(t.genres) & T.FAMILY_GENRES):
-        return False  # a family's shelves: rated for children, or made for them when unrated
-    avoided, _ = T.facet_fit(t.genres, taste.avoid.get("genres", {}))
-    themes, _ = T.facet_fit(T._values(t, "keywords"), taste.avoid.get("keywords", {}))
-    if avoided >= 0.5 or themes >= 0.6:
-        return False
     # Near the standard of what they watch: weepies for an arthouse viewer or
     # procedural filler for a prestige one rate a little lower. Each kind
     # against what they like of it; series have fewer votes, so their ratings
@@ -428,3 +449,142 @@ def arrange(chosen: list[tuple[Shelf, str, set]], taken: set, show: int = SHOW,
         taken |= {s.key for s in items}
         rows[i] = items
     return [(chosen[i][0], chosen[i][1], rows[i]) for i in range(len(chosen)) if i in rows]
+
+
+# ─── Sparrow's own rows: New releases and Wildcards ─────────────────────────
+
+FRESH_DAYS = 150  # how new "new" is
+FRESH_BAR = 6.3  # the least a new release is rated (pulled to the middle when few voted)
+WILD_BAR = {"movie": 7.2, "tv": 7.6}  # wildcards are worth the risk: loved, not just liked
+POOL = {"fresh": 30, "wild": 40}  # titles kept per row; a day shows ten of them
+# Genres a wildcard may come from, and how a reason names each.
+WILD_GENRES = {
+    "Western": "westerns", "War": "war stories", "Music": "music stories", "Animation": "animation",
+    "Documentary": "documentaries", "Horror": "horror", "Romance": "romance", "Science Fiction": "sci-fi",
+    "Fantasy": "fantasy", "History": "history", "Comedy": "comedy", "Mystery": "mysteries", "Crime": "crime",
+    "Thriller": "thrillers", "Action": "action", "Adventure": "adventures", "Drama": "drama",
+}
+WILD_LANGUAGES = ("ko", "ja", "fr", "es", "it", "de", "da", "sv", "hi", "zh", "pt", "fa", "tr")
+FAMILY_SAFE_OFF = {"Horror", "War"}  # never a family's wildcard
+
+
+@dataclass
+class Axis:
+    """One way a wildcard is new to them: a genre, a language or a decade."""
+
+    id: str  # genre:Western | language:ko | era:1960
+    label: str  # how a reason names it ("westerns", "Korean", "the 1960s")
+    genre: str = ""
+    language: str = ""
+    years: tuple = ()
+
+
+def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str, genres: int = 3) -> list[Axis]:
+    """This set's wildcards: a few genres they barely watch, a language and a
+    decade they don't, picked afresh each set (``seed``) so the row moves on.
+    Nothing they turned down, and nothing a family shouldn't get."""
+    rng = random.Random(seed)
+    liked = taste.facets.get("genres", {})
+    avoided = taste.avoid.get("genres", {})
+    family = taste.kids_share >= 0.3
+    open_genres = [g for g in WILD_GENRES if liked.get(g, 0) < 0.08 and avoided.get(g, 0) < 0.2
+                   and not (family and g in FAMILY_SAFE_OFF)]
+    out = [Axis(f"genre:{g}", WILD_GENRES[g], genre=g) for g in rng.sample(open_genres, min(genres, len(open_genres)))]
+    languages = taste.facets.get("language", {})
+    other = [code for code in WILD_LANGUAGES if languages.get(code, 0) < 0.1]
+    if other:
+        code = rng.choice(other)
+        out.append(Axis(f"language:{code}", LANGUAGES.get(code, code), language=code))
+    years = sorted(int(titles[k].year) for k, _ in taste.seeds if k in titles and titles[k].year.isdigit())
+    middle = years[len(years) // 2] if years else today.year
+    if middle >= 1990:
+        decades = [d for d in (1950, 1960, 1970, 1980, 1990) if d + 15 <= middle]
+        if decades:
+            d = rng.choice(decades)
+            out.append(Axis(f"era:{d}", f"the {d}s", years=(d, d + 9)))
+    else:  # a classic-film viewer's wildcard is something recent
+        out.append(Axis(f"era:{today.year - 3}", "something recent", years=(today.year - 3, today.year)))
+    return out
+
+
+def _spread(items: list, key, most: int, window: int = SHOW) -> list:
+    """The same titles, reordered so no ``window`` in a row holds more than
+    ``most`` that share ``key``: a row of new releases isn't all action."""
+    out, waiting = [], list(items)
+    while waiting:
+        recent = Counter(key(s) for s in out[-(window - 1):])
+        nxt = next((s for s in waiting if recent[key(s)] < most), waiting[0])
+        waiting.remove(nxt)
+        out.append(nxt)
+    return out
+
+
+def fresh(scored: list[T.Scored], taste: T.Taste, kinds: str, today: date, ways: Optional[Habits] = None,
+          limit: int = POOL["fresh"]) -> list[T.Scored]:
+    """New releases from every genre, the best fit to them first, at most
+    three of one genre in any ten. Only the hard rules apply, not their
+    habits, so it isn't more of the same."""
+    since = today.toordinal() - FRESH_DAYS
+    out = []
+    for s in scored:
+        t = s.title
+        if not ({"fresh", "popular"} & set(s.sources)) or (kinds != "both" and t.media_type != kinds):
+            continue
+        try:
+            released = date.fromisoformat(t.released[:10]).toordinal()
+        except ValueError:
+            continue
+        if not since <= released <= today.toordinal() or bayes(t) < FRESH_BAR or not acceptable(s, taste):
+            continue
+        if ways and not ways.foreign_series and t.media_type == "tv" and t.language not in ("en", ""):
+            continue  # series in other languages only for people who watch them
+        out.append(s)
+    out.sort(key=lambda s: -(s.score + 0.1 * T.quality(s.title)))
+    return _spread(out, lambda s: (s.title.genres or [""])[0], 3)[:limit]
+
+
+def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
+         limit: int = POOL["wild"]) -> list[tuple[T.Scored, Axis]]:
+    """Wildcards: the loved titles found for this set's axes, outside their
+    main genres, within the hard rules. In each axis the best rated and,
+    among those, the ones closest to their mood come first (a thriller fan's
+    western is a tense one); the axes take turns so ten titles span them."""
+    by_id = {a.id: a for a in axes}
+    main = set(list(taste.facets.get("genres", {}))[:2])
+    lanes: dict[str, list] = {}
+    for s in scored:
+        t = s.title
+        found = [src[5:] for src in s.sources if src.startswith("wild:") and src[5:] in by_id]
+        if not found or (kinds != "both" and t.media_type != kinds):
+            continue
+        if bayes(t) < WILD_BAR[t.media_type] or set(t.genres[:1]) & main or not acceptable(s, taste):
+            continue
+        lanes.setdefault(found[0], []).append(s)
+
+    def value(s):
+        tone = T.tone_fit(s.profile, taste) if taste.tone and s.profile is not None else 0.5
+        return T.quality(s.title) + 0.3 * tone
+
+    for items in lanes.values():
+        items.sort(key=lambda s: -value(s))
+    out, seen = [], set()
+    while any(lanes.values()) and len(out) < limit:
+        for axis_id in [a.id for a in axes]:
+            items = lanes.get(axis_id) or []
+            while items and items[0].key in seen:
+                items.pop(0)
+            if items:
+                s = items.pop(0)
+                seen.add(s.key)
+                out.append((s, by_id[axis_id]))
+    return out[:limit]
+
+
+def today_row(cards: list[dict], day: int, taken: set, step: int, show: int = SHOW) -> list[dict]:
+    """A day's ten from a row's pool: the pool turned ``step`` places a day,
+    leaving out what's already on the page, so the row moves on daily."""
+    free = [c for c in cards if c["key"] not in taken]
+    if not free:
+        return []
+    start = (day * step) % len(free)
+    return (free[start:] + free[:start])[:show]

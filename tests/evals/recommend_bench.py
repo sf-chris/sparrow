@@ -116,7 +116,11 @@ SHELF_SYSTEM = (
     "titles on the shelf that are wrong for this person (they'd rate them 1-2). Note: one short phrase.\n"
     "Then for the shelves as a whole: breadth 1-5 (5 = they cover different sides of the person's taste and at "
     "least one reaches sensibly past it; 1 = all more of the same, or random), discovery 1-5 (would they find good "
-    "titles they haven't seen). Summary: one or two sentences on the strongest and weakest shelves. Answer as JSON."
+    "titles they haven't seen). Summary: one or two sentences on the strongest and weakest shelves. Answer as JSON.\n"
+    "Two rows are meant to reach past their taste on purpose: \"New releases\" (the newest well-liked titles from "
+    "every genre) and \"Wildcards\" (the best-loved titles from genres, languages and decades they never watch). "
+    "Rate those for whether a viewer like this could well enjoy them as a change and whether they're excellent "
+    "of their kind, not for closeness to their usual; a misfit there is a title they'd still dislike as a change."
 )
 
 
@@ -197,7 +201,7 @@ async def run_one(persona: dict, variant: str, catalog: Catalog, tmdb: str, zai:
         seconds = time.time() - began
         # What the person's browser would wait for: reading the page and a theme page.
         start = time.perf_counter()
-        recs.view(user)
+        seen = recs.view(user)
         view_ms = (time.perf_counter() - start) * 1000
         themes = []
         theme_ms = 0.0
@@ -228,7 +232,7 @@ async def run_one(persona: dict, variant: str, catalog: Catalog, tmdb: str, zai:
     return {
         "persona": persona["id"], "variant": variant, "model": model, "source": data.get("source", ""),
         "persona_text": data.get("persona", ""), "facts": data.get("facts", {}),
-        "picks": data.get("picks", []), "shelves": data.get("shelves", []),
+        "picks": seen.get("titles", []), "shelves": seen.get("shelves", []),
         "tone": data.get("tone", []), "interests": stored.get("interests", []), "context": data.get("context", {}),
         "themes": themes, "view_ms": round(view_ms, 1), "theme_ms": round(theme_ms, 1),
         "profiles_written": cataloguer.written, "profile_cost": round(cataloguer.dollars, 5),
@@ -411,17 +415,23 @@ async def judge_shelves(result: dict, persona: dict, catalog: Catalog, zai: str,
                      "coherent": max(1, min(5, int(row["coherent"])))})
     total = sum(r["size"] for r in rows) or 1
     broad = [r["fit"] for r in rows if r["kind"] in ("different", "world", "gems", "popular")]
+
+    def fit_of(kind):
+        got = [r["fit"] for r in rows if r["kind"] == kind]
+        return round(statistics.mean(got), 2) if got else None
+
     return {
         **answer, "shelves": rows,
         "mean_fit": round(statistics.mean(r["fit"] for r in rows), 2),
         "mean_coherent": round(statistics.mean(r["coherent"] for r in rows), 2),
         "share_misfit": round(sum(len(r["misfits"]) for r in rows) / total, 3),
         "broad_fit": round(statistics.mean(broad), 2) if broad else None,
+        "fresh_fit": fit_of("fresh"), "wild_fit": fit_of("wild"),
         "judge_usage": usage,
     }
 
 
-BROAD_KINDS = S.BROAD | {"gems"}
+BROAD_KINDS = S.BROAD | {"gems", "fresh", "wild"}
 
 
 def check(result: dict, persona: dict, catalog: Catalog) -> list[dict]:
@@ -458,6 +468,15 @@ def check(result: dict, persona: dict, catalog: Catalog) -> list[dict]:
         rule("a row past their usual", any(s["kind"] in BROAD_KINDS for s in result.get("shelves", [])),
              ", ".join(s["kind"] for s in result.get("shelves", [])))
         rule("theme pages", len(result.get("themes", [])) >= 2, f"{len(result.get('themes', []))} pages")
+        rows = {s["kind"]: s for s in result.get("shelves", [])}
+        rule("new releases", "fresh" in rows, ", ".join(rows))
+        rule("wildcards", "wild" in rows, ", ".join(rows))
+        if "wild" in rows:
+            # Wildcards from outside what they watch: few in their two main genres.
+            main = set((result.get("facts") or {}).get("genres", [])[:2])
+            cards = [c for c in rows["wild"]["titles"] if titles.get(c["key"])]
+            inside = sum(1 for c in cards if set(titles[c["key"]].genres[:1]) & main) / max(1, len(cards))
+            rule("wildcards outside their genres", inside <= 0.2, f"{inside:.0%} in {sorted(main)}")
     tone = result.get("tone", [])
     if alone:
         expect = {k: v for k, v in expect.items() if not k.startswith("moods")}
@@ -480,6 +499,9 @@ def check(result: dict, persona: dict, catalog: Catalog) -> list[dict]:
     for genre, least in (expect.get("genre_share") or {}).items():
         got = share(lambda t: genre in t.genres)
         rule(f"genre {genre}", got >= least, f"{got:.0%}")
+    for genre, most in (expect.get("genre_share_max") or {}).items():
+        got = share(lambda t: genre in t.genres)
+        rule(f"not all {genre}", got <= most, f"{got:.0%}")
     if "median_year_max" in expect:
         years = sorted(int(p["year"]) for p in picks if str(p.get("year", "")).isdigit())
         middle = years[len(years) // 2] if years else 9999
@@ -520,21 +542,29 @@ def report(results: list[dict], personas: dict) -> str:
     shelved = [r for r in results if r.get("shelf_judge")]
     if shelved:
         out += ["", "Shelves: fit and coherent are the judge's 1–5 per shelf; misfits = share of shelf titles it "
-                "called wrong for the person; broad fit = fit of the shelves meant to reach past their taste.", "",
-                "| Variant | Shelves/set | Titles/set | Shelf fit | Coherent | Misfits | Broad fit | Breadth | Discovery |",
-                "|---|---|---|---|---|---|---|---|---|"]
+                "called wrong for the person; broad fit = fit of the shelves meant to reach past their taste; "
+                "New releases and Wildcards rated as a change.", "",
+                "| Variant | Shelves/set | Titles/set | Shelf fit | Coherent | Misfits | Broad fit | New releases | "
+                "Wildcards | Breadth | Discovery |",
+                "|---|---|---|---|---|---|---|---|---|---|---|"]
         for v in variants:
             rows = [r for r in shelved if r["variant"] == v]
             if not rows:
                 continue
             broad = [r["shelf_judge"]["broad_fit"] for r in rows if r["shelf_judge"]["broad_fit"] is not None]
             broad_text = f"{statistics.mean(broad):.2f}" if broad else "–"
+
+            def mean_of(field):
+                got = [r["shelf_judge"].get(field) for r in rows if r["shelf_judge"].get(field) is not None]
+                return f"{statistics.mean(got):.2f}" if got else "–"
+
             out.append(
                 f"| {v} | {statistics.mean(len(r['shelves']) for r in rows):.1f} | "
                 f"{statistics.mean(sum(len(s['titles']) for s in r['shelves']) for r in rows):.0f} | "
                 f"{statistics.mean(r['shelf_judge']['mean_fit'] for r in rows):.2f} | "
                 f"{statistics.mean(r['shelf_judge']['mean_coherent'] for r in rows):.2f} | "
                 f"{statistics.mean(r['shelf_judge']['share_misfit'] for r in rows):.0%} | {broad_text} | "
+                f"{mean_of('fresh_fit')} | {mean_of('wild_fit')} | "
                 f"{statistics.mean(r['shelf_judge']['breadth'] for r in rows):.2f} | "
                 f"{statistics.mean(r['shelf_judge']['discovery'] for r in rows):.2f} |")
     checked = [r for r in results if r.get("checks")]

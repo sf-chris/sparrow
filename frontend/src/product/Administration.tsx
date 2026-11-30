@@ -142,6 +142,24 @@ export function Defaults() {
                   }
                 />
               </Field>
+              <Field
+                label="For you each month (USD)"
+                hint="For everyone together. Past it, picks are made without the model until next month. 0 never uses it."
+              >
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={
+                    policy.for_you_dollars ??
+                    resource.data.policy.for_you_dollars
+                  }
+                  onChange={(e) =>
+                    limit({ for_you_dollars: Number(e.target.value) })
+                  }
+                />
+              </Field>
             </div>
           </Section>
           <SaveBar

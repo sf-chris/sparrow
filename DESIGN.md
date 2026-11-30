@@ -160,11 +160,17 @@ watched, and a page of shelves with nothing that broadens their taste. Each
 title shows once on the page; every row with a theme opens a theme page
 (made with the set, read instantly) of top picks and rows by subject, kind,
 mood, acclaim, era, length, language and maker. Two people who choose each
-other get a row for watching together. New sets arrive on the person's
-schedule (daily after new activity, weekly, or off), only once they've
-looked at the last one, and never cost a model call while nothing changed
-until a week has passed. Picks authorise nothing: the title page is where a
-person asks for something.
+other get a row for watching together. Two rows on every page are Sparrow's
+own and reach past the person on purpose: New releases from every genre, and
+Wildcards, the best loved of genres, languages and decades they never watch,
+chosen afresh each set; both keep only the hard rules (their limits, nothing
+for children unless they watch it, nothing they turned down) and move on
+daily without a model call, so one download never closes the page in. New
+sets arrive on the person's schedule (daily to every two weeks, or only when
+they ask), once enough has changed (three new things, or two weeks), only
+once they've looked at the last one, and within the household's monthly For
+you allowance; past it, sets are made in code until the month turns. Picks
+authorise nothing: the title page is where a person asks for something.
 
 ### The Fetch Agent — one session per job
 

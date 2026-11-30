@@ -1,0 +1,224 @@
+"""For you, third part: reaching past more of the same, and what it costs.
+
+New releases from every genre and Wildcards (the best loved of what someone
+never watches) on every page, moving on daily without a model call; one
+download not closing the page in; a new set only once enough has changed
+or they ask; and the household's monthly allowance."""
+
+import unittest
+from datetime import date, timedelta
+from unittest.mock import patch
+
+from backend.agents import ledger
+from backend.agents import shelves as S
+from backend.agents import taste as T
+from backend.agents.recommendations import DAY, Feedback
+import tests.test_recommendations as R
+from tests.test_for_you_profiles import fake_model
+from tests.test_recommendations import NOW, title
+
+TODAY = date.fromtimestamp(NOW)
+
+
+def made(key, genres, released, votes=2000, rating=7.6, language="en", certification=""):
+    """A title of the fixture's shape with the facts a test needs."""
+    kind, number = key.split(":")
+    return T.Title(kind, int(number), f"Title {number}", released[:4], genres, released=released, votes=votes,
+                   rating=rating, language=language, certification=certification)
+
+
+def genres_of(key):
+    kind, number = key.split(":")
+    return title(kind, int(number)).genres
+
+
+def scored(t, taste, sources, score=0.5):
+    s = T.score(t, taste, 0.0, [], NOW)
+    s.score, s.sources = score, sources
+    return s
+
+
+class ReachTests(unittest.TestCase):
+    def crime(self):
+        titles = {f"{k}:{n}": title(k, n) for k, n in R.CATALOGUE}
+        signals = [T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3, 5, 9, 10)]
+        return T.build_taste(signals, titles, NOW), titles
+
+    def test_wildcards_come_from_what_they_never_watch_and_change_each_set(self):
+        taste, titles = self.crime()
+        axes = S.wild_axes(taste, titles, TODAY, "viewer:1")
+        genres = [a.genre for a in axes if a.genre]
+        self.assertEqual(len(genres), 3)
+        self.assertFalse({"Crime", "Thriller", "Drama"} & set(genres))  # not what they watch
+        self.assertTrue(any(a.language for a in axes))  # a language they don't
+        self.assertTrue(any(a.years and a.years[0] < 2000 for a in axes))  # and an older decade
+        self.assertEqual(axes, S.wild_axes(taste, titles, TODAY, "viewer:1"))  # one set: the same
+        others = {tuple(a.id for a in S.wild_axes(taste, titles, TODAY, f"viewer:{n}")) for n in range(2, 8)}
+        self.assertGreater(len(others), 1)  # another day: others
+        # Nothing they turned down, and nothing a family shouldn't get.
+        taste.avoid = {"genres": {"Western": 0.6}}
+        taste.kids_share = 0.5
+        for n in range(20):
+            got = {a.genre for a in S.wild_axes(taste, titles, TODAY, f"family:{n}")}
+            self.assertFalse(got & {"Western", "Horror", "War"})
+
+    def test_a_wildcard_row_is_loved_titles_outside_their_genres_taking_turns(self):
+        taste, titles = self.crime()
+        axes = [S.Axis("genre:Western", "westerns", genre="Western"), S.Axis("language:ko", "Korean", language="ko")]
+        old = (TODAY - timedelta(days=3000)).isoformat()
+        pool = [scored(made(f"movie:{900 + n}", ["Western"], old), taste, ["wild:genre:Western"]) for n in range(6)]
+        pool += [scored(made(f"movie:{920 + n}", ["Comedy"], old, language="ko"), taste, ["wild:language:ko"])
+                 for n in range(6)]
+        pool += [scored(made("movie:950", ["Western"], old, rating=6.4), taste, ["wild:genre:Western"]),  # not loved
+                 scored(made("movie:951", ["Crime"], old), taste, ["wild:language:ko"]),  # their own genre
+                 scored(made("movie:952", ["Family", "Western"], old), taste, ["wild:genre:Western"]),  # children's
+                 scored(made("movie:953", ["Western"], old), taste, ["similar"])]  # not a wildcard
+        row = S.wild(pool, taste, "both", axes)
+        keys = [s.key for s, _ in row]
+        self.assertEqual(len(keys), 12)
+        self.assertFalse({"movie:950", "movie:951", "movie:952", "movie:953"} & set(keys))
+        self.assertEqual([a.id for _, a in row[:4]],
+                         ["genre:Western", "language:ko", "genre:Western", "language:ko"])  # turns
+
+    def test_new_releases_span_every_genre_within_the_hard_rules(self):
+        taste, titles = self.crime()
+        recent = (TODAY - timedelta(days=40)).isoformat()
+        pool = [scored(made(f"movie:{800 + n}", ["Action"], recent), taste, ["fresh"], 0.9 - n / 100)
+                for n in range(8)]
+        pool += [scored(made(f"movie:{820 + n}", [g], recent), taste, ["fresh"], 0.5)
+                 for n, g in enumerate(["Comedy", "Horror", "Romance", "Documentary", "Music", "Western", "War"])]
+        pool += [scored(made("movie:840", ["Comedy"], (TODAY - timedelta(days=400)).isoformat()), taste, ["fresh"]),
+                 scored(made("movie:841", ["Family", "Animation"], recent), taste, ["fresh"]),
+                 scored(made("movie:842", ["Comedy"], recent, votes=20, rating=4.0), taste, ["fresh"]),
+                 scored(made("movie:843", ["Comedy"], recent), taste, ["popular"]),
+                 scored(made("movie:844", ["Comedy"], recent), taste, ["similar"])]
+        row = S.fresh(pool, taste, "both", TODAY)
+        keys = [s.key for s in row]
+        self.assertIn("movie:843", keys)  # this week's popular, when it's new
+        self.assertFalse({"movie:840", "movie:841", "movie:842", "movie:844"} & set(keys))
+        first = [s.title.genres[0] for s in row[:10]]
+        self.assertLessEqual(first.count("Action"), 3)  # not all action
+        self.assertGreaterEqual(len(set(first)), 4)
+        self.assertEqual(row[0].key, "movie:800")  # the best fit leads
+
+    def test_a_day_shows_ten_of_a_pool_and_the_next_day_moves_on(self):
+        cards = [{"key": f"movie:{n}"} for n in range(30)]
+        monday = S.today_row(cards, 100, {"movie:0"}, 4)
+        tuesday = S.today_row(cards, 101, {"movie:0"}, 4)
+        self.assertEqual(len(monday), 10)
+        self.assertNotIn("movie:0", [c["key"] for c in monday])
+        self.assertNotEqual(monday, tuesday)
+        self.assertEqual(monday, S.today_row(cards, 100, {"movie:0"}, 4))
+
+    def test_one_download_doesnt_fill_the_set_with_its_genre(self):
+        titles = {f"{k}:{n}": title(k, n) for k, n in R.CATALOGUE}
+        taste = T.build_taste([T.Signal("tv", 20, "finished", NOW, 6)], titles, NOW)
+        self.assertEqual(taste.confidence, "low")
+        self.assertEqual(S.habits(taste, titles).need, set())
+        pool = [T.score(t, taste, 0.3 if "Documentary" in t.genres else 0.0, [], NOW)
+                for k, t in titles.items() if k != "tv:20" and "Family" not in t.genres]
+        chosen = T.slate(pool, 8, taste=taste)
+        docs = sum("Documentary" in s.title.genres for s in chosen)
+        self.assertLessEqual(docs, 4)
+        self.assertEqual(len(chosen), 8)
+        # With enough to go on, their genre may fill it.
+        sure = T.build_taste([T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21, 22, 23)], titles, NOW)
+        sure.confidence = "medium"
+        self.assertEqual(len(T.slate(pool, 8, taste=sure)), 8)
+
+
+class PageReachTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = R.RecommendationTests.asyncSetUp
+    asyncTearDown = R.RecommendationTests.asyncTearDown
+    watch = R.RecommendationTests.watch
+
+    async def viewer(self):
+        self.calls = []
+        self.recs.model_call = fake_model(self.calls)
+        for n in (1, 2, 3, 5):
+            await self.watch("movie", n)
+
+    async def test_every_page_has_wildcards_that_move_on_without_a_model(self):
+        await self.viewer()
+        await self.recs.generate(self.owner["id"], use_agent=False)
+        data = self.recs.row(self.owner["id"])
+        wild = data["rotating"]["wild"]
+        self.assertGreaterEqual(len(wild), S.FEWEST)
+        self.assertTrue(all(c["reason"].startswith("Wildcard · ") for c in wild))
+        self.assertFalse({"Crime", "Thriller", "Drama"} & {genres_of(c["key"])[0] for c in wild})
+        # The fixture's catalogue is small: room for a day's row beside Something different.
+        data["rotating"]["wild"] += [{**wild[0], "key": f"movie:{990 + n}", "title": f"Extra {n}"} for n in range(8)]
+        data["rotating"]["fresh"] = [{**wild[0], "key": f"movie:{970 + n}", "title": f"New {n}"} for n in range(8)]
+        self.recs.save(self.owner["id"], data)
+        view = (await self.client.get("/api/v1/recommendations")).json()
+        rows = {s["id"]: s for s in view["shelves"]}
+        order = [s["id"] for s in view["shelves"]]
+        self.assertIn("wild", rows)
+        self.assertEqual(order.index("fresh"), 2)  # third
+        self.assertEqual(rows["fresh"]["title"], "New releases")
+        self.assertEqual(rows["wild"]["title"], "Wildcards")
+        page = [p["key"] for p in view["titles"]] + [c["key"] for s in view["shelves"] for c in s["titles"]]
+        self.assertEqual(len(page), len(set(page)))  # each title once, Sparrow's rows included
+        # Not for me on a wildcard takes it out of the pool.
+        gone = next(c for c in rows["wild"]["titles"] if not c["title"].startswith("Extra"))
+        kind, number = gone["key"].split(":")
+        self.recs.feedback(self.owner["id"], Feedback(media_type=kind, tmdb_id=int(number), verdict="dismiss"))
+        self.assertNotIn(gone["key"], [c["key"] for c in self.recs.row(self.owner["id"])["rotating"]["wild"]])
+        # Three days on and looked at since: refound in code, no model call.
+        data = self.recs.row(self.owner["id"])
+        data["rotating_at"] -= 4 * DAY
+        data["visited_at"] = data["rotating_at"] + 60
+        self.recs.save(self.owner["id"], data)
+        self.assertFalse(self.recs.due(self.owner, data))
+        self.assertTrue(self.recs.stale_rows(data))
+        before = self.service.store.get_sessions()
+        await self.recs.tick()
+        after = self.recs.row(self.owner["id"])
+        self.assertGreater(after["rotating_at"], data["rotating_at"] + 3 * DAY)
+        self.assertEqual(after["generated_at"], data["generated_at"])  # the set itself unchanged
+        self.assertEqual(len(self.service.store.get_sessions()), len(before))
+        self.assertIn(gone["key"], after["wild_seen"])  # last pool's wildcards go to the back
+        # Nobody looked: nothing refound.
+        after["rotating_at"] -= 4 * DAY
+        after["visited_at"] = after["rotating_at"] - 60
+        self.assertFalse(self.recs.stale_rows(after))
+
+    async def test_the_monthly_allowance_turns_the_model_off_until_next_month(self):
+        await self.viewer()
+        self.assertEqual(self.recs.allowance(), 5.0)
+        self.assertTrue(self.recs.within_allowance())
+        ledger.record_call(self.service.store, session_id="s", phase="recommender", agent="recommender", cost=4.0)
+        ledger.record_call(self.service.store, session_id="", phase="cataloguer", agent="cataloguer", cost=1.2)
+        ledger.record_call(self.service.store, session_id="f", phase="scout_pick", agent="fetch", cost=9.0)
+        self.assertAlmostEqual(self.recs.month_spend(), 5.2)  # For you's own spend only
+        self.assertFalse(self.recs.within_allowance())
+        self.assertIsNone(self.recs.cataloguer())  # estimates serve
+        with patch.object(self.recs, "curate") as curate:
+            data = await self.recs.generate(self.owner["id"])
+        curate.assert_not_called()
+        self.assertEqual(data["source"], "scored")
+        self.assertTrue(data["limited"])
+        self.assertFalse(self.calls)  # no profiles written past it
+        view = (await self.client.get("/api/v1/recommendations")).json()
+        self.assertTrue(view["limited"])
+        # Raised in household limits: back on.
+        settings = self.accounts.server_settings()
+        self.accounts.set_defaults(settings["defaults"], {**settings["policy"], "for_you_dollars": 20})
+        self.assertTrue(self.recs.within_allowance())
+        settings = self.accounts.server_settings()
+        self.accounts.set_defaults(settings["defaults"], {**settings["policy"], "for_you_dollars": 0})
+        self.assertFalse(self.recs.within_allowance())  # 0: code only
+
+    async def test_only_when_they_ask(self):
+        await self.viewer()
+        response = await self.client.put("/api/v1/recommendations/settings",
+                                         json={"cadence": "manual", "kinds": "both", "together": []})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["next_at"])
+        data = self.recs.row(self.owner["id"])
+        data.update(picks=[{"key": "movie:9"}], generated_at=NOW - 60 * DAY, visited_at=NOW)
+        self.assertFalse(self.recs.due(self.owner, data))
+
+
+if __name__ == "__main__":
+    unittest.main()

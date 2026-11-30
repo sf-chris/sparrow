@@ -77,6 +77,7 @@ export type Policy = {
   max_file_size_gb: number;
   max_agent_calls: number;
   max_agent_dollars: number;
+  for_you_dollars: number;
 };
 export type Auth = {
   needs_setup?: boolean;

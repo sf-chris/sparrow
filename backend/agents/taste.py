@@ -710,13 +710,20 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
     chosen: list[Scored] = []
     series, directors = set(), Counter()
     want_new = max(1, round(size * new_share)) if any(s.lane == "new" for s in pool[: size * 3]) else 0
+    # With little to go on (a download or two), one reading of it mustn't
+    # fill the set: more variety, and at most half in their main genre.
+    main = ""
+    if taste and taste.confidence == "low":
+        variety = max(variety, 0.45)
+        main = next(iter(taste.facets.get("genres", {})), "")
     # How many of each kind, from what they watch (a little room either way).
     # (Shares of the set so far, held at every length, so the top picks
     # follow their mix too, not only the whole slate with its reserves.)
     caps = {"movie": 1.0, "tv": 1.0}
     if taste and kinds == "both" and taste.kinds:
+        room = 0.4 if taste.confidence == "low" else 0.12  # one series watched isn't a rule against films
         for kind in caps:
-            caps[kind] = min(1.0, taste.kinds.get(kind, 0.0) + 0.12)
+            caps[kind] = min(1.0, taste.kinds.get(kind, 0.0) + room)
     # Calibrated to their languages too (Steck, "Calibrated recommendations"):
     # someone who mostly watches in other languages gets English about as
     # often as they choose it, a little more.
@@ -751,6 +758,9 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
                 continue  # at every length, so the top picks are calibrated too
             if need_new and s.lane != "new":
                 continue
+            if main and main in t.genres and sum(1 for c in chosen if main in c.title.genres) + 1 > \
+                    max(1, math.ceil((len(chosen) + 1) * 0.5)):
+                continue
             penalty = max((likeness(t, c.title) for c in chosen), default=0.0)
             value = (1 - variety) * s.score - variety * penalty * 0.6
             strand = strand_of.get(s.key, "")
@@ -762,6 +772,12 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
         if best is None:
             if need_new:
                 want_new = 0
+                continue
+            if main:
+                main = ""  # too few outside it: fill the rest
+                continue
+            if any(c < 1 for c in caps.values()):
+                caps = {k: 1.0 for k in caps}  # too few of one kind: the other fills the rest
                 continue
             break
         chosen.append(best)
