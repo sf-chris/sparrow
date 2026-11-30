@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Pencil,
   RefreshCw,
   ThumbsDown,
   ThumbsUp,
@@ -13,7 +14,7 @@ import { api, post } from "./api";
 import { Tick } from "./Brand";
 import { Bar, Cover } from "./ui";
 
-type Pick = {
+export type Pick = {
   key: string;
   media_type: "movie" | "tv";
   tmdb_id: number;
@@ -22,18 +23,35 @@ type Pick = {
   poster_url?: string | null;
   reason: string;
   in_library: boolean;
+  score?: number;
+  feel?: string;
+  dials?: { dark: number; challenge: number; pace: number };
 };
-type Shelf = { id: string; title: string; kind: string; titles: Pick[] };
+type Shelf = {
+  id: string;
+  title: string;
+  kind: string;
+  titles: Pick[];
+  theme?: string | null;
+};
 type Watched = Omit<Pick, "reason" | "in_library"> & { item_id: string };
 type Cadence = "daily" | "weekly" | "off";
 type Kinds = "both" | "movie" | "tv";
-type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "clear";
+export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "clear";
+export type Reason = "" | "slow" | "dark" | "violent" | "scary" | "silly";
+type Settings = { cadence: Cadence; kinds: Kinds; together: string[] };
+type Typed = { id: string; text: string; name: string; ready: boolean };
+type Person = { id: string; name: string; together: boolean; mutual: boolean };
 type Picks = {
   titles: Pick[];
   shelves: Shelf[];
+  context: { short?: Pick[]; binge?: Pick[] };
   rate: Watched[];
   persona: string;
-  settings: { cadence: Cadence; kinds: Kinds };
+  tone: string[];
+  note: string;
+  prompts: Typed[];
+  settings: Settings;
   state: "new" | "running" | "ready";
   cold: boolean;
   message: string;
@@ -46,13 +64,52 @@ const kindName = (pick: { year: string; media_type: string }) =>
     .filter(Boolean)
     .join(" · ");
 
+// Why someone didn't like a title: each moves one of the dials For you
+// reads. Not for me (unwatched) can't be too slow.
+export const REASONS: [Reason, string][] = [
+  ["slow", "Too slow"],
+  ["dark", "Too dark"],
+  ["violent", "Too violent"],
+  ["scary", "Too scary"],
+  ["silly", "Too silly"],
+];
+
+/* Which rows get looked at and opened, sent a few at a time. */
+type RowEvent = { shelf: string; kind: string; action: "seen" | "open" };
+const queue: RowEvent[] = [];
+const sent = new Set<string>();
+let timer = 0;
+function flush() {
+  timer = 0;
+  if (!queue.length) return;
+  const events = queue.splice(0, queue.length);
+  void fetch("/api/v1/recommendations/events", {
+    method: "POST",
+    keepalive: true,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-Sparrow-Request": "1" },
+    body: JSON.stringify({ events }),
+  }).catch(() => undefined);
+}
+export function track(event: RowEvent) {
+  const mark = `${event.action}:${event.shelf}`;
+  if (sent.has(mark)) return;
+  sent.add(mark);
+  queue.push(event);
+  if (!timer) timer = window.setTimeout(flush, 4000);
+}
+if (typeof window !== "undefined")
+  window.addEventListener("pagehide", flush);
+
 /** For you: top picks from what this person watches, shelves around their
- *  taste (and one past it), and the titles they watched lately to say
- *  whether they liked. Fresh on their schedule. */
+ *  taste (and past it), their own shelves, rows for watching together and
+ *  the titles they watched lately to say whether they liked. Fresh on their
+ *  schedule. */
 export default function ForYou({ owned }: { owned: Set<string> }) {
   const [data, setData] = useState<Picks>();
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [editing, setEditing] = useState(false);
   const running = data?.state === "running";
 
   const load = () =>
@@ -82,19 +139,24 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
       (e) => setError((e as Error).message),
     );
   }
-  function settle(change: Partial<Picks["settings"]>) {
+  function settle(change: Partial<Settings>) {
     if (!data) return;
     const settings = { ...data.settings, ...change };
     setData({ ...data, settings });
     act(put<Picks>("/recommendations/settings", settings));
   }
-  function say(title: { key: string; media_type: string; tmdb_id: number }, verdict: Verdict) {
+  function say(
+    title: { key: string; media_type: string; tmdb_id: number },
+    verdict: Verdict,
+    reason: Reason = "",
+  ) {
     setHidden((was) => new Set(was).add(title.key));
     act(
       post<Picks>("/recommendations/feedback", {
         media_type: title.media_type,
         tmdb_id: title.tmdb_id,
         verdict,
+        reason,
       }),
     );
   }
@@ -108,11 +170,48 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
     .map((shelf) => ({ ...shelf, titles: shelf.titles.filter(keep) }))
     .filter((shelf) => shelf.titles.length > 0);
   const rate = (data.rate || []).filter((title) => !hidden.has(title.key));
+  const moment = forNow(data.context || {});
+  const momentTitles = moment ? moment.titles.filter(keep) : [];
   const note =
     cadence === "off"
       ? "Off. Choose daily or weekly for picks from what you watch."
       : error || data.message;
   const on = cadence !== "off";
+  const card = (pick: Pick, shelf?: { id: string; kind: string }) => (
+    <PickCard
+      key={pick.key}
+      pick={pick}
+      owned={owned}
+      onSay={(verdict, reason) => say(pick, verdict, reason)}
+      onOpen={shelf ? () => track({ shelf: shelf.id, kind: shelf.kind, action: "open" }) : undefined}
+    />
+  );
+  const rows = shelves.map((shelf) => (
+    <Row
+      key={shelf.id}
+      id={`shelf-${shelf.id}`}
+      title={shelf.title}
+      all={shelf.theme ? `/for-you/${shelf.theme}` : undefined}
+      track={{ shelf: shelf.id, kind: shelf.kind }}
+    >
+      {shelf.titles.map((pick) => card(pick, shelf))}
+    </Row>
+  ));
+  if (moment && momentTitles.length >= 5)
+    rows.splice(
+      Math.min(1, rows.length),
+      0,
+      <Row
+        key="moment"
+        id="shelf-moment"
+        title={moment.title}
+        track={{ shelf: `context:${moment.id}`, kind: "context" }}
+      >
+        {momentTitles.map((pick) =>
+          card(pick, { id: `context:${moment.id}`, kind: "context" }),
+        )}
+      </Row>,
+    );
   return (
     <section className="for-you" aria-labelledby="for-you" aria-busy={running}>
       <Bar id="for-you" title="For you">
@@ -160,11 +259,34 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
         )}
       </Bar>
       {on && (data.persona || data.cold) && (
-        <p className="for-you-persona">
-          {data.cold
-            ? "Popular this week. Say what you’ve seen and liked, and these become yours."
-            : data.persona}
-        </p>
+        <div className="for-you-taste">
+          <p className="for-you-persona">
+            {data.cold
+              ? "Popular this week. Say what you’ve seen and liked, and these become yours."
+              : data.persona}
+            {!data.cold && (
+              <button
+                type="button"
+                className="taste-edit"
+                aria-expanded={editing}
+                onClick={() => setEditing(!editing)}
+              >
+                <Pencil size={13} strokeWidth={2.5} />
+                Your taste
+              </button>
+            )}
+          </p>
+          {!data.cold && data.tone?.length > 0 && (
+            <p className="tone-words" aria-label="Your moods">
+              {data.tone.map((word) => (
+                <span key={word}>{word}</span>
+              ))}
+            </p>
+          )}
+        </div>
+      )}
+      {on && editing && !data.cold && (
+        <TastePanel data={data} act={act} settle={settle} />
       )}
       {note && <p className="muted for-you-note">{note}</p>}
       {on && titles.length > 0 && (
@@ -175,7 +297,8 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
               pick={pick}
               owned={owned}
               reason
-              onSay={(verdict) => say(pick, verdict)}
+              onSay={(verdict, reason) => say(pick, verdict, reason)}
+              onOpen={() => track({ shelf: "top", kind: "top", action: "open" })}
             />
           ))}
         </ul>
@@ -184,70 +307,246 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
         <p className="muted for-you-note">Choosing your picks…</p>
       )}
       {on && rate.length > 0 && (
-        <Row id="for-you-rate" title="What did you think?">
+        <Row id="for-you-rate" title="What did you think?" track={{ shelf: "rate", kind: "rate" }}>
           {rate.map((title) => (
-            <li key={title.key} className="rate">
-              <Link
-                className="cover-card"
-                to={`/title/${title.media_type}/${title.tmdb_id}`}
-              >
-                <span className="cover-wrap">
-                  <Cover title={title.title} src={title.poster_url || undefined} />
-                </span>
-                <span className="cover-title">{title.title}</span>
-              </Link>
-              <span className="rate-actions">
-                <button
-                  type="button"
-                  className="rate-action"
-                  aria-label={`Liked ${title.title}`}
-                  title="Liked it"
-                  onClick={() => say(title, "liked")}
-                >
-                  <ThumbsUp size={17} strokeWidth={2.25} />
-                </button>
-                <button
-                  type="button"
-                  className="rate-action"
-                  aria-label={`Didn’t like ${title.title}`}
-                  title="Didn’t like it"
-                  onClick={() => say(title, "disliked")}
-                >
-                  <ThumbsDown size={17} strokeWidth={2.25} />
-                </button>
-              </span>
-            </li>
+            <RateCard key={title.key} title={title} onSay={(v, r) => say(title, v, r)} />
           ))}
         </Row>
       )}
-      {on &&
-        shelves.map((shelf) => (
-          <Row key={shelf.id} id={`shelf-${shelf.id}`} title={shelf.title}>
-            {shelf.titles.map((pick) => (
-              <PickCard
-                key={pick.key}
-                pick={pick}
-                owned={owned}
-                onSay={(verdict) => say(pick, verdict)}
-              />
-            ))}
-          </Row>
-        ))}
+      {on && rows}
     </section>
   );
 }
 
-/** A named row of covers that scrolls sideways, with arrows for a mouse. */
-function Row({
+/** The moment's row, by this browser's clock: a series to get into at the
+ *  weekend (Friday evening to Sunday), something short otherwise. */
+function forNow(context: Picks["context"]) {
+  const now = new Date();
+  const day = now.getDay();
+  const weekend = day === 6 || day === 0 || (day === 5 && now.getHours() >= 17);
+  if (weekend && context.binge?.length)
+    return { id: "binge", title: "A series for the weekend", titles: context.binge };
+  if (context.short?.length)
+    return {
+      id: "short",
+      title: now.getHours() >= 17 ? "Something short tonight" : "Something short",
+      titles: context.short,
+    };
+  return null;
+}
+
+/** Your taste: in your own words, shelves you make by saying what you're
+ *  after, and rows for watching with someone (when you both choose it). */
+function TastePanel({
+  data,
+  act,
+  settle,
+}: {
+  data: Picks;
+  act: (promise: Promise<Picks>) => void;
+  settle: (change: Partial<Settings>) => void;
+}) {
+  const [note, setNote] = useState(data.note || "");
+  const [shelf, setShelf] = useState("");
+  const [people, setPeople] = useState<Person[]>([]);
+  useEffect(() => {
+    api<{ people: Person[] }>("/recommendations/people")
+      .then((answer) => setPeople(answer.people))
+      .catch(() => setPeople([]));
+  }, [data.settings.together]);
+  const together = new Set(data.settings.together || []);
+  return (
+    <div className="taste-panel">
+      <form
+        className="taste-field"
+        onSubmit={(event) => {
+          event.preventDefault();
+          act(put<Picks>("/recommendations/taste", { note }));
+        }}
+      >
+        <label htmlFor="taste-note">In your words</label>
+        <textarea
+          id="taste-note"
+          rows={2}
+          maxLength={400}
+          placeholder="More heists, fewer cop shows. Nothing too gory."
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+        />
+        <button type="submit" className="btn" disabled={note === (data.note || "")}>
+          Save
+        </button>
+      </form>
+      <form
+        className="taste-field"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (shelf.trim().length < 3) return;
+          act(post<Picks>("/recommendations/prompts", { text: shelf }));
+          setShelf("");
+        }}
+      >
+        <label htmlFor="taste-shelf">Make a shelf</label>
+        <input
+          id="taste-shelf"
+          maxLength={120}
+          placeholder="Something for a rainy Sunday"
+          value={shelf}
+          onChange={(event) => setShelf(event.target.value)}
+          disabled={data.prompts.length >= 5}
+        />
+        <button type="submit" className="btn" disabled={shelf.trim().length < 3}>
+          Add
+        </button>
+      </form>
+      {data.prompts.length > 0 && (
+        <ul className="taste-shelves" aria-label="Your shelves">
+          {data.prompts.map((typed) => (
+            <li key={typed.id}>
+              <span>{typed.name || typed.text}</span>
+              {!typed.ready && <span className="muted"> · making it</span>}
+              <button
+                type="button"
+                aria-label={`Remove ${typed.name || typed.text}`}
+                onClick={() =>
+                  act(
+                    api<Picks>(`/recommendations/prompts/${typed.id}`, {
+                      method: "DELETE",
+                    }),
+                  )
+                }
+              >
+                <X size={13} strokeWidth={3} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {people.length > 0 && (
+        <fieldset className="taste-people">
+          <legend>Rows for watching with</legend>
+          {people.map((person) => (
+            <label key={person.id}>
+              <input
+                type="checkbox"
+                checked={together.has(person.id)}
+                onChange={(event) => {
+                  const next = new Set(together);
+                  if (event.target.checked) next.add(person.id);
+                  else next.delete(person.id);
+                  settle({ together: [...next] });
+                }}
+              />
+              {person.name}
+              {together.has(person.id) && !person.mutual && (
+                <span className="muted"> · when they choose you too</span>
+              )}
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
+/** Why not? A tap that moves one dial, or skip. */
+function Why({
+  title,
+  question,
+  skip,
+  onAnswer,
+}: {
+  title: string;
+  question: string;
+  skip: Reason[];
+  onAnswer: (reason: Reason) => void;
+}) {
+  return (
+    <span className="pick-ask why" role="group" aria-label={`${question} ${title}`}>
+      <span className="pick-ask-q">{question}</span>
+      {REASONS.filter(([reason]) => !skip.includes(reason)).map(([reason, label]) => (
+        <button
+          key={reason}
+          type="button"
+          className="why-chip"
+          onClick={() => onAnswer(reason)}
+        >
+          {label}
+        </button>
+      ))}
+      <button type="button" className="pick-skip" onClick={() => onAnswer("")}>
+        Skip
+      </button>
+    </span>
+  );
+}
+
+function RateCard({
+  title,
+  onSay,
+}: {
+  title: Watched;
+  onSay: (verdict: Verdict, reason: Reason) => void;
+}) {
+  const [why, setWhy] = useState(false);
+  return (
+    <li className={`rate pick ${why ? "asking" : ""}`}>
+      <Link className="cover-card" to={`/title/${title.media_type}/${title.tmdb_id}`}>
+        <span className="cover-wrap">
+          <Cover title={title.title} src={title.poster_url || undefined} />
+        </span>
+        <span className="cover-title">{title.title}</span>
+      </Link>
+      {why ? (
+        <Why
+          title={title.title}
+          question="Why not?"
+          skip={[]}
+          onAnswer={(reason) => onSay("disliked", reason)}
+        />
+      ) : (
+        <span className="rate-actions">
+          <button
+            type="button"
+            className="rate-action"
+            aria-label={`Liked ${title.title}`}
+            title="Liked it"
+            onClick={() => onSay("liked", "")}
+          >
+            <ThumbsUp size={17} strokeWidth={2.25} />
+          </button>
+          <button
+            type="button"
+            className="rate-action"
+            aria-label={`Didn’t like ${title.title}`}
+            title="Didn’t like it"
+            onClick={() => setWhy(true)}
+          >
+            <ThumbsDown size={17} strokeWidth={2.25} />
+          </button>
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** A named row of covers that scrolls sideways, with arrows for a mouse
+ *  and, when it has a theme page, a link to all of it. */
+export function Row({
   id,
   title,
+  all,
+  track: tracked,
   children,
 }: {
   id: string;
   title: string;
+  all?: string;
+  track?: { shelf: string; kind: string };
   children: React.ReactNode;
 }) {
   const list = useRef<HTMLUListElement>(null);
+  const section = useRef<HTMLElement>(null);
   const [ends, setEnds] = useState({ start: true, end: false });
   const measure = () => {
     const el = list.current;
@@ -262,6 +561,22 @@ function Row({
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, []);
+  // Seen once at least half of it has been on screen.
+  useEffect(() => {
+    const el = section.current;
+    if (!el || !tracked || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          track({ ...tracked, action: "seen" });
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.5 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tracked?.shelf]);
   // A page at a time: the covers in view plus the gap before the next.
   const move = (direction: number) => {
     const el = list.current;
@@ -270,31 +585,47 @@ function Row({
     el.scrollBy({ left: direction * (el.clientWidth + gap), behavior: "smooth" });
   };
   return (
-    <section className="shelf" aria-labelledby={id}>
+    <section className="shelf" aria-labelledby={id} ref={section}>
       <div className="shelf-head">
-        <h3 id={id}>{title}</h3>
-        {!(ends.start && ends.end) && (
-          <span className="shelf-arrows">
-            <button
-              type="button"
-              className="shelf-arrow"
-              aria-label={`Back: ${title}`}
-              disabled={ends.start}
-              onClick={() => move(-1)}
-            >
-              <ChevronLeft size={18} strokeWidth={2.5} />
-            </button>
-            <button
-              type="button"
-              className="shelf-arrow"
-              aria-label={`More: ${title}`}
-              disabled={ends.end}
-              onClick={() => move(1)}
-            >
-              <ChevronRight size={18} strokeWidth={2.5} />
-            </button>
-          </span>
-        )}
+        <h3 id={id}>
+          {all ? (
+            <Link to={all} className="shelf-link">
+              {title}
+              <ChevronRight size={20} strokeWidth={2.75} aria-hidden="true" />
+            </Link>
+          ) : (
+            title
+          )}
+        </h3>
+        <span className="shelf-end">
+          {all && (
+            <Link to={all} className="shelf-all" aria-label={`See all: ${title}`}>
+              See all
+            </Link>
+          )}
+          {!(ends.start && ends.end) && (
+            <span className="shelf-arrows">
+              <button
+                type="button"
+                className="shelf-arrow"
+                aria-label={`Back: ${title}`}
+                disabled={ends.start}
+                onClick={() => move(-1)}
+              >
+                <ChevronLeft size={18} strokeWidth={2.5} />
+              </button>
+              <button
+                type="button"
+                className="shelf-arrow"
+                aria-label={`More: ${title}`}
+                disabled={ends.end}
+                onClick={() => move(1)}
+              >
+                <ChevronRight size={18} strokeWidth={2.5} />
+              </button>
+            </span>
+          )}
+        </span>
       </div>
       <ul className="shelf-row" ref={list} onScroll={measure}>
         {children}
@@ -304,20 +635,22 @@ function Row({
 }
 
 /** One recommended title. Seen it asks whether they liked it; Not for me
- *  takes it away. */
-function PickCard({
+ *  and a thumbs-down ask why, then take it away. */
+export function PickCard({
   pick,
   owned,
   reason = false,
   onSay,
+  onOpen,
 }: {
   pick: Pick;
   owned: Set<string>;
   reason?: boolean;
-  onSay: (verdict: Verdict) => void;
+  onSay: (verdict: Verdict, reason: Reason) => void;
+  onOpen?: () => void;
 }) {
   const location = useLocation();
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"" | "liked" | "why-not" | "why-disliked">("");
   const here =
     pick.in_library || owned.has(`${pick.media_type}:${pick.tmdb_id}`);
   return (
@@ -327,7 +660,8 @@ function PickCard({
         data-nav
         to={`/title/${pick.media_type}/${pick.tmdb_id}`}
         state={{ from: location.pathname + location.search }}
-        title={reason ? undefined : pick.reason}
+        title={reason ? undefined : pick.feel || pick.reason}
+        onClick={onOpen}
       >
         <span className="cover-wrap">
           <Cover title={pick.title} src={pick.poster_url || undefined} />
@@ -344,7 +678,7 @@ function PickCard({
         <span className="meta num">{kindName(pick)}</span>
         {reason && <span className="pick-reason">{pick.reason}</span>}
       </Link>
-      {asking ? (
+      {asking === "liked" ? (
         <span className="pick-ask" role="group" aria-label={`Did you like ${pick.title}?`}>
           <span className="pick-ask-q">Liked it?</span>
           <button
@@ -352,7 +686,7 @@ function PickCard({
             className="pick-action"
             aria-label={`Liked ${pick.title}`}
             title="Liked it"
-            onClick={() => onSay("liked")}
+            onClick={() => onSay("liked", "")}
           >
             <ThumbsUp size={15} strokeWidth={2.5} />
           </button>
@@ -361,18 +695,32 @@ function PickCard({
             className="pick-action"
             aria-label={`Didn’t like ${pick.title}`}
             title="Didn’t like it"
-            onClick={() => onSay("disliked")}
+            onClick={() => setAsking("why-disliked")}
           >
             <ThumbsDown size={15} strokeWidth={2.5} />
           </button>
           <button
             type="button"
             className="pick-skip"
-            onClick={() => onSay("seen")}
+            onClick={() => onSay("seen", "")}
           >
             Skip
           </button>
         </span>
+      ) : asking === "why-disliked" ? (
+        <Why
+          title={pick.title}
+          question="Why not?"
+          skip={[]}
+          onAnswer={(why) => onSay("disliked", why)}
+        />
+      ) : asking === "why-not" ? (
+        <Why
+          title={pick.title}
+          question="Not for you because…"
+          skip={["slow"]}
+          onAnswer={(why) => onSay("dismiss", why)}
+        />
       ) : (
         <span className="pick-actions">
           <button
@@ -380,7 +728,7 @@ function PickCard({
             className="pick-action"
             aria-label={`Seen ${pick.title}`}
             title="Seen it"
-            onClick={() => setAsking(true)}
+            onClick={() => setAsking("liked")}
           >
             <Check size={15} strokeWidth={3} />
           </button>
@@ -389,7 +737,7 @@ function PickCard({
             className="pick-action"
             aria-label={`Not for me: ${pick.title}`}
             title="Not for me"
-            onClick={() => onSay("dismiss")}
+            onClick={() => setAsking("why-not")}
           >
             <X size={15} strokeWidth={3} />
           </button>
@@ -400,7 +748,8 @@ function PickCard({
 }
 
 /** On a title: did you like it? Two quiet thumbs beside the ⓘ; the one
- *  pressed is remembered for For you, and pressing it again forgets it. */
+ *  pressed is remembered for For you, and pressing it again forgets it.
+ *  A thumbs-down asks why, in a word. */
 export function Liked({
   mediaType,
   tmdbId,
@@ -411,20 +760,23 @@ export function Liked({
   title: string;
 }) {
   const [verdict, setVerdict] = useState<string>();
+  const [why, setWhy] = useState(false);
   useEffect(() => {
     api<{ verdict: string }>(`/recommendations/verdict/${mediaType}/${tmdbId}`)
       .then((answer) => setVerdict(answer.verdict))
       .catch(() => setVerdict(""));
   }, [mediaType, tmdbId]);
   if (verdict === undefined) return null;
-  function choose(next: "liked" | "disliked") {
+  function choose(next: "liked" | "disliked", reason: Reason = "") {
     const was = verdict;
-    const chosen = verdict === next ? "clear" : next;
+    const chosen = verdict === next && !reason ? "clear" : next;
     setVerdict(chosen === "clear" ? "" : chosen);
+    setWhy(chosen === "disliked" && !reason);
     post("/recommendations/feedback", {
       media_type: mediaType,
       tmdb_id: tmdbId,
       verdict: chosen,
+      reason,
     }).catch(() => setVerdict(was));
   }
   return (
@@ -455,6 +807,20 @@ export function Liked({
           fill={verdict === "disliked" ? "currentColor" : "none"}
         />
       </button>
+      {why && (
+        <span className="hero-why" role="group" aria-label={`Why not ${title}?`}>
+          {REASONS.map(([reason, label]) => (
+            <button
+              key={reason}
+              type="button"
+              className="why-chip"
+              onClick={() => choose("disliked", reason)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+      )}
     </>
   );
 }

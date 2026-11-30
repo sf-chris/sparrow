@@ -85,7 +85,17 @@ GENRE_NAMES = {v: k for k, v in MOVIE_GENRES.items()} | {16: "Animation", 35: "C
                                                        10764: "Reality", 37: "Western", 10759: "Action",
                                                        10765: "Science Fiction", 10768: "War", 10766: "Soap",
                                                        10767: "Talk", 10763: "News"}
-LOW_VALUE_TV = {10763, 10764, 10766, 10767}  # news, reality, soap, talk
+LOW_VALUE_TV = {10763, 10764, 10766, 10767}  # news, reality, soap, talk: left out unless they watch them
+LOW_VALUE_NAMES = {"News": 10763, "Reality": 10764, "Soap": 10766, "Talk": 10767}
+# Where a mood leads outside someone's genres: their feel, another genre.
+MOOD_GENRES = {
+    "light-hearted": ["Comedy", "Family"], "funny": ["Comedy"], "comforting": ["Comedy", "Romance"],
+    "uplifting": ["Comedy", "Music"], "dark": ["Thriller", "Crime", "Horror"], "gripping": ["Thriller", "Mystery"],
+    "unsettling": ["Horror", "Mystery"], "mind-bending": ["Science Fiction", "Mystery"], "epic": ["Fantasy", "Adventure", "War"],
+    "moving": ["Drama", "History"], "scary": ["Horror"], "romantic": ["Romance"], "demanding": ["Documentary", "History"],
+    "intimate": ["Drama"], "slow-burn": ["Drama", "Mystery"], "fast-paced": ["Action", "Adventure"],
+    "easy-going": ["Comedy", "Documentary"], "gentle": ["Family", "Documentary"],
+}
 # The world cinema shelf's languages (TMDB's "any of").
 WORLD = "ko|ja|fr|es|de|it|da|sv|no|zh|cn|pt|fa|hi|tr|pl"
 
@@ -267,14 +277,23 @@ class Catalog:
 # ─── Candidates ───────────────────────────────────────────────────────────
 
 
-def _listed(result: dict, kind: str) -> Optional[dict]:
+def allowed(taste: Optional[T.Taste]) -> frozenset:
+    """Series genres usually left out (reality, talk, soaps, news) that this
+    person watches, so theirs aren't."""
+    if not taste:
+        return frozenset()
+    genres = taste.facets.get("genres", {})
+    return frozenset(LOW_VALUE_NAMES[g] for g in LOW_VALUE_NAMES if genres.get(g, 0) >= 0.3)
+
+
+def _listed(result: dict, kind: str, allow: frozenset = frozenset()) -> Optional[dict]:
     """A list entry from the catalogue as a light candidate."""
     kind = result.get("media_type") or kind
     if kind not in ("movie", "tv") or result.get("adult") or not result.get("id"):
         return None
     released = result.get("release_date") or result.get("first_air_date") or ""
     genres = result.get("genre_ids") or []
-    if kind == "tv" and set(genres) & LOW_VALUE_TV:
+    if kind == "tv" and set(genres) & (LOW_VALUE_TV - allow):
         return None
     return {
         "key": key_of(kind, result["id"]),
@@ -368,9 +387,11 @@ async def discover_for(catalog: Catalog, q: "TH.Query", kinds: str, titles: dict
             for sort, votes in (("vote_average.desc", 150 if kind == "movie" else 40), ("popularity.desc", 40 if kind == "movie" else 15)):
                 jobs.append((kind, {**base, "sort_by": sort, "vote_count.gte": votes, "page": page}))
 
+    allow = allowed(taste)
+
     async def one(kind, params):
         data = await catalog.get(f"/discover/{kind}", "discover", **params)
-        return [e for e in (_listed(r, kind) for r in (data.get("results") or [])[:20]) if e]
+        return [e for e in (_listed(r, kind, allow) for r in (data.get("results") or [])[:20]) if e]
 
     found = await asyncio.gather(*(one(k, p) for k, p in jobs), return_exceptions=True)
     for part in found:
@@ -387,6 +408,7 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
     today = today or date.today()
     pool = Pool()
     want = {"movie", "tv"} if kinds == "both" else {kinds}
+    allow = allowed(taste)
     seeds = taste.seeds[:SEEDS]
     top = seeds[0][1] if seeds else 1.0
     jobs = []
@@ -395,7 +417,7 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
         kind, number = split_key(key)
         data = await catalog.get(f"/{kind}/{number}/recommendations", "recommendations", language="en-US", page=page)
         for rank, result in enumerate((data.get("results") or [])[:20], start=20 * (page - 1)):
-            pool.add(_listed(result, kind), weight / top * (1 - rank / 50), key, "similar")
+            pool.add(_listed(result, kind, allow), weight / top * (1 - rank / 50), key, "similar")
 
     jobs += [similar(k, w) for k, w in seeds]
     # A second page for the favourites: their More like shelves need room
@@ -416,7 +438,7 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
                                                           else (c.get("episode_count") or 0) >= 6)]
         for c in sorted(directed + starred, key=lambda c: -(c.get("vote_count") or 0))[:25]:
             if (c.get("vote_count") or 0) >= (80 if c.get("media_type") == "movie" else 30):
-                pool.add(_listed(c, c.get("media_type", "movie")), 0.35 * strength, "", f"person:{name}")
+                pool.add(_listed(c, c.get("media_type", "movie"), allow), 0.35 * strength, "", f"person:{name}")
 
     jobs += [person(p, s) for p, s in people]
 
@@ -436,12 +458,12 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
         data = await catalog.get(f"/discover/{kind}", "discover", **{
             "include_adult": "false", "language": "en-US", "page": 1, **params})
         for result in (data.get("results") or [])[:20]:
-            pool.add(_listed(result, kind), support, "", source)
+            pool.add(_listed(result, kind, allow), support, "", source)
 
     async def trending(kind):
         data = await catalog.get(f"/trending/{kind}/week", "trending", language="en-US")
         for result in (data.get("results") or [])[:20]:
-            pool.add(_listed(result, kind), 0.0, "", "popular")
+            pool.add(_listed(result, kind, allow), 0.0, "", "popular")
 
     for kind in want:
         share = taste.kinds.get(kind, 0.0)
@@ -494,6 +516,15 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
             jobs.append(discover(kind, {"with_genres": ",".join(dict.fromkeys([genre_ids[0], *need])),
                                         "with_original_language": WORLD, "sort_by": "vote_average.desc",
                                         "vote_count.gte": max(40, votes // 2), **skip}, "world", 0.04))
+        # Their mood in a genre they don't watch: the same feel, new ground.
+        main = set(list(taste.facets.get("genres", {}))[:2])
+        for word in P.tone_words(taste)[:2]:
+            other = next((g for g in MOOD_GENRES.get(word, []) if g not in main and g in table), "")
+            if other:
+                jobs.append(discover(kind, {"with_genres": str(table[other]), "sort_by": "vote_average.desc",
+                                            "vote_count.gte": votes, f"{date_field}.lte": today.isoformat(),
+                                            **({"without_genres": ",".join(never)} if never else {})},
+                                     "tone", 0.04))
         # What everyone's watching this week.
         jobs.append(trending(kind))
 
@@ -1087,23 +1118,37 @@ class Recommendations:
 
     async def build_themes(self, user: dict, work: dict):
         """A theme page behind every row on the page that has a theme: made
-        now, read instantly later. Pages of an older set are dropped."""
+        now, read instantly later. The catalogue is asked for every theme
+        first, then one round of profiles covers all their new titles (full
+        batches), then the pages are split into rows. Pages of an older set
+        are dropped."""
         if work.get("cold"):
             return
         data = self.row(user["id"])
         shelves = {sh.id: sh for sh in [*work.get("shelves", []), *work.get("rows", {}).values(),
                                         *work.get("fixed", [])]}
-        ready = []
+        wanted = []
         for row in data.get("shelves", []):
             shelf = shelves.get(row["id"])
             q = TH.theme_query(shelf, work["titles"], work["taste"]) if shelf else None
-            if q is None:
+            if q is not None:
+                wanted.append((shelf, row["title"], q))
+        gathered = await asyncio.gather(*(self.theme_titles(work, q) for _, _, q in wanted), return_exceptions=True)
+        facts: dict[str, T.Title] = {}
+        for found in gathered:
+            if isinstance(found, dict):
+                facts.update(found)
+        cataloguer = self.cataloguer()
+        if cataloguer and facts:
+            await cataloguer.ensure(facts, limit=THEME_NEW * max(1, len(wanted)))
+        profiles = self.profiles.get(facts)
+        awards = {**work["awards"], **self.profiles.awards(facts)}
+        ready = []
+        for (shelf, name, q), found in zip(wanted, gathered):
+            if not isinstance(found, dict):
+                log.info("Theme page %s skipped: %s", shelf.id, found)
                 continue
-            try:
-                page = await self.theme_page(work, shelf, row["title"], q)
-            except ToolError as exc:
-                log.info("Theme page %s skipped: %s", row["id"], exc)
-                continue
+            page = self.theme_page(work, shelf, name, q, found, profiles, awards)
             if not page:
                 continue
             with self.accounts.connect() as db:
@@ -1114,12 +1159,11 @@ class Recommendations:
             db.execute(f"DELETE FROM recommendation_themes WHERE user_id=? AND theme_id NOT IN ({','.join('?' * len(ready))})",
                        (user["id"], *ready))
 
-    async def theme_page(self, work: dict, shelf: S.Shelf, name: str, q: "TH.Query") -> Optional[dict]:
-        """One theme page: the run's matching titles plus more of the
-        catalogue for the theme, profiled, scored against this person and
-        split into rows."""
-        taste, now, kinds = work["taste"], work["now"], work["kinds"]
-        today = date.fromtimestamp(now)
+    async def theme_titles(self, work: dict, q: "TH.Query") -> dict[str, T.Title]:
+        """More of the catalogue for a theme than the run found: its
+        description searched, a favourite's more-like-this, a person's work."""
+        kinds, taste = work["kinds"], work["taste"]
+        today = date.fromtimestamp(work["now"])
         listed: list[dict] = []
         listed += await discover_for(self.catalog, q, kinds, work["titles"], taste, today, pages=2)
         if q.like:
@@ -1127,7 +1171,7 @@ class Recommendations:
             for page in (1, 2, 3):
                 data = await self.catalog.get(f"/{kind}/{number}/recommendations", "recommendations",
                                               language="en-US", page=page)
-                listed += [e for e in (_listed(r, kind) for r in (data.get("results") or [])[:20]) if e]
+                listed += [e for e in (_listed(r, kind, allowed(taste)) for r in (data.get("results") or [])[:20]) if e]
         for person in q.people:
             ids = {}
             for t in work["titles"].values():
@@ -1144,13 +1188,13 @@ class Recommendations:
                     or not released_by(e["released"], today) or e["votes"] < T.MIN_VOTES[kind]:
                 continue
             fresh.append(e["key"])
-        fresh = list(dict.fromkeys(fresh))[:THEME_NEW]
-        facts = await self.catalog.titles(fresh)
-        cataloguer = self.cataloguer()
-        if cataloguer and facts:
-            await cataloguer.ensure(facts, limit=THEME_NEW)
-        profiles = self.profiles.get(facts)
-        awards = {**work["awards"], **self.profiles.awards(facts)}
+        return await self.catalog.titles(list(dict.fromkeys(fresh))[:THEME_NEW])
+
+    def theme_page(self, work: dict, shelf: S.Shelf, name: str, q: "TH.Query", facts: dict, profiles: dict,
+                   awards: dict) -> Optional[dict]:
+        """One theme page: the run's matching titles plus the theme's own
+        catalogue titles, scored against this person and split into rows."""
+        taste, now, kinds = work["taste"], work["now"], work["kinds"]
         ways = S.habits(taste, work["titles"])
         scored = list(work["suitable"])
         for key, t in facts.items():
@@ -1159,13 +1203,16 @@ class Recommendations:
             s = T.score(t, taste, 0.0, [], now, key in work["library"], profile=profiles.get(key))
             if t.collection_id and t.collection_id in taste.watched_series:
                 s.follows = t.collection
-            if S.suitable(s, taste, ways):
-                scored.append(s)
+            if not S.suitable(s, taste, ways):
+                continue
+            if not ways.foreign_series and not q.language and t.media_type == "tv" and t.language not in ("en", ""):
+                continue  # series in other languages only for people who watch them
+            scored.append(s)
         by_key = {s.key: s for s in scored}
         like = by_key.get(q.like) or (T.Scored(work["titles"][q.like], 0, {}, [], {}, profile=work["profiles"].get(q.like))
                                       if q.like in work["titles"] else None)
         found = [s for s in scored if TH.matches(s, q, awards, like)]
-        rows = TH.page_rows(found, q, taste, awards, kinds, today)
+        rows = TH.page_rows(found, q, taste, awards, kinds, date.fromtimestamp(now))
         if not rows:
             return None
         return {

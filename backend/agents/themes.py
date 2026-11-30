@@ -492,7 +492,11 @@ def page_rows(pool: list[T.Scored], q: Query, taste: T.Taste, awards: dict, kind
     ideas.append(("twisty", "Mind-bending", [s for s in profiled if s.profile.dials["twisty"] >= 4]))
     ideas.append(("feel-good", "Feel-good", [s for s in profiled if s.profile.dials["comfort"] >= 4]))
     ideas.append(("awards", "Award winners", [s for s in rest if awards.get(s.key, {}).get("wins")]))
-    ideas.append(("acclaimed", "Acclaimed", [s for s in rest if S.bayes(s.title) >= 7.6]))
+    # Acclaimed: the theme's best rated fifth, and well rated by any measure
+    # (series rate higher than films, so the bar is the theme's own).
+    rated = sorted((S.bayes(s.title) for s in rest), reverse=True)
+    bar = rated[len(rated) // 5] if len(rated) >= 10 else 9.9
+    ideas.append(("acclaimed", "Acclaimed", [s for s in rest if S.bayes(s.title) >= max(bar, 7.6 if s.title.media_type == "movie" else 8.1)]))
     ideas.append(("true", "True stories", [s for s in profiled if "true_story" in s.profile.flags]))
     ideas.append(("classics", "Classics", [s for s in rest if s.title.year.isdigit() and int(s.title.year) <= 1990]))
     ideas.append(("new", "Recent", [s for s in rest if s.title.year.isdigit() and int(s.title.year) >= today.year - 2]))

@@ -25,7 +25,16 @@ The judge rates the top picks one by one, then (in a second call) the shelves
 under them: each shelf's fit and whether its titles belong under its name,
 the titles on it that are wrong for the person, and whether the shelves
 together reach past more of the same (breadth) and would show them good
-things they haven't found (discovery).
+things they haven't found (discovery). A third call rates the first theme
+page the same way, its rows as shelves.
+
+Every variant runs with title profiles: the Cataloguer writes them with the
+real cheap model into the shared catalogue store beside --out, so a title
+is profiled once across personas and runs. Each persona's ``expect`` block
+is checked by code (moods, mix, languages, countries, genres, era, ratings,
+row names, a row past their usual, theme pages), with checks every run must
+pass: nothing they know is offered, each title once on the page, the page
+and a theme page read in under 100 ms.
 """
 
 from __future__ import annotations
@@ -35,6 +44,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import statistics
 import sys
 import tempfile
@@ -46,7 +56,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.agents import shelves as S  # noqa: E402
 from backend.agents import taste as T  # noqa: E402
+from backend.agents import title_profiles as P  # noqa: E402
 from backend.agents.recommendations import Catalog, Recommendations, key_of  # noqa: E402
 
 PERSONAS = Path(__file__).with_name("recommend-personas.json")
@@ -166,7 +178,9 @@ async def run_one(persona: dict, variant: str, catalog: Catalog, tmdb: str, zai:
     with tempfile.TemporaryDirectory() as temp:
         storage = Storage(temp)
         await storage.load_all()
-        await storage.save_config(SparrowConfig(glm_api_key=zai if model else "", tmdb_api_key=tmdb))
+        # The key is set for every variant: the Cataloguer profiles titles
+        # for the code-only variant too; only agent variants wake the agent.
+        await storage.save_config(SparrowConfig(glm_api_key=zai, tmdb_api_key=tmdb))
         service = AgentService(storage, temp, AsyncMock())
         service.emit = AsyncMock()
         app = FastAPI()
@@ -175,9 +189,24 @@ async def run_one(persona: dict, variant: str, catalog: Catalog, tmdb: str, zai:
         recs = Recommendations(accounts, storage, lambda: service, catalog)
         recs.signals = lambda u, now=None: list(signals)
         recs.household = lambda u: {}
+        recs._cataloguer = P.Cataloguer(recs.profiles, None, concurrency=8)
         began, requests = time.time(), catalog.requests
         data = await recs.generate(user["id"], use_agent=bool(model))
         seconds = time.time() - began
+        # What the person's browser would wait for: reading the page and a theme page.
+        start = time.perf_counter()
+        recs.view(user)
+        view_ms = (time.perf_counter() - start) * 1000
+        themes = []
+        theme_ms = 0.0
+        for theme_id in recs.themes_ready(user["id"]):
+            start = time.perf_counter()
+            page = recs.theme(user["id"], theme_id)
+            theme_ms = max(theme_ms, (time.perf_counter() - start) * 1000)
+            themes.append({"id": theme_id, "title": page["title"], "about": page["about"],
+                           "rows": [{"id": r["id"], "title": r["title"], "kind": "theme",
+                                     "titles": r["titles"]} for r in page["rows"]]})
+        cataloguer = recs._cataloguer
         sessions = [s for s in service.store.get_sessions() if s.agent.value == "recommender"]
         cost = sum(s.spend.dollars for s in sessions)
         calls = sum(len(s.spend.entries) if s.spend.entries else s.spend.turns for s in sessions)
@@ -193,10 +222,15 @@ async def run_one(persona: dict, variant: str, catalog: Catalog, tmdb: str, zai:
                     errors += [str(b.get("content"))[:200] for b in m["content"]
                                if b.get("type") == "tool_result" and b.get("is_error")]
         ended = [s.close_reason or s.wake_reason for s in sessions]
+        stored = recs.row(user["id"])
     return {
         "persona": persona["id"], "variant": variant, "model": model, "source": data.get("source", ""),
         "persona_text": data.get("persona", ""), "facts": data.get("facts", {}),
         "picks": data.get("picks", []), "shelves": data.get("shelves", []),
+        "tone": data.get("tone", []), "interests": stored.get("interests", []), "context": data.get("context", {}),
+        "themes": themes, "view_ms": round(view_ms, 1), "theme_ms": round(theme_ms, 1),
+        "profiles_written": cataloguer.written, "profile_cost": round(cataloguer.dollars, 5),
+        "exclude": sorted({key_of(s.media_type, s.tmdb_id) for s in signals}),
         "seconds": round(seconds, 1), "cost": round(cost, 5),
         "model_calls": calls, "tools": tools, "tool_errors": errors,
         "catalogue_requests": catalog.requests - requests, "message": data.get("message", ""),
@@ -265,14 +299,28 @@ def _history(persona: dict) -> str:
                      for kind, name, year, what, count, _ in persona["history"])
 
 
-async def judge_shelves(result: dict, persona: dict, catalog: Catalog, zai: str, model: str) -> dict:
+async def judge_theme(result: dict, persona: dict, catalog: Catalog, zai: str, model: str) -> dict:
+    """The first theme page, its rows judged as shelves under its top picks."""
+    theme = result["themes"][0]
+    top, rows = theme["rows"][0], theme["rows"][1:]
+    pseudo = {"picks": [{"title": c["title"]} for c in top["titles"]], "shelves": rows}
+    context = (f"These rows are a theme page the viewer opened from a row called \"{theme['title']}\" "
+               f"({theme['about']}): their top picks for it, then rows grouping more of it. Judge each row for this "
+               f"viewer and for whether its titles belong under its name and the theme.\n\n")
+    answer = await judge_shelves(pseudo, persona, catalog, zai, model, context=context)
+    answer["theme"] = theme["title"]
+    return answer
+
+
+async def judge_shelves(result: dict, persona: dict, catalog: Catalog, zai: str, model: str,
+                        context: str = "") -> dict:
     from backend.agents import glm_loop
 
     shelves = result["shelves"]
     lines = []
     for n, shelf in enumerate(shelves, 1):
         lines.append(f"{n}. \"{shelf['title']}\": " + "; ".join(_about(catalog, c) for c in shelf["titles"]))
-    prompt = (f"Today is {time.strftime('%d %B %Y')}. Titles dated up to today are released.\n\n"
+    prompt = (f"Today is {time.strftime('%d %B %Y')}. Titles dated up to today are released.\n\n{context}"
               f"Viewer: {persona['description']}\n\nHistory:\n{_history(persona)}\n\n"
               f"Top picks above the shelves: {'; '.join(p['title'] for p in result['picks'])}\n\n"
               f"Shelves:\n" + "\n".join(lines))
@@ -311,6 +359,77 @@ async def judge_shelves(result: dict, persona: dict, catalog: Catalog, zai: str,
         "broad_fit": round(statistics.mean(broad), 2) if broad else None,
         "judge_usage": usage,
     }
+
+
+BROAD_KINDS = S.BROAD | {"gems"}
+
+
+def check(result: dict, persona: dict, catalog: Catalog) -> list[dict]:
+    """The persona's expect block, and what every run must do, read by code."""
+    out = []
+
+    def rule(name, passed, detail=""):
+        out.append({"rule": name, "passed": bool(passed), "detail": detail})
+
+    picks = result["picks"]
+    titles = {p["key"]: catalog.cached_title(p["key"]) for p in picks}
+    shelf_titles = [c for s in result.get("shelves", []) for c in s["titles"]]
+    for c in shelf_titles:
+        titles.setdefault(c["key"], catalog.cached_title(c["key"]))
+    page = [p["key"] for p in picks] + [c["key"] for c in shelf_titles]
+    n = max(1, len(picks))
+
+    def share(test, cards=picks):
+        cards = [c for c in cards if titles.get(c["key"])]
+        return sum(1 for c in cards if test(titles[c["key"]])) / max(1, len(cards))
+
+    rule("picks", len(picks) >= 10, f"{len(picks)} picks")
+    rule("nothing they know", not set(page) & set(result.get("exclude", [])))
+    rule("each title once", len(page) == len(set(page)))
+    rule("page reads fast", result.get("view_ms", 999) < 100, f"{result.get('view_ms')} ms")
+    if result.get("themes"):
+        rule("theme page reads fast", result.get("theme_ms", 999) < 100, f"{result.get('theme_ms')} ms")
+    expect = persona.get("expect") or {}
+    if persona["id"] != "new-user":
+        rule("a row past their usual", any(s["kind"] in BROAD_KINDS for s in result.get("shelves", [])),
+             ", ".join(s["kind"] for s in result.get("shelves", [])))
+        rule("theme pages", len(result.get("themes", [])) >= 2, f"{len(result.get('themes', []))} pages")
+    tone = result.get("tone", [])
+    if "moods_any" in expect:
+        rule("moods", set(tone) & set(expect["moods_any"]), f"{tone} vs {expect['moods_any']}")
+    if "moods_none" in expect:
+        rule("not these moods", not set(tone) & set(expect["moods_none"]), f"{tone}")
+    if "series_share_min" in expect:
+        got = sum(p["media_type"] == "tv" for p in picks) / n
+        rule("series share", got >= expect["series_share_min"], f"{got:.0%}")
+    if "films_share_min" in expect:
+        got = sum(p["media_type"] == "movie" for p in picks) / n
+        rule("film share", got >= expect["films_share_min"], f"{got:.0%}")
+    for code, least in (expect.get("language_share") or {}).items():
+        got = share(lambda t: t.language not in ("en", "") if code == "other" else t.language == code)
+        rule(f"language {code}", got >= least, f"{got:.0%}")
+    for code, least in (expect.get("country_share") or {}).items():
+        got = share(lambda t: code in t.countries)
+        rule(f"country {code}", got >= least, f"{got:.0%}")
+    for genre, least in (expect.get("genre_share") or {}).items():
+        got = share(lambda t: genre in t.genres)
+        rule(f"genre {genre}", got >= least, f"{got:.0%}")
+    if "median_year_max" in expect:
+        years = sorted(int(p["year"]) for p in picks if str(p.get("year", "")).isdigit())
+        middle = years[len(years) // 2] if years else 9999
+        rule("era", middle <= expect["median_year_max"], f"median {middle}")
+    if "mature_share_max" in expect:
+        got = share(lambda t: t.certification in ("R", "NC-17", "TV-MA"))
+        rule("adult-rated share", got <= expect["mature_share_max"], f"{got:.0%}")
+    if "no_certs" in expect:
+        bad = [titles[k].title for k in page if titles.get(k) and titles[k].certification in expect["no_certs"]]
+        rule("age ratings", not bad, ", ".join(bad[:4]))
+    if "row_words_any" in expect:
+        names = [s["title"] for s in result.get("shelves", [])]
+        rule("row names", any(re.search(expect["row_words_any"], name, re.I) for name in names), "; ".join(names))
+    if result.get("model") and persona["id"] != "new-user":
+        rule("next interests", len(result.get("interests", [])) >= 2, f"{len(result.get('interests', []))}")
+    return out
 
 
 def report(results: list[dict], personas: dict) -> str:
@@ -352,6 +471,31 @@ def report(results: list[dict], personas: dict) -> str:
                 f"{statistics.mean(r['shelf_judge']['share_misfit'] for r in rows):.0%} | {broad_text} | "
                 f"{statistics.mean(r['shelf_judge']['breadth'] for r in rows):.2f} | "
                 f"{statistics.mean(r['shelf_judge']['discovery'] for r in rows):.2f} |")
+    checked = [r for r in results if r.get("checks")]
+    if checked:
+        out += ["", "Checks: each persona's expect block and the rules every run must pass, read by code.", "",
+                "| Variant | Checks passed | Runs passing all | Set cost | Profiles cost | Profiles written | Seconds | "
+                "Page read | Theme read | Theme fit | Theme misfits |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for v in variants:
+            rows = [r for r in checked if r["variant"] == v]
+            if not rows:
+                continue
+            total = sum(len(r["checks"]) for r in rows)
+            passed = sum(c["passed"] for r in rows for c in r["checks"])
+            whole = sum(all(c["passed"] for c in r["checks"]) for r in rows)
+            themed = [r["theme_judge"] for r in rows if r.get("theme_judge")]
+            out.append(
+                f"| {v} | {passed}/{total} ({passed / max(1, total):.0%}) | {whole}/{len(rows)} | "
+                f"${statistics.mean(r['cost'] for r in rows):.4f} | ${statistics.mean(r.get('profile_cost', 0) for r in rows):.4f} | "
+                f"{statistics.mean(r.get('profiles_written', 0) for r in rows):.0f} | "
+                f"{statistics.mean(r['seconds'] for r in rows):.0f} | "
+                f"{max(r.get('view_ms', 0) for r in rows):.0f} ms | {max(r.get('theme_ms', 0) for r in rows):.0f} ms | "
+                + (f"{statistics.mean(t['mean_fit'] for t in themed):.2f} | {statistics.mean(t['share_misfit'] for t in themed):.0%} |"
+                   if themed else "– | – |"))
+        failures = [(r["persona"], r["variant"], c) for r in checked for c in r["checks"] if not c["passed"]]
+        if failures:
+            out += ["", "Checks that failed:", ""]
+            out += [f"- {pid} ({v}): {c['rule']}: {c['detail']}" for pid, v, c in failures]
     for pid, persona in personas.items():
         out += ["", f"## {persona['name']}", "", persona["description"], ""]
         for r in results:
@@ -363,6 +507,10 @@ def report(results: list[dict], personas: dict) -> str:
                        f"novelty {j.get('novelty', '–')}, ${r['cost']:.4f}, {r['seconds']}s")
             if r["persona_text"]:
                 out.append(f"> {r['persona_text']}")
+            if r.get("tone"):
+                out.append(f"Moods: {', '.join(r['tone'])}")
+            if r.get("interests"):
+                out.append("Next interests: " + "; ".join(f"{i['name']} ({i.get('why', '')})" for i in r["interests"]))
             fits = {p["id"]: p for p in j.get("picks", [])}
             for p in r["picks"]:
                 rating = fits.get(p["key"], {})
@@ -382,6 +530,19 @@ def report(results: list[dict], personas: dict) -> str:
                 out.append("  " + "; ".join(c["title"] for c in shelf["titles"]))
             if sj.get("summary"):
                 out.append(f"\n_Shelves judge:_ breadth {sj.get('breadth')}, discovery {sj.get('discovery')}. {sj['summary']}")
+            tj = r.get("theme_judge") or {}
+            if r.get("themes"):
+                theme = r["themes"][0]
+                rated = {row["id"]: row for row in tj.get("shelves", [])}
+                out.append(f"\n**Theme page: {theme['title']}** ({theme['about']}) · fit {tj.get('mean_fit', '?')}")
+                for row in theme["rows"]:
+                    judged = rated.get(row["id"], {})
+                    out.append(f"- {row['title']} · fit {judged.get('fit', '?')}"
+                               + (f" · misfits: {', '.join(judged['misfits'])}" if judged.get("misfits") else "")
+                               + ": " + "; ".join(c["title"] for c in row["titles"][:8]))
+                if tj.get("summary"):
+                    out.append(f"\n_Theme judge:_ {tj['summary']}")
+                out.append(f"Other theme pages: {', '.join(t['title'] for t in r['themes'][1:])}")
             if r["tool_errors"]:
                 out.append(f"\n_Tool refusals:_ {len(r['tool_errors'])}")
             out.append("")
@@ -448,9 +609,13 @@ async def main():
             try:
                 r = await run_one(personas[pid], variant, catalog, tmdb, zai, signals[pid])
             except Exception as exc:  # a broken run is a result, not a crash
+                import traceback
                 r = {"persona": pid, "variant": variant, "error": f"{type(exc).__name__}: {exc}", "picks": [],
+                     "traceback": traceback.format_exc()[-1500:],
                      "persona_text": "", "cost": 0, "seconds": 0, "source": "", "tool_errors": []}
-            spent += r["cost"]
+            spent += r["cost"] + r.get("profile_cost", 0)
+            if r["picks"]:
+                r["checks"] = check(r, personas[pid], catalog)
             if r["picks"] and zai and not args.no_judge:
                 try:
                     r["judge"] = await judge(r, personas[pid], catalog, zai, args.judge)
@@ -461,22 +626,31 @@ async def main():
                         r["shelf_judge"] = await judge_shelves(r, personas[pid], catalog, zai, args.judge)
                     except Exception as exc:
                         r["shelf_judge_error"] = f"{type(exc).__name__}: {exc}"
+                if r.get("themes") and len(r["themes"][0]["rows"]) > 1:
+                    try:
+                        r["theme_judge"] = await judge_theme(r, personas[pid], catalog, zai, args.judge)
+                    except Exception as exc:
+                        r["theme_judge_error"] = f"{type(exc).__name__}: {exc}"
             results.append(r)
             j = r.get("judge", {})
             sj = r.get("shelf_judge", {})
+            failed = [c["rule"] for c in r.get("checks", []) if not c["passed"]]
             print(f"{pid:16} {variant:8} {r.get('source', ''):7} picks={len(r['picks']):2} "
                   f"fit={j.get('mean_fit', '-')} shelves={len(r.get('shelves', []))} shelf_fit={sj.get('mean_fit', '-')} "
-                  f"breadth={sj.get('breadth', '-')} ${r['cost']:.4f} {r['seconds']}s {r.get('error', '')} "
-                  f"{r.get('ended', '')}", flush=True)
+                  f"breadth={sj.get('breadth', '-')} theme_fit={r.get('theme_judge', {}).get('mean_fit', '-')} "
+                  f"${r['cost']:.4f}+${r.get('profile_cost', 0):.4f} profiles={r.get('profiles_written', 0)} "
+                  f"{r['seconds']}s failed={failed} {r.get('error', '')} {r.get('ended', '')}", flush=True)
 
     # Variants run one after another per persona so model calls stay modest.
     for variant in variants:
         model, effort = variant_profile(variant)
+        # Profiles for every persona in a run, beyond one household's daily allowance.
+        overrides = {"cataloguer": {"max_dollars": 5.0}}
         if model:
             # The reservation is three worst-case calls; the flagship needs more room.
             room = 0.2 if "flash" in model else 0.5
-            os.environ["SPARROW_PROFILES"] = json.dumps({"recommender": {"model": model, "effort": effort,
-                                                                         "max_dollars": room}})
+            overrides["recommender"] = {"model": model, "effort": effort, "max_dollars": room}
+        os.environ["SPARROW_PROFILES"] = json.dumps(overrides)
         await asyncio.gather(*(one(pid, variant) for pid in personas))
         os.environ.pop("SPARROW_PROFILES", None)
     order = {v: i for i, v in enumerate(variants)}

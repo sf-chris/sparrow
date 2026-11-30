@@ -24,6 +24,7 @@ import Logs from "./product/Logs";
 import Storage from "./product/Storage";
 import { Defaults, People, ServerSettings } from "./product/Administration";
 import Discover from "./product/Discover";
+import ThemePage from "./product/ThemePage";
 import Watch from "./product/Watch";
 import Onboarding from "./product/Onboarding";
 import "./product/product.css";
@@ -202,6 +203,7 @@ export default function App() {
               <Route path="/items/:itemId" element={<Title user={user} />} />
               <Route path="/request/:jobId" element={<RequestDetail />} />
               <Route path="/discover" element={<Discover />} />
+              <Route path="/for-you/:themeId" element={<ThemePage />} />
               <Route
                 path="/settings"
                 element={<Preferences user={user} onChanged={auth.refresh} />}

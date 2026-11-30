@@ -203,6 +203,7 @@ def pick_details(identity):
         "credits": {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}], "crew": people},
         "aggregate_credits": {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}]},
         "created_by": people if kind == "tv" else [],
+        "runtime": 95 if identity % 2 else 125, "episode_run_time": [28], "number_of_seasons": 2,
     }
 
 
@@ -232,6 +233,31 @@ async def fixture_catalogue(path, params):
 
 
 m.recommendations.catalog.fetch = fixture_catalogue
+
+
+# Title profiles without a model: the Cataloguer's batches answered from the
+# fixture's genres and themes, so moods, mood rows and theme pages run.
+from backend.agents import taste as T  # noqa: E402
+from backend.agents import title_profiles as P  # noqa: E402
+
+
+async def fixture_profiles(system, prompt, schema):
+    rows = []
+    for line in prompt.splitlines()[1:]:
+        key = line.split(" | ")[0]
+        kind, number = key.split(":")
+        name, _, genres, themes = PICKS.get(int(number), ("", kind, ["Drama", "Mystery"], ["lighthouse", "island"]))
+        guess = P.estimate(T.Title(kind, int(number), name, genres=genres, keywords=themes))
+        dials = [round(guess.dials[n]) for n in P.NAMES]
+        dials[0] = 2 + int(number) % 4  # how dark varies, for the theme page's slider
+        rows.append({"id": key, "d": dials, "vibe": ["quiet"], "subjects": themes, "setting": [],
+                     "best_for": "a quiet evening", "feel": f"{name or 'This one'} feels like the sea at night.",
+                     "known": True})
+    return {"titles": rows}, {"input_tokens": 100, "output_tokens": 50}
+
+
+m.recommendations.cataloguer = lambda: P.Cataloguer(m.recommendations.profiles, fixture_profiles, "fixture",
+                                                    allowance=1.0)
 m.meta_svc.tmdb_quick_suggest = suggest
 # Find searches the title index; the fixture's titles are the whole catalogue,
 # with their covers served locally and no live catalogue search.

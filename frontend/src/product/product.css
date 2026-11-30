@@ -5282,3 +5282,281 @@ button.link:hover {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
 }
+
+/* For you: taste in a few words, and the panel to say it in your own. */
+.for-you-taste {
+  max-width: 62ch;
+}
+.taste-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.6rem;
+  padding: 0.1rem 0.15rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-meta);
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+}
+.tone-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+.tone-words span {
+  padding: 0.15rem 0.55rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-weight: 650;
+}
+.taste-panel {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 44rem;
+  margin-top: 1rem;
+  padding: 1rem 1.1rem 1.1rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--radius);
+}
+.taste-field {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.6rem;
+}
+.taste-field label,
+.taste-people legend {
+  padding-top: 0.45rem;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.taste-field :is(textarea, input) {
+  width: 100%;
+  min-height: var(--control);
+  padding: 0.45rem 0.7rem;
+  border: 1.5px solid var(--rule);
+  border-radius: calc(var(--radius) * 0.75);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.taste-field .btn {
+  min-height: var(--control);
+  padding: 0 1rem;
+  font-size: var(--t-small);
+}
+.taste-shelves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-left: 9.1rem;
+}
+.taste-shelves li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.65rem;
+  border-radius: var(--pill);
+  background: var(--paper-sink);
+  font-size: var(--t-small);
+}
+.taste-shelves button {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}
+.taste-shelves button:hover {
+  background: color-mix(in oklch, currentColor 14%, transparent);
+}
+.taste-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.taste-people legend {
+  float: left;
+  width: 8.5rem;
+  padding-top: 0;
+}
+.taste-people label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--t-small);
+}
+@media (max-width: 640px) {
+  .taste-field {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .taste-field label {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+  .taste-shelves {
+    margin-left: 0;
+  }
+  .taste-people legend {
+    float: none;
+    width: 100%;
+  }
+}
+/* Why not? Chips over the cover, and beside a title's thumbs. */
+.why-chip {
+  padding: 0.25rem 0.55rem;
+  border: 0;
+  border-radius: var(--pill);
+  background: oklch(100% 0 0 / 0.16);
+  color: inherit;
+  font: inherit;
+  font-size: var(--t-meta);
+  font-weight: 650;
+}
+.why-chip:hover,
+.why-chip:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.pick-ask.why {
+  gap: 0.3rem;
+}
+.rate.pick .pick-ask {
+  top: 0.4rem;
+}
+.hero-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.4rem;
+}
+/* A shelf with a theme page: its name and See all lead there. */
+.shelf-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  color: inherit;
+  text-decoration: none;
+}
+.shelf-link svg {
+  opacity: 0;
+  transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
+}
+.shelf-link:hover svg,
+.shelf-link:focus-visible svg {
+  opacity: 1;
+  transform: translateX(2px);
+}
+.shelf-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.6rem;
+}
+.shelf-all {
+  color: var(--ink);
+  font-size: var(--t-meta);
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+}
+
+/* A theme page: everything behind one row, your top picks first, and two
+   sliders that lean it darker or lighter, easier or more demanding. */
+.theme-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-bottom: 0.9rem;
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-weight: 750;
+  text-decoration: none;
+}
+.theme-back:hover {
+  color: var(--ink);
+}
+.theme-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.8rem 2rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 2px solid var(--ink);
+}
+.theme-head h1 {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4.2vw, 3.4rem);
+  font-weight: 850;
+  font-stretch: 78%;
+  line-height: 0.98;
+  text-transform: var(--case-display);
+  text-wrap: balance;
+}
+.theme-about {
+  max-width: 62ch;
+  margin-top: 0.7rem;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.theme-sliders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.4rem;
+}
+.theme-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--t-meta);
+  font-weight: 650;
+}
+.theme-slider-end {
+  min-width: 4.6rem;
+  color: var(--ink-2);
+}
+.theme-slider-end:first-of-type {
+  text-align: right;
+}
+.theme-slider input {
+  width: 7.5rem;
+  accent-color: var(--accent);
+}
+.theme-top .for-you-picks {
+  padding-top: 1.4rem;
+}
+@media (max-width: 640px) {
+  .theme-sliders {
+    width: 100%;
+  }
+  .theme-slider {
+    flex: 1 1 100%;
+  }
+  .theme-slider input {
+    flex: 1;
+    width: auto;
+  }
+  .theme-slider-end {
+    min-width: 0;
+  }
+}
