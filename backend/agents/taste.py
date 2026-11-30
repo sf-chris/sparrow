@@ -711,12 +711,12 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
     series, directors = set(), Counter()
     want_new = max(1, round(size * new_share)) if any(s.lane == "new" for s in pool[: size * 3]) else 0
     # With little to go on (a download or two), one reading of it mustn't
-    # fill the set: more variety, and at most half in their main genre.
-    main = ""
+    # fill the set: more variety, and at most half in either of its genres.
+    main: list = []  # at most half in either of their main genres
     minority = ""  # and about a quarter the other kind: one series watched isn't a rule against films
     if taste and taste.confidence == "low":
         variety = max(variety, 0.45)
-        main = next(iter(taste.facets.get("genres", {})), "")
+        main = list(taste.facets.get("genres", {}))[:2]
         if kinds == "both" and taste.kinds:
             minority = min(("movie", "tv"), key=lambda k: taste.kinds.get(k, 0.0))
     # How many of each kind, from what they watch (a little room either way).
@@ -765,8 +765,8 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
                 continue
             if need_other and t.media_type != minority:
                 continue
-            if main and main in t.genres and sum(1 for c in chosen if main in c.title.genres) + 1 > \
-                    max(1, math.ceil((len(chosen) + 1) * 0.5)):
+            if any(g in t.genres and sum(1 for c in chosen if g in c.title.genres) + 1 >
+                   max(1, math.ceil((len(chosen) + 1) * 0.5)) for g in main):
                 continue
             penalty = max((likeness(t, c.title) for c in chosen), default=0.0)
             value = (1 - variety) * s.score - variety * penalty * 0.6
@@ -784,7 +784,7 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
                 minority = ""  # none of the other kind left
                 continue
             if main:
-                main = ""  # too few outside it: fill the rest
+                main = []  # too few outside them: fill the rest
                 continue
             if any(c < 1 for c in caps.values()):
                 caps = {k: 1.0 for k in caps}  # too few of one kind: the other fills the rest

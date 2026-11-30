@@ -1988,9 +1988,8 @@ class Recommendations:
             limits.append((lambda s: s.famous or bool(s.follows), 2))
             if taste.confidence == "low":
                 # With a download or two, one reading of it mustn't fill the
-                # set: half at most in their main genre, three quarters of one kind.
-                main = next(iter(taste.facets.get("genres", {})), "")
-                if main:
+                # set: half at most in either main genre, three quarters of one kind.
+                for main in list(taste.facets.get("genres", {}))[:2]:  # Breaking Bad: drama, and crime
                     limits.append((lambda s, g=main: g in s.title.genres, len(chosen) // 2))
                 if settings["kinds"] == "both":
                     for k in ("movie", "tv"):
