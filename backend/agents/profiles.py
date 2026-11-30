@@ -103,7 +103,7 @@ ROLES: dict[str, Role] = {
         # The smart model at low effort: in the persona benchmark it chose
         # better and made fewer wrong picks than the cheap one
         # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). A set with its
-        # shelves, rows, recall and next interests costs about 7¢ (6.5¢ over
+        # shelves, rows, recall and next interests costs about 6¢ (6.1¢ over
         # twenty viewers on 1 December, once its finish tool repaired what it
         # could instead of refusing; 11¢ before). The allowance is
         # per person per day (its budget scope carries the date); each call

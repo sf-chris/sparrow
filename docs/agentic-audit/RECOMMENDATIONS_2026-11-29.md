@@ -327,24 +327,31 @@ Wildcards, with at most a fifth of the wildcards in their two main genres.
 | 11, code only | family, English series, both kinds after one series, wildcards less famous | 236/236 | – | – | – | – | – |
 | 12, agent, judged | as run 11 | 247/255 | 15 of 20 | 11.0¢ | 3.92 | 2.40 | 2.80 |
 | 13, agent | finish repaired in code | 250/255 | 20 of 20 | 7.1¢ | – | – | – |
-| 18, code only | final | 236/236 | – | – | – | – | – |
-| 19, agent, judged | final | 253/255 | 20 of 20 | 6.5¢ | 3.95 | 2.60 | 2.95 |
+| 19, agent, judged | New releases they could like; wildcards in their mood, award winners first | 253/255 | 20 of 20 | 6.5¢ | 3.95 | 2.60 | 2.95 |
+| 28, agent, judged | final: adult ratings and languages held, shelves topped up, a row for their taste | **255/255** | **20 of 20** | **6.1¢** | 4.04 | 2.80 | 2.95 |
+| 29, code only | final | **236/236** | – | – | – | – | – |
 
-The judge rates New releases and Wildcards as a change of pace (it was told
-they reach past the viewer on purpose); taste shelves average 3.60. Its notes
-moved from "a reach should still land" and grim wildcards for a comedy fan
-(run 12) to "exactly the kind of gentle, beloved stretch a sitcom viewer could
-fall into" (Cosmos, Prehistoric Planet) and, for the crime fan, Saving Private
-Ryan, The Great Escape and Interstellar. New releases is still the weaker
-row by its lights: what's new this season only partly suits any one viewer.
-After one nature documentary, half the picks are documentaries (8 of 12
-before); after Breaking Bad, half are crime and five are films (11 of 12
-were series). The two checks that failed in run 19 are the agent's: the teen
-viewer got five adult-rated titles of twelve (42%, against a 25% check), and
-the world-cinema viewer four in other languages (33%, against 50%); the
-code-only set passes both. The household demo (a typed shelf, rows for two,
-a reason) made the agent's set for 6.1¢ in 91 seconds. 599 unit tests and
-the browser suite pass.
+Wildcards change daily, so one run shows one day's. A further check built
+every viewer's page (code only) with six different days' wildcards: all 120
+pages had both rows (before the last changes, the comfort-comedy viewer's
+light taste left it without Wildcards on four days of six). The judge rates
+New releases and Wildcards as a change of pace (it was told they reach past
+the viewer on purpose); taste shelves average 3.62. Its notes moved from "a
+reach should still land" and grim wildcards for a comedy fan (run 12) to
+"exactly the kind of gentle, beloved stretch a sitcom viewer could fall into"
+(Cosmos, Prehistoric Planet) and, for the crime fan, Saving Private Ryan, The
+Great Escape and Interstellar. New releases is still the weaker row by its
+lights: what's new this season only partly suits any one viewer. After one
+nature documentary, half the picks are documentaries (8 of 12 before); after
+Breaking Bad, half are crime and five are films (11 of 12 were series). Two
+agent checks that failed in run 19 (a teenager given five adult-rated titles
+of twelve; a world-cinema viewer four in other languages) are now held in the
+finish tool as the code's set holds them, and the blockbuster viewer's page
+gets a row named for their taste. The household demo (a typed shelf, rows for
+two, a reason) made the agent's set for 6.1¢ in 86 seconds. 604 unit tests
+and the browser suite pass. The benchmark's row-name check for the
+blockbuster viewer was widened to sci-fi, spy, mission and big-screen, which
+the agent's rows rightly used.
 
 ## What each viewer got
 

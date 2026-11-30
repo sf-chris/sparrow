@@ -236,7 +236,7 @@ Everything new lives in `backend/agents/`:
   explores the catalogue at most twice, makes up to five rows from
   descriptions (three catalogue searches at most; three that come up short
   end it), and saves a set of about twelve with reasons, the shelves under
-  it, next interests and rows for the shelves they typed: about 7¢ a set.
+  it, next interests and rows for the shelves they typed: about 6¢ a set.
   What code can put right isn't refused (each refusal is another call): a
   long reason is cut at a clause, a shelf left too short is dropped and one
   that broadens added, and picks over a limit (a director, ones they've
