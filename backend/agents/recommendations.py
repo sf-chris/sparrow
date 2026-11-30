@@ -34,7 +34,7 @@ from typing import Awaitable, Callable, Literal, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import shelves as S
 from . import taste as T
@@ -691,10 +691,19 @@ class Feedback(BaseModel):
     media_type: Literal["movie", "tv"]
     tmdb_id: int
     # dismiss: not for me (unwatched); seen: seen it elsewhere; liked / disliked:
-    # what they thought of something they watched; clear: forget it.
-    verdict: Literal["dismiss", "seen", "liked", "disliked", "clear"]
+    # what they thought of something they watched; want: on their list to
+    # watch (nothing downloads until they ask); clear: forget it.
+    verdict: Literal["dismiss", "seen", "liked", "disliked", "want", "clear"]
     # Why, for a thumbs-down or Not for me: each moves one dial (taste.REASONS).
     reason: Literal["", "slow", "dark", "violent", "scary", "silly"] = ""
+
+
+class ListImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(max_length=4_000_000)
+    filename: str = ""
+    # What pasted lines are; exports say for themselves.
+    verdict: Literal["liked", "seen", "want"] = "liked"
 
 
 class Note(BaseModel):
@@ -851,7 +860,8 @@ class Recommendations:
                 out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), "followed",
                                     float(data.get("mandate", {}).get("granted_at") or now - 30 * DAY)))
         for f in feedback:
-            kind = {"dismiss": "dismissed", "seen": "seen", "liked": "liked", "disliked": "disliked"}.get(f["verdict"])
+            kind = {"dismiss": "dismissed", "seen": "seen", "liked": "liked", "disliked": "disliked",
+                    "want": "wanted"}.get(f["verdict"])
             if kind:
                 out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), kind, f["at"], reason=f["reason"] or ""))
         return out
@@ -886,7 +896,8 @@ class Recommendations:
         weights = T.weights(signals, now)
         known = await self.catalog.titles(sorted(weights, key=lambda k: -abs(weights[k]))[:60])
         exclude = {s.key for s in signals if s.kind in ("finished", "watching", "requested", "followed",
-                                                         "disliked", "dismissed", "seen", "liked", "abandoned")}
+                                                         "disliked", "dismissed", "seen", "liked", "abandoned",
+                                                         "wanted")}
         settings = data["settings"]
         positive = [s for s in signals if s.kind in T.POSITIVE and s.key in known]
         if not positive:
@@ -2480,6 +2491,73 @@ class Recommendations:
         data["shelves"] = [r for r in data.get("shelves", []) if r["id"] != f"prompt:{prompt_id}"]
         self.save(user_id, data)
 
+    # Their list: titles kept without downloading -----------------------------
+
+    def saved(self, user: dict) -> dict:
+        """Titles they loved, have seen or want to watch that aren't in the
+        library: their list, from title pages and lists they brought over."""
+        library = self.household(user)
+        with self.accounts.connect() as db:
+            rows = db.execute("SELECT media_type, tmdb_id, verdict, at FROM recommendation_feedback WHERE user_id=? "
+                              "AND verdict IN ('liked', 'seen', 'want') ORDER BY at DESC", (user["id"],)).fetchall()
+        titles, counts = [], Counter()
+        for r in rows:
+            key = key_of(r["media_type"], r["tmdb_id"])
+            if key in library:
+                continue  # already in the collection
+            t = self.catalog.cached_title(key)
+            counts[r["verdict"]] += 1
+            titles.append({"key": key, "media_type": r["media_type"], "tmdb_id": r["tmdb_id"], "verdict": r["verdict"],
+                           "title": t.title if t else "", "year": t.year if t else "",
+                           "poster_url": poster(t.poster_path) if t else None})
+        return {"titles": titles, "counts": dict(counts), "import": self.row(user["id"]).get("import")}
+
+    async def import_list(self, user_id: str, text: str, filename: str = "", verdict: str = "liked") -> dict:
+        """Bring a list over: read it, match each title in the catalogue, and
+        mark each on their taste (nothing downloads). Progress is kept on
+        their row for the page; a new set follows once it's done."""
+        from . import list_import as L
+
+        rows = L.read(text, filename, verdict)
+        state = {"state": "running", "total": len(rows), "done": 0, "matched": 0, "missed": [], "at": _now()}
+        self.update(user_id, **{"import": state})
+        if not rows:
+            return self.update(user_id, **{"import": {**state, "state": "done"}})
+
+        def progress(done, matched, missed):
+            self.update(user_id, **{"import": {**state, "done": done, "matched": matched, "missed": missed[:30]}})
+
+        try:
+            found = await L.match_all(self.catalog, rows, progress)
+            await self.catalog.titles(list(found))  # their facts, for the list and their taste
+        except Exception as exc:
+            log.exception("List import failed for %s", user_id)
+            return self.update(user_id, **{"import": {**self.row(user_id).get("import", state), "state": "failed",
+                                                      "message": str(exc)[:200]}})
+        when = L.default_time()
+        with self.accounts.connect() as db:
+            for key, row in found.items():
+                kind, number = split_key(key)
+                # A rating says what they thought: it replaces an older mark.
+                # Seen or To watch never replaces one already there.
+                verb = "INSERT OR REPLACE" if row.verdict in ("liked", "disliked") else "INSERT OR IGNORE"
+                db.execute(f"{verb} INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, reason) "
+                           "VALUES (?,?,?,?,?,'')", (user_id, kind, number, row.verdict, row.at or when))
+        done = {**self.row(user_id).get("import", state), "state": "done", "done": len(rows), "matched": len(found)}
+        data = self.update(user_id, **{"import": done})
+        soon = getattr(self, "soon", None)
+        if found and soon:
+            soon(user_id, "their list")  # one new set for everything they brought
+        return data
+
+    def model_ready(self) -> bool:
+        service = self.get_service()
+        if not service:
+            return False
+        from .profiles import resolve
+
+        return bool(service.runtime.provider_ready(resolve("recommender", self.storage.get_config()).model))
+
     def people(self, user: dict) -> list[dict]:
         """Others in the household, and whether rows for watching together are on."""
         chosen = set(self.row(user["id"])["settings"].get("together", []))
@@ -2556,6 +2634,10 @@ class Recommendations:
             "source": data.get("source", ""),
             "cold": data.get("cold", False),
             "limited": data.get("limited", False),
+            # What's set up: the catalogue (TMDB) makes For you work at all;
+            # the model (Z.ai) chooses with reasons. Administrators add keys.
+            "setup": {"catalogue": bool(self._tmdb_key()), "model": self.model_ready(),
+                      "admin": user.get("role") == "admin"},
             "generated_at": data.get("generated_at"),
             "next_at": next_at,
             "message": data.get("message", ""),
@@ -2623,6 +2705,24 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
     async def remove_prompt(prompt_id: str, request: Request):
         recs.remove_prompt(request.state.user["id"], prompt_id)
         return recs.view(request.state.user)
+
+    @router.get("/list")
+    async def their_list(request: Request):
+        return recs.saved(request.state.user)
+
+    @router.post("/import")
+    async def import_list(body: ListImport, request: Request):
+        user = request.state.user
+        if not recs._tmdb_key():
+            raise HTTPException(503, "Connect TMDB in Connections first: Sparrow matches your list against it.")
+        if (recs.row(user["id"]).get("import") or {}).get("state") == "running" and \
+                _now() - recs.row(user["id"])["import"].get("at", 0) < 1800:
+            raise HTTPException(409, "Your last list is still being matched.")
+        task = asyncio.create_task(recs.import_list(user["id"], body.text, body.filename, body.verdict))
+        recs.tasks.add(task)
+        task.add_done_callback(recs.tasks.discard)
+        await asyncio.sleep(0)
+        return recs.saved(user)
 
     @router.get("/people")
     async def people(request: Request):

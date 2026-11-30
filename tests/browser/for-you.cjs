@@ -148,7 +148,7 @@ const headers = { "X-Sparrow-Request": "1" };
 
   // On a title: thumbs that remember; a thumbs-down asks why.
   await page.goto(base + "/title/tv/101");
-  const down = page.locator(".hero-icons button.liked").nth(1);
+  const down = page.locator(".hero-icons button.liked").nth(2);
   await down.waitFor();
   assert.equal(await down.getAttribute("aria-pressed"), "false");
   await down.click();
@@ -157,19 +157,79 @@ const headers = { "X-Sparrow-Request": "1" };
   const said = await context.request.get(`${base}/api/v1/recommendations/verdict/tv/101`, { headers });
   assert.deepEqual(await said.json(), { verdict: "disliked", reason: "slow" });
   await page.reload();
-  await page.locator(".hero-icons button.liked").nth(1).waitFor();
+  await page.locator(".hero-icons button.liked").nth(2).waitFor();
   assert.equal(
-    await page.locator(".hero-icons button.liked").nth(1).getAttribute("aria-pressed"),
+    await page.locator(".hero-icons button.liked").nth(2).getAttribute("aria-pressed"),
     "true",
   );
-  await page.locator(".hero-icons button.liked").nth(1).click(); // pressed again: forgotten
+  await page.locator(".hero-icons button.liked").nth(2).click(); // pressed again: forgotten
   await page.waitForTimeout(300);
   const cleared = await context.request.get(`${base}/api/v1/recommendations/verdict/tv/101`, { headers });
   assert.deepEqual(await cleared.json(), { verdict: "", reason: "" });
 
+  // Save to your list from a title page (one not in the library): nothing
+  // downloads; it's on Your list.
+  await page.goto(base + "/title/movie/202");
+  const save = page.locator(".hero-icons button.liked").nth(0);
+  await save.waitFor();
+  assert.match(await save.getAttribute("aria-label"), /to your list/);
+  await save.click();
+  await page.waitForTimeout(300);
+  const wanted = await context.request.get(`${base}/api/v1/recommendations/verdict/movie/202`, { headers });
+  assert.equal((await wanted.json()).verdict, "want");
+  await page.goto(base + "/your-list");
+  await page.locator(".list-covers .pick").first().waitFor();
+  assert.match(await page.locator(".list-covers").innerText(), /The Glass Orchard[\s\S]*to watch/i);
+  // Bring a list over: pasted titles, marked Loved; matched in the background.
+  await page.getByRole("button", { name: "Bring your list" }).click();
+  await page.locator("#bring-text").fill("Salt and Iron\nNot A Real Title At All");
+  await page.getByRole("button", { name: "Add to your list" }).click();
+  await page.getByText(/Added 1 of 2/).waitFor({ timeout: 15000 });
+  await page.getByText("Couldn’t find: Not A Real Title At All").waitFor();
+  assert.match(await page.locator(".list-covers").innerText(), /Salt and Iron[\s\S]*loved/i);
+  const jobs = await context.request.get(`${base}/api/jobs`, { headers });
+  const requested = (await jobs.json()).filter?.((job) => /Salt and Iron/.test(job.title || "")) || [];
+  assert.equal(requested.length, 0, "a list brought over downloads nothing");
+  await page.screenshot({ path: `${out}/your-list.png`, fullPage: true });
+  for (const width of [390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.reload();
+    await page.locator(".list-covers .pick").first().waitFor();
+    assert.equal(await wide(), false, `Your list: no sideways page scroll at ${width}`);
+    await page.screenshot({ path: `${out}/your-list-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 710 });
+
+  // Before keys: no catalogue shows the steps to connect it; no model, a note.
+  const setup = async (catalogue, model) => {
+    await page.route("**/api/v1/recommendations", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, setup: { catalogue, model, admin: true } } });
+    });
+    await page.goto(base + "/discover");
+  };
+  await setup(false, false);
+  await page.locator(".for-you-setup").waitFor();
+  assert.ok((await page.locator(".for-you-setup").innerText()).includes("themoviedb.org"));
+  assert.equal(await page.locator(".for-you-setup a[href='/settings/server']").count(), 1);
+  await page.screenshot({ path: `${out}/setup-catalogue.png` });
+  await page.unrouteAll();
+  await page.evaluate(() => localStorage.removeItem("sparrow.for-you.model-note"));
+  await setup(true, false);
+  await page.locator(".for-you-model").waitFor();
+  await page.locator(".for-you-model").getByRole("button", { name: "How" }).click();
+  assert.ok((await page.locator(".for-you-model ol").innerText()).includes("API keys page"));
+  await page.screenshot({ path: `${out}/setup-model.png` });
+  await page.locator(".for-you-model").getByRole("button", { name: "Hide this" }).click();
+  await page.reload();
+  await page.locator(".for-you-picks .pick").first().waitFor();
+  assert.equal(await page.locator(".for-you-model").count(), 0, "hidden for good");
+  await page.unrouteAll();
+
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, theme: true, opened_ms: opened }));
+  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, theme: true, list: true, setup: true, opened_ms: opened }));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

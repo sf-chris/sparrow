@@ -213,6 +213,12 @@ async def fixture_catalogue(path, params):
     # Each question gets its own twenty (the catalogue lists twenty a page).
     turn = sum(map(ord, path + repr(sorted(params.items())))) % len(listing)
     listing = listing[turn:] + listing[:turn]
+    if parts[0] == "search" and parts[1] in ("movie", "tv"):
+        wanted = str(params.get("query", "")).lower()
+        return {"results": [pick_details(i) for i, (name, kind, _, _) in PICKS.items()
+                            if kind == parts[1] and name.lower() == wanted]}
+    if parts[0] == "find":
+        return {"movie_results": [], "tv_results": []}
     if parts[0] == "discover" and "without_genres" in params:
         # Their themes outside their genres.
         skip = {int(g) for g in params["without_genres"].split(",")}

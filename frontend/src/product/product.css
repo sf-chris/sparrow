@@ -5568,3 +5568,105 @@ button.link:hover {
     min-width: 0;
   }
 }
+
+/* For you before anything is connected, and the Z.ai note. */
+.for-you-setup {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 40rem;
+  margin-top: 1rem;
+  padding: 1rem 1.2rem 1.1rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+}
+.for-you-setup h3 {
+  font-size: var(--t-body);
+  font-weight: 800;
+}
+.for-you-setup ol,
+.for-you-model ol {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.3rem;
+  list-style: decimal;
+}
+.for-you-setup a,
+.for-you-model a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.for-you-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.4rem 0.6rem;
+  max-width: 44rem;
+  margin-top: 0.9rem;
+  padding: 0.55rem 0.5rem 0.55rem 0.85rem;
+  border-left: 3px solid var(--rule);
+  font-size: var(--t-small);
+}
+.for-you-model ol {
+  grid-column: 1 / -1;
+}
+.for-you-model .icon-btn {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+/* Your list: titles kept without downloading. */
+.bar-button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--reverse-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.bar-button:hover {
+  text-decoration: underline;
+}
+.your-list .page-head .lede {
+  max-width: 44rem;
+}
+.list-marks {
+  margin-top: 1rem;
+}
+.list-covers {
+  margin-top: 1rem;
+}
+.list-more {
+  margin-top: 1rem;
+}
+.bring-list .field-label {
+  padding-top: 0.45rem;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.bring-list .segmented {
+  justify-self: start;
+}
+.bring-list input[type="file"] {
+  border-style: dashed;
+}
+.bring-help {
+  font-size: var(--t-meta);
+}
+.bring-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  font-size: var(--t-small);
+}
+.bring-error {
+  color: var(--red);
+}
+@media (max-width: 40rem) {
+  .bring-list .taste-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

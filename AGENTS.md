@@ -65,8 +65,14 @@ Everything new lives in `backend/agents/`:
   itself once a TMDB key is set, refreshed daily (new, upcoming, trending) and
   weekly (everything). `/api/v1/suggest` answers from it; `more` asks the page
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
-- `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py` —
-  For you on Find, per person. What each person watched (and how far),
+- `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,
+  `list_import.py` — For you on Find, per person. Your list (`/your-list`) keeps
+  titles without downloading: Loved (thumbs up), Seen and To watch (Save to your
+  list on a title page), or a list brought over (pasted lines, a Letterboxd or
+  IMDb export, matched in the catalogue in the background: an IMDb id exactly,
+  else title and year); each is a mark on their taste and nothing downloads
+  until they request it. Without a TMDB key For you shows the steps to connect
+  it; without a Z.ai key it works in code and says how to add one. What each person watched (and how far),
   requested, follows, and said (Liked it / Didn't like it from a title, a pick
   or What did you think?; Not for me; and why: too slow, too dark, too violent,
   too scary, too silly) becomes their taste: weighted genres, themes, people,
@@ -268,7 +274,9 @@ Everything new lives in `backend/agents/`:
   dark | violent | scary | silly), `GET …/verdict/{kind}/{id}`, `PUT …/taste`
   (their own words), `POST …/prompts` and `DELETE …/prompts/{id}` (typed
   shelves), `GET …/people`, `GET …/theme/{id}`, `POST …/events` (rows seen and
-  opened).
+  opened), `GET …/list` (their list) and `POST …/import` (`text`, `filename`,
+  `verdict` for pasted lines); feedback also takes `want` (To watch); the page's
+  `setup` says whether the catalogue and the model are connected.
 - `GET /api/journal`, `GET /api/agent-sessions` — the ops console.
 - WebSocket `/ws` events: `journal`, `job_added`, `job_update`,
   `session_update` (plus legacy events).

@@ -33,7 +33,8 @@ SIGNAL_WEIGHT = {
     "requested": 1.8,
     "followed": 1.0,
     "liked": 3.0,  # "Liked it": on top of watching it
-    "seen": 1.5,  # seen elsewhere, marked from a recommendation
+    "seen": 1.5,  # seen elsewhere, marked from a recommendation or brought over from a list
+    "wanted": 1.2,  # on their list to watch, not downloaded
     "dismissed": -1.5,  # "Not for me" without watching it
     "disliked": -3.0,  # "Didn't like it": outweighs having watched it
 }

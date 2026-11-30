@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
+  Bookmark,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { api, post } from "./api";
 import { Tick } from "./Brand";
+import { KEYS } from "./Keys";
 import { Bar, Cover } from "./ui";
 
 export type Pick = {
@@ -37,7 +39,7 @@ type Shelf = {
 type Watched = Omit<Pick, "reason" | "in_library"> & { item_id: string };
 type Cadence = "daily" | "3days" | "weekly" | "fortnightly" | "manual" | "off";
 type Kinds = "both" | "movie" | "tv";
-export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "clear";
+export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "want" | "clear";
 export type Reason = "" | "slow" | "dark" | "violent" | "scary" | "silly";
 type Settings = { cadence: Cadence; kinds: Kinds; together: string[] };
 type Typed = { id: string; text: string; name: string; ready: boolean };
@@ -56,6 +58,7 @@ type Picks = {
   cold: boolean;
   limited: boolean;
   message: string;
+  setup?: { catalogue: boolean; model: boolean; admin: boolean };
 };
 
 const put = <T,>(path: string, body: unknown) =>
@@ -163,6 +166,13 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
   }
 
   if (!data) return error ? <p className="muted for-you-note">{error}</p> : null;
+  if (data.setup && !data.setup.catalogue)
+    return (
+      <section className="for-you" aria-labelledby="for-you">
+        <Bar id="for-you" title="For you" />
+        <Setup admin={data.setup.admin} />
+      </section>
+    );
   const { cadence, kinds } = data.settings;
   const keep = (pick: Pick) =>
     !hidden.has(pick.key) && (kinds === "both" || pick.media_type === kinds);
@@ -269,9 +279,14 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
       {on && (data.persona || data.cold) && (
         <div className="for-you-taste">
           <p className="for-you-persona">
-            {data.cold
-              ? "Popular this week. Say what you’ve seen and liked, and these become yours."
-              : data.persona}
+            {data.cold ? (
+              <>
+                Popular this week. Say what you’ve seen and liked, or{" "}
+                <Link to="/your-list">bring your list</Link>, and these become yours.
+              </>
+            ) : (
+              data.persona
+            )}
           </p>
           {!data.cold && (
             <div className="tone-words">
@@ -298,6 +313,7 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
       {on && editing && !data.cold && (
         <TastePanel data={data} act={act} settle={settle} />
       )}
+      {on && data.setup && !data.setup.model && <ModelNote admin={data.setup.admin} />}
       {note && <p className="muted for-you-note">{note}</p>}
       {on && titles.length > 0 && (
         <ul className="covers for-you-picks">
@@ -325,6 +341,116 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
       )}
       {on && rows}
     </section>
+  );
+}
+
+/** No catalogue yet: For you can't work without TMDB. Steps to connect it,
+ *  for whoever can (administrators add keys in Connections). */
+function Setup({ admin }: { admin: boolean }) {
+  const tmdb = KEYS.find((key) => key.name === "tmdb_api_key")!;
+  return (
+    <div className="for-you-setup">
+      <h3>Connect the film catalogue</h3>
+      <p>
+        For you, search and title pages read films and series from TMDB. It’s free
+        for personal use.
+      </p>
+      <ol>
+        <li>
+          Make an account at{" "}
+          <a href="https://www.themoviedb.org/signup" target="_blank" rel="noreferrer">
+            themoviedb.org
+          </a>
+          .
+        </li>
+        <li>
+          Ask for an API key in{" "}
+          <a href={tmdb.href} target="_blank" rel="noreferrer">
+            Settings → API
+          </a>{" "}
+          (Developer, personal use).
+        </li>
+        <li>
+          {admin ? (
+            <>
+              Paste the API key in <Link to="/settings/server">Connections</Link>.
+            </>
+          ) : (
+            "Ask whoever runs Sparrow to paste it in Connections."
+          )}
+        </li>
+      </ol>
+      <p className="muted">
+        Then add a Z.ai key too, for picks chosen with reasons. Without one,
+        Sparrow chooses them itself.
+      </p>
+    </div>
+  );
+}
+
+/** A catalogue but no model: For you works (Sparrow's code chooses); a Z.ai
+ *  key adds picks chosen with reasons, shelves you describe and next
+ *  interests. Dismissed for good in this browser. */
+function ModelNote({ admin }: { admin: boolean }) {
+  const remember = "sparrow.for-you.model-note";
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(remember) === "hidden";
+    } catch {
+      return false;
+    }
+  });
+  const [open, setOpen] = useState(false);
+  if (hidden) return null;
+  const zai = KEYS.find((key) => key.name === "glm_api_key")!;
+  function hide() {
+    setHidden(true);
+    try {
+      localStorage.setItem(remember, "hidden");
+    } catch {
+      // the note just comes back next time
+    }
+  }
+  return (
+    <div className="for-you-model">
+      <p>
+        Sparrow chooses these itself. Add a Z.ai key for picks chosen with reasons
+        and shelves you describe.{" "}
+        <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
+          How
+        </button>
+      </p>
+      <button type="button" className="icon-btn" aria-label="Hide this" title="Hide this" onClick={hide}>
+        <X size={14} strokeWidth={2.5} />
+      </button>
+      {open && (
+        <ol>
+          <li>
+            Sign up at{" "}
+            <a href="https://z.ai" target="_blank" rel="noreferrer">
+              z.ai
+            </a>{" "}
+            and add a little credit (a set costs about 6¢).
+          </li>
+          <li>
+            Make a key on the{" "}
+            <a href={zai.href} target="_blank" rel="noreferrer">
+              API keys page
+            </a>
+            .
+          </li>
+          <li>
+            {admin ? (
+              <>
+                Paste it in <Link to="/settings/server">Connections</Link>.
+              </>
+            ) : (
+              "Ask whoever runs Sparrow to paste it in Connections."
+            )}
+          </li>
+        </ol>
+      )}
+    </div>
   );
 }
 
@@ -777,7 +903,7 @@ export function Liked({
       .catch(() => setVerdict(""));
   }, [mediaType, tmdbId]);
   if (verdict === undefined) return null;
-  function choose(next: "liked" | "disliked", reason: Reason = "") {
+  function choose(next: "liked" | "disliked" | "want", reason: Reason = "") {
     const was = verdict;
     const chosen = verdict === next && !reason ? "clear" : next;
     setVerdict(chosen === "clear" ? "" : chosen);
@@ -791,6 +917,15 @@ export function Liked({
   }
   return (
     <>
+      <button
+        className={`icon-button liked ${verdict === "want" ? "on" : ""}`}
+        aria-pressed={verdict === "want"}
+        aria-label={`Save ${title} to your list`}
+        title={verdict === "want" ? "On your list" : "Save to your list (nothing downloads)"}
+        onClick={() => choose("want")}
+      >
+        <Bookmark size={18} strokeWidth={2} fill={verdict === "want" ? "currentColor" : "none"} />
+      </button>
       <button
         className={`icon-button liked ${verdict === "liked" ? "on" : ""}`}
         aria-pressed={verdict === "liked"}

@@ -172,6 +172,12 @@ they ask), once enough has changed (three new things, or two weeks), only
 once they've looked at the last one, and within the household's monthly For
 you allowance; past it, sets are made in code until the month turns. Picks
 authorise nothing: the title page is where a person asks for something.
+Your list keeps titles a person loves, has seen or wants to watch without
+downloading them (from a title page, pasted, or a Letterboxd or IMDb export),
+so someone can bring their history over before they have the disk space for
+it; it all shapes For you, and nothing downloads until they ask. Before the
+catalogue is connected For you shows the steps; without the model it works in
+code and says how to add one.
 
 ### The Fetch Agent — one session per job
 
