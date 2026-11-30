@@ -32,7 +32,7 @@ const out = process.env.SPARROW_SCREENSHOT_OUT || 'docs/screenshots';
       ['landing', '/', guest, '.cover-body'],
       ['home', '/', owner, '.tonight-item'],
       ['library', '/?view=covers', owner, '.cover-card'],
-      ['discover', '/discover', owner, '.finder'],
+      ['discover', '/discover', owner, '.for-you-picks .pick'],
       ['title', '/title/tv/101', owner, '.hero-main'],
       ['preferences', '/settings', owner, '.preference-groups'],
     ]) {
@@ -43,9 +43,11 @@ const out = process.env.SPARROW_SCREENSHOT_OUT || 'docs/screenshots';
         await page.goto(base + route);
         await page.locator(ready).first().waitFor();
         await page.evaluate(() => document.fonts.ready);
-        await page.evaluate(() => Promise.all([...document.images].map(image => image.decode().catch(() => {}))));
+        // Covers on a shelf past the edge load only when scrolled to: wait a while, not for ever.
+        await page.evaluate(() => Promise.race([Promise.all([...document.images].map(image => image.decode().catch(() => {}))), new Promise(done => setTimeout(done, 5000))]));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, name + ' overflows');
-        assert.equal(await page.locator('img').evaluateAll(images => images.some(image => !image.naturalWidth)), false, name + ' has broken images');
+        // Broken: finished loading with no picture (lazy covers below the fold haven't started).
+        assert.equal(await page.locator('img').evaluateAll(images => images.some(image => image.complete && !image.naturalWidth)), false, name + ' has broken images');
         // Viewport captures preserve a natural phone frame and its fixed navigation.
         await page.screenshot({ path: path.join(out, `${name}-${size}.png`) });
       }

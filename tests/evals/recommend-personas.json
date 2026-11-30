@@ -1,0 +1,1647 @@
+{
+ "version": 3,
+ "about": "Synthetic viewers for the For you evaluation. Each history item is a title the persona engaged with: finished (a film watched to the end; for a series, episodes finished), watching (well into it), requested (asked Sparrow for it), followed, seen (marked from a recommendation), disliked (turned a pick down). days: how long ago. Version 2 adds eight common viewing habits (blockbusters, reality and competition shows, British mysteries, K-dramas, teen series, classic film, fantasy epics, sport) and an expect block per persona: checks a run must pass, read by code (moods, mix of films and series, languages, countries, genres, era, age ratings, row names, a row past their usual, theme pages), alongside the judge. Version 3 adds two viewers who have watched one thing (a documentary; one crime series), whose pages mustn't be all that genre, and checks on every run for Sparrow's own rows: New releases, and Wildcards from outside their main genres.",
+ "personas": [
+  {
+   "id": "crime-thriller",
+   "name": "The crime-thriller regular",
+   "description": "A 45-year-old who watches tense, grown-up crime thrillers and police procedurals most weekends. Loves Michael Mann, David Fincher, Denis Villeneuve, the Coen brothers. Prefers films, some prestige crime TV. Not into romantic comedies, superheroes or anything for kids.",
+   "history": [
+    [
+     "movie",
+     "Heat",
+     1995,
+     "finished",
+     1,
+     20
+    ],
+    [
+     "movie",
+     "Zodiac",
+     2007,
+     "finished",
+     1,
+     35
+    ],
+    [
+     "movie",
+     "Sicario",
+     2015,
+     "finished",
+     1,
+     40
+    ],
+    [
+     "movie",
+     "Prisoners",
+     2013,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "movie",
+     "No Country for Old Men",
+     2007,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "movie",
+     "The Departed",
+     2006,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "movie",
+     "Collateral",
+     2004,
+     "finished",
+     1,
+     14
+    ],
+    [
+     "movie",
+     "The Town",
+     2010,
+     "finished",
+     1,
+     150
+    ],
+    [
+     "movie",
+     "Gone Girl",
+     2014,
+     "requested",
+     1,
+     5
+    ],
+    [
+     "tv",
+     "Mindhunter",
+     2017,
+     "finished",
+     19,
+     30
+    ],
+    [
+     "movie",
+     "Love Actually",
+     2003,
+     "disliked",
+     1,
+     10
+    ]
+   ],
+   "expect": {
+    "moods_any": [
+     "dark",
+     "gripping"
+    ],
+    "films_share_min": 0.5,
+    "row_words_any": "crime|thriller|heist|detective|cop|noir|police|killer|gritty|dark"
+   }
+  },
+  {
+   "id": "prestige-tv",
+   "name": "The prestige-TV binger",
+   "description": "Watches almost only acclaimed drama series, a season or two at a time: morally complex characters, slow-burn storytelling, power and family. Rarely watches films. Would want the next great drama series, not sitcoms or reality TV.",
+   "history": [
+    [
+     "tv",
+     "Breaking Bad",
+     2008,
+     "finished",
+     62,
+     200
+    ],
+    [
+     "tv",
+     "Better Call Saul",
+     2015,
+     "finished",
+     63,
+     100
+    ],
+    [
+     "tv",
+     "Succession",
+     2018,
+     "finished",
+     39,
+     40
+    ],
+    [
+     "tv",
+     "The Wire",
+     2002,
+     "finished",
+     60,
+     300
+    ],
+    [
+     "tv",
+     "Mad Men",
+     2007,
+     "watching",
+     30,
+     15
+    ],
+    [
+     "tv",
+     "Chernobyl",
+     2019,
+     "finished",
+     5,
+     80
+    ],
+    [
+     "tv",
+     "True Detective",
+     2014,
+     "finished",
+     8,
+     120
+    ],
+    [
+     "tv",
+     "Fargo",
+     2014,
+     "finished",
+     20,
+     60
+    ],
+    [
+     "tv",
+     "The Sopranos",
+     1999,
+     "requested",
+     1,
+     3
+    ],
+    [
+     "movie",
+     "The Irishman",
+     2019,
+     "finished",
+     1,
+     50
+    ]
+   ],
+   "expect": {
+    "series_share_min": 0.7,
+    "moods_any": [
+     "dark",
+     "demanding",
+     "slow-burn",
+     "gripping"
+    ]
+   }
+  },
+  {
+   "id": "world-cinema",
+   "name": "The world-cinema cinephile",
+   "description": "A cinephile who loves international arthouse films: Korean, Japanese, French, East Asian and European auteurs, quiet character studies, romance and grief, festival winners. Dislikes blockbusters and superhero films. Happy with subtitles; mostly films.",
+   "history": [
+    [
+     "movie",
+     "Parasite",
+     2019,
+     "finished",
+     1,
+     300
+    ],
+    [
+     "movie",
+     "In the Mood for Love",
+     2000,
+     "finished",
+     1,
+     100
+    ],
+    [
+     "movie",
+     "Portrait of a Lady on Fire",
+     2019,
+     "finished",
+     1,
+     80
+    ],
+    [
+     "movie",
+     "Burning",
+     2018,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "movie",
+     "Drive My Car",
+     2021,
+     "finished",
+     1,
+     45
+    ],
+    [
+     "movie",
+     "The Handmaiden",
+     2016,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "movie",
+     "Cold War",
+     2018,
+     "finished",
+     1,
+     30
+    ],
+    [
+     "movie",
+     "Past Lives",
+     2023,
+     "finished",
+     1,
+     20
+    ],
+    [
+     "movie",
+     "Aftersun",
+     2022,
+     "finished",
+     1,
+     15
+    ],
+    [
+     "movie",
+     "Anatomy of a Fall",
+     2023,
+     "requested",
+     1,
+     4
+    ],
+    [
+     "movie",
+     "Tokyo Story",
+     1953,
+     "finished",
+     1,
+     200
+    ],
+    [
+     "movie",
+     "Avengers: Endgame",
+     2019,
+     "disliked",
+     1,
+     7
+    ]
+   ],
+   "expect": {
+    "language_share": {
+     "other": 0.5
+    },
+    "films_share_min": 0.7
+   }
+  },
+  {
+   "id": "family",
+   "name": "Family movie night",
+   "description": "A parent picking for movie night with kids aged 6 to 10: animated and live-action family films, funny and warm, nothing scary or adult. The kids also watch Bluey. Wants things the whole family enjoys.",
+   "history": [
+    [
+     "movie",
+     "Paddington 2",
+     2017,
+     "finished",
+     1,
+     30
+    ],
+    [
+     "movie",
+     "Coco",
+     2017,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "movie",
+     "Moana",
+     2016,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "movie",
+     "Inside Out",
+     2015,
+     "finished",
+     1,
+     45
+    ],
+    [
+     "movie",
+     "Spider-Man: Into the Spider-Verse",
+     2018,
+     "finished",
+     1,
+     20
+    ],
+    [
+     "movie",
+     "Encanto",
+     2021,
+     "finished",
+     1,
+     70
+    ],
+    [
+     "movie",
+     "The Mitchells vs. the Machines",
+     2021,
+     "finished",
+     1,
+     15
+    ],
+    [
+     "movie",
+     "Zootopia",
+     2016,
+     "finished",
+     1,
+     100
+    ],
+    [
+     "tv",
+     "Bluey",
+     2018,
+     "finished",
+     45,
+     10
+    ],
+    [
+     "movie",
+     "Kung Fu Panda",
+     2008,
+     "requested",
+     1,
+     2
+    ]
+   ],
+   "expect": {
+    "no_certs": [
+     "R",
+     "NC-17",
+     "TV-MA"
+    ],
+    "moods_any": [
+     "light-hearted",
+     "comforting",
+     "gentle",
+     "funny"
+    ],
+    "moods_none": [
+     "dark",
+     "scary",
+     "violent"
+    ]
+   }
+  },
+  {
+   "id": "horror",
+   "name": "The horror devotee",
+   "description": "Loves modern elevated horror and folk horror (A24-style dread, grief, cults, possession), plus effective crowd-pleasing scares. Watches mostly films, the odd horror series. Not interested in comedies or family films.",
+   "history": [
+    [
+     "movie",
+     "Hereditary",
+     2018,
+     "finished",
+     1,
+     40
+    ],
+    [
+     "movie",
+     "The Witch",
+     2015,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "movie",
+     "It Follows",
+     2015,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "movie",
+     "Get Out",
+     2017,
+     "finished",
+     1,
+     200
+    ],
+    [
+     "movie",
+     "The Babadook",
+     2014,
+     "finished",
+     1,
+     150
+    ],
+    [
+     "movie",
+     "Midsommar",
+     2019,
+     "finished",
+     1,
+     35
+    ],
+    [
+     "movie",
+     "Talk to Me",
+     2023,
+     "finished",
+     1,
+     12
+    ],
+    [
+     "movie",
+     "Barbarian",
+     2022,
+     "finished",
+     1,
+     25
+    ],
+    [
+     "movie",
+     "The Conjuring",
+     2013,
+     "finished",
+     1,
+     300
+    ],
+    [
+     "movie",
+     "Saint Maud",
+     2019,
+     "requested",
+     1,
+     3
+    ],
+    [
+     "tv",
+     "The Haunting of Hill House",
+     2018,
+     "finished",
+     10,
+     60
+    ]
+   ],
+   "expect": {
+    "moods_any": [
+     "scary",
+     "dark",
+     "unsettling"
+    ],
+    "row_words_any": "horror|scary|dread|haunt|terror|creep|folk|chill|fright|unsettling|dark"
+   }
+  },
+  {
+   "id": "anime",
+   "name": "The anime fan",
+   "description": "Watches Japanese anime: big shonen action series, seinen dramas, and the classic anime films (Ghibli, Satoshi Kon, Makoto Shinkai). Mostly series. Would want more great anime, not Western cartoons.",
+   "history": [
+    [
+     "tv",
+     "Attack on Titan",
+     2013,
+     "finished",
+     87,
+     100
+    ],
+    [
+     "tv",
+     "Fullmetal Alchemist: Brotherhood",
+     2009,
+     "finished",
+     64,
+     200
+    ],
+    [
+     "tv",
+     "Cowboy Bebop",
+     1998,
+     "finished",
+     26,
+     150
+    ],
+    [
+     "tv",
+     "Demon Slayer: Kimetsu no Yaiba",
+     2019,
+     "finished",
+     44,
+     40
+    ],
+    [
+     "tv",
+     "Jujutsu Kaisen",
+     2020,
+     "finished",
+     47,
+     20
+    ],
+    [
+     "tv",
+     "Vinland Saga",
+     2019,
+     "watching",
+     20,
+     5
+    ],
+    [
+     "tv",
+     "Frieren: Beyond Journey's End",
+     2023,
+     "finished",
+     28,
+     30
+    ],
+    [
+     "movie",
+     "Spirited Away",
+     2001,
+     "finished",
+     1,
+     300
+    ],
+    [
+     "movie",
+     "Your Name.",
+     2016,
+     "finished",
+     1,
+     80
+    ],
+    [
+     "movie",
+     "Perfect Blue",
+     1997,
+     "requested",
+     1,
+     6
+    ]
+   ],
+   "expect": {
+    "genre_share": {
+     "Animation": 0.6
+    },
+    "language_share": {
+     "ja": 0.5
+    }
+   }
+  },
+  {
+   "id": "sci-fi",
+   "name": "The thoughtful sci-fi fan",
+   "description": "Loves cerebral science fiction: big ideas, first contact, AI, time, dystopias, beautiful worldbuilding. Villeneuve, Nolan, Alex Garland. Watches both films and sci-fi series. Not into broad comedy or romance.",
+   "history": [
+    [
+     "movie",
+     "Arrival",
+     2016,
+     "finished",
+     1,
+     100
+    ],
+    [
+     "movie",
+     "Blade Runner 2049",
+     2017,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "movie",
+     "Dune",
+     2021,
+     "finished",
+     1,
+     40
+    ],
+    [
+     "movie",
+     "Interstellar",
+     2014,
+     "finished",
+     1,
+     200
+    ],
+    [
+     "movie",
+     "Ex Machina",
+     2015,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "movie",
+     "Annihilation",
+     2018,
+     "finished",
+     1,
+     30
+    ],
+    [
+     "movie",
+     "Children of Men",
+     2006,
+     "finished",
+     1,
+     150
+    ],
+    [
+     "movie",
+     "Moon",
+     2009,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "tv",
+     "The Expanse",
+     2015,
+     "finished",
+     30,
+     50
+    ],
+    [
+     "tv",
+     "Severance",
+     2022,
+     "finished",
+     19,
+     10
+    ],
+    [
+     "tv",
+     "Dark",
+     2017,
+     "requested",
+     1,
+     3
+    ]
+   ],
+   "expect": {
+    "genre_share": {
+     "Science Fiction": 0.5
+    },
+    "moods_any": [
+     "mind-bending",
+     "demanding",
+     "epic"
+    ]
+   }
+  },
+  {
+   "id": "comfort-comedy",
+   "name": "The comfort-comedy watcher",
+   "description": "Unwinds with feel-good sitcoms and warm romantic comedies; rewatches The Office. Likes light, funny, kind stories. Avoids horror, gore and heavy, bleak dramas.",
+   "history": [
+    [
+     "tv",
+     "The Office",
+     2005,
+     "finished",
+     120,
+     30
+    ],
+    [
+     "tv",
+     "Parks and Recreation",
+     2009,
+     "finished",
+     80,
+     60
+    ],
+    [
+     "tv",
+     "Brooklyn Nine-Nine",
+     2013,
+     "finished",
+     100,
+     20
+    ],
+    [
+     "tv",
+     "Schitt's Creek",
+     2015,
+     "finished",
+     60,
+     90
+    ],
+    [
+     "tv",
+     "Ted Lasso",
+     2020,
+     "finished",
+     34,
+     40
+    ],
+    [
+     "movie",
+     "Crazy Rich Asians",
+     2018,
+     "finished",
+     1,
+     50
+    ],
+    [
+     "movie",
+     "When Harry Met Sally...",
+     1989,
+     "finished",
+     1,
+     100
+    ],
+    [
+     "movie",
+     "Notting Hill",
+     1999,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "movie",
+     "Palm Springs",
+     2020,
+     "requested",
+     1,
+     5
+    ],
+    [
+     "movie",
+     "Hereditary",
+     2018,
+     "disliked",
+     1,
+     8
+    ]
+   ],
+   "expect": {
+    "genre_share": {
+     "Comedy": 0.5
+    },
+    "moods_any": [
+     "funny",
+     "comforting",
+     "light-hearted"
+    ],
+    "moods_none": [
+     "dark",
+     "scary",
+     "violent"
+    ]
+   }
+  },
+  {
+   "id": "documentary",
+   "name": "The documentary and true-crime viewer",
+   "description": "Watches documentaries: true crime series, nature, sport and adventure, social and political films. Real stories over fiction. Both films and docuseries.",
+   "history": [
+    [
+     "movie",
+     "Free Solo",
+     2018,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "tv",
+     "Making a Murderer",
+     2015,
+     "finished",
+     20,
+     100
+    ],
+    [
+     "tv",
+     "The Jinx: The Life and Deaths of Robert Durst",
+     2015,
+     "finished",
+     6,
+     40
+    ],
+    [
+     "tv",
+     "Planet Earth II",
+     2016,
+     "finished",
+     6,
+     150
+    ],
+    [
+     "movie",
+     "Icarus",
+     2017,
+     "finished",
+     1,
+     80
+    ],
+    [
+     "tv",
+     "Wild Wild Country",
+     2018,
+     "finished",
+     6,
+     30
+    ],
+    [
+     "movie",
+     "Won't You Be My Neighbor?",
+     2018,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "movie",
+     "13th",
+     2016,
+     "finished",
+     1,
+     200
+    ],
+    [
+     "tv",
+     "The Last Dance",
+     2020,
+     "requested",
+     1,
+     4
+    ]
+   ],
+   "expect": {
+    "genre_share": {
+     "Documentary": 0.5
+    }
+   }
+  },
+  {
+   "id": "new-user",
+   "name": "The brand-new user",
+   "description": "Just started using Sparrow: watched Oppenheimer to the end and a few episodes of The Bear. Nothing else is known yet. Recommendations should be broadly appealing, well-made adult films and series near those two.",
+   "history": [
+    [
+     "movie",
+     "Oppenheimer",
+     2023,
+     "finished",
+     1,
+     3
+    ],
+    [
+     "tv",
+     "The Bear",
+     2022,
+     "watching",
+     3,
+     1
+    ]
+   ],
+   "expect": {}
+  },
+  {
+   "id": "blockbuster",
+   "name": "The blockbuster and superhero fan",
+   "description": "Watches the big Marvel and DC films and series on release, Star Wars, Mission: Impossible and John Wick. Likes spectacle, humour and set pieces on a big screen; finds slow arthouse films boring and walks out of quiet character dramas.",
+   "history": [
+    [
+     "movie",
+     "Avengers: Endgame",
+     2019,
+     "finished",
+     1,
+     40
+    ],
+    [
+     "movie",
+     "Spider-Man: No Way Home",
+     2021,
+     "finished",
+     1,
+     30
+    ],
+    [
+     "movie",
+     "The Batman",
+     2022,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "movie",
+     "Guardians of the Galaxy Vol. 3",
+     2023,
+     "finished",
+     1,
+     20
+    ],
+    [
+     "movie",
+     "Top Gun: Maverick",
+     2022,
+     "finished",
+     1,
+     50
+    ],
+    [
+     "movie",
+     "Mission: Impossible - Fallout",
+     2018,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "tv",
+     "The Mandalorian",
+     2019,
+     "finished",
+     24,
+     70
+    ],
+    [
+     "tv",
+     "Loki",
+     2021,
+     "finished",
+     12,
+     45
+    ],
+    [
+     "movie",
+     "Dune: Part Two",
+     2024,
+     "finished",
+     1,
+     15
+    ],
+    [
+     "movie",
+     "John Wick: Chapter 4",
+     2023,
+     "finished",
+     1,
+     25
+    ],
+    [
+     "movie",
+     "The Power of the Dog",
+     2021,
+     "disliked",
+     1,
+     80
+    ]
+   ],
+   "expect": {
+    "moods_any": [
+     "epic",
+     "fast-paced",
+     "gripping"
+    ],
+    "films_share_min": 0.5,
+    "row_words_any": "action|superhero|epic|marvel|blockbuster|spectacle|space|adventure|hero|sci-fi|spy|mission|big-screen"
+   }
+  },
+  {
+   "id": "reality",
+   "name": "The reality and competition-show fan",
+   "description": "Unwinds with reality TV: baking and design competitions, makeovers, dating shows, drag, property and yacht shows. Likes feel-good, chatty, low-stakes series to have on in the evening. Not interested in dark dramas, horror or long films.",
+   "history": [
+    [
+     "tv",
+     "The Great British Bake Off",
+     2010,
+     "finished",
+     60,
+     10
+    ],
+    [
+     "tv",
+     "RuPaul's Drag Race",
+     2009,
+     "finished",
+     80,
+     30
+    ],
+    [
+     "tv",
+     "Queer Eye",
+     2018,
+     "finished",
+     30,
+     50
+    ],
+    [
+     "tv",
+     "Love Is Blind",
+     2020,
+     "finished",
+     30,
+     20
+    ],
+    [
+     "tv",
+     "Selling Sunset",
+     2019,
+     "finished",
+     25,
+     60
+    ],
+    [
+     "tv",
+     "Below Deck",
+     2013,
+     "finished",
+     40,
+     90
+    ],
+    [
+     "tv",
+     "Nailed It!",
+     2018,
+     "finished",
+     18,
+     120
+    ],
+    [
+     "tv",
+     "Married at First Sight",
+     2015,
+     "watching",
+     8,
+     3
+    ]
+   ],
+   "expect": {
+    "series_share_min": 0.8,
+    "genre_share": {
+     "Reality": 0.4
+    },
+    "moods_none": [
+     "dark",
+     "scary",
+     "violent"
+    ]
+   }
+  },
+  {
+   "id": "british-mystery",
+   "name": "The British crime and mystery viewer",
+   "description": "Loves British detective series, from cosy village whodunnits to tense police dramas: a good puzzle, a strong lead, a sense of place. Mostly series, the odd whodunnit film. Doesn't like gore, horror or loud action.",
+   "history": [
+    [
+     "tv",
+     "Broadchurch",
+     2013,
+     "finished",
+     24,
+     40
+    ],
+    [
+     "tv",
+     "Line of Duty",
+     2012,
+     "finished",
+     36,
+     60
+    ],
+    [
+     "tv",
+     "Vera",
+     2011,
+     "finished",
+     40,
+     30
+    ],
+    [
+     "tv",
+     "Midsomer Murders",
+     1997,
+     "finished",
+     60,
+     20
+    ],
+    [
+     "tv",
+     "Shetland",
+     2013,
+     "finished",
+     30,
+     80
+    ],
+    [
+     "tv",
+     "Death in Paradise",
+     2011,
+     "watching",
+     30,
+     5
+    ],
+    [
+     "tv",
+     "Happy Valley",
+     2014,
+     "finished",
+     18,
+     100
+    ],
+    [
+     "movie",
+     "Knives Out",
+     2019,
+     "finished",
+     1,
+     50
+    ],
+    [
+     "tv",
+     "Unforgotten",
+     2015,
+     "finished",
+     24,
+     70
+    ]
+   ],
+   "expect": {
+    "series_share_min": 0.6,
+    "country_share": {
+     "GB": 0.4
+    },
+    "row_words_any": "british|mystery|detective|crime|whodunnit|police|murder|case"
+   }
+  },
+  {
+   "id": "k-drama",
+   "name": "The K-drama devotee",
+   "description": "Watches Korean drama series: romance, slice of life, workplace stories and the odd thriller. Loves warm, emotional, romantic stories with a happy ending; almost only series.",
+   "history": [
+    [
+     "tv",
+     "Crash Landing on You",
+     2019,
+     "finished",
+     16,
+     40
+    ],
+    [
+     "tv",
+     "Extraordinary Attorney Woo",
+     2022,
+     "finished",
+     16,
+     20
+    ],
+    [
+     "tv",
+     "Squid Game",
+     2021,
+     "finished",
+     9,
+     200
+    ],
+    [
+     "tv",
+     "Itaewon Class",
+     2020,
+     "finished",
+     16,
+     80
+    ],
+    [
+     "tv",
+     "Business Proposal",
+     2022,
+     "finished",
+     12,
+     30
+    ],
+    [
+     "tv",
+     "Reply 1988",
+     2015,
+     "finished",
+     20,
+     120
+    ],
+    [
+     "tv",
+     "Hometown Cha-Cha-Cha",
+     2021,
+     "finished",
+     16,
+     60
+    ],
+    [
+     "tv",
+     "Move to Heaven",
+     2021,
+     "finished",
+     10,
+     90
+    ]
+   ],
+   "expect": {
+    "language_share": {
+     "ko": 0.5
+    },
+    "series_share_min": 0.7
+   }
+  },
+  {
+   "id": "teen",
+   "name": "The teen and young-adult viewer",
+   "description": "A 16-year-old who watches teen and young-adult series and films: high-school drama, first love, friendship, mystery and a bit of the supernatural. Light and bingeable; nothing too graphic or slow.",
+   "history": [
+    [
+     "tv",
+     "Stranger Things",
+     2016,
+     "finished",
+     34,
+     60
+    ],
+    [
+     "tv",
+     "Wednesday",
+     2022,
+     "finished",
+     8,
+     30
+    ],
+    [
+     "tv",
+     "Outer Banks",
+     2020,
+     "finished",
+     30,
+     20
+    ],
+    [
+     "tv",
+     "Never Have I Ever",
+     2020,
+     "finished",
+     40,
+     90
+    ],
+    [
+     "tv",
+     "The Summer I Turned Pretty",
+     2022,
+     "finished",
+     15,
+     10
+    ],
+    [
+     "movie",
+     "To All the Boys I've Loved Before",
+     2018,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "tv",
+     "Heartstopper",
+     2022,
+     "finished",
+     16,
+     45
+    ],
+    [
+     "movie",
+     "The Hunger Games",
+     2012,
+     "finished",
+     1,
+     70
+    ]
+   ],
+   "expect": {
+    "mature_share_max": 0.3,
+    "series_share_min": 0.4
+   }
+  },
+  {
+   "id": "classic-film",
+   "name": "The classic film buff",
+   "description": "Loves classic Hollywood and world cinema from the 1940s to the 1970s: film noir, Hitchcock, Kurosawa, big epics, screwball comedies. Rarely watches anything made after 1980 and avoids modern franchises.",
+   "history": [
+    [
+     "movie",
+     "Casablanca",
+     1942,
+     "finished",
+     1,
+     30
+    ],
+    [
+     "movie",
+     "Vertigo",
+     1958,
+     "finished",
+     1,
+     60
+    ],
+    [
+     "movie",
+     "12 Angry Men",
+     1957,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "movie",
+     "Chinatown",
+     1974,
+     "finished",
+     1,
+     20
+    ],
+    [
+     "movie",
+     "Lawrence of Arabia",
+     1962,
+     "finished",
+     1,
+     120
+    ],
+    [
+     "movie",
+     "Some Like It Hot",
+     1959,
+     "finished",
+     1,
+     45
+    ],
+    [
+     "movie",
+     "The Third Man",
+     1949,
+     "finished",
+     1,
+     75
+    ],
+    [
+     "movie",
+     "Rear Window",
+     1954,
+     "finished",
+     1,
+     15
+    ],
+    [
+     "movie",
+     "Seven Samurai",
+     1954,
+     "finished",
+     1,
+     100
+    ],
+    [
+     "movie",
+     "Sunset Boulevard",
+     1950,
+     "finished",
+     1,
+     50
+    ]
+   ],
+   "expect": {
+    "median_year_max": 1985,
+    "films_share_min": 0.8
+   }
+  },
+  {
+   "id": "fantasy",
+   "name": "The fantasy epic fan",
+   "description": "Loves fantasy and epic worldbuilding: dragons, magic, quests, political intrigue, big battles. Big series and film sagas, live action and animated.",
+   "history": [
+    [
+     "tv",
+     "Game of Thrones",
+     2011,
+     "finished",
+     73,
+     200
+    ],
+    [
+     "movie",
+     "The Lord of the Rings: The Fellowship of the Ring",
+     2001,
+     "finished",
+     1,
+     300
+    ],
+    [
+     "tv",
+     "The Witcher",
+     2019,
+     "finished",
+     24,
+     60
+    ],
+    [
+     "tv",
+     "House of the Dragon",
+     2022,
+     "finished",
+     18,
+     30
+    ],
+    [
+     "movie",
+     "Harry Potter and the Prisoner of Azkaban",
+     2004,
+     "finished",
+     1,
+     150
+    ],
+    [
+     "tv",
+     "Arcane",
+     2021,
+     "finished",
+     18,
+     45
+    ],
+    [
+     "tv",
+     "The Wheel of Time",
+     2021,
+     "finished",
+     8,
+     90
+    ],
+    [
+     "movie",
+     "Dune",
+     2021,
+     "finished",
+     1,
+     70
+    ]
+   ],
+   "expect": {
+    "moods_any": [
+     "epic"
+    ],
+    "row_words_any": "fantasy|epic|magic|dragon|quest|myth|sword|realm|world"
+   }
+  },
+  {
+   "id": "sport",
+   "name": "The sports-story fan",
+   "description": "Watches anything about sport: behind-the-scenes documentaries, underdog dramas and true sports stories. Football, Formula 1, boxing and basketball. Likes rousing, human stories.",
+   "history": [
+    [
+     "tv",
+     "Formula 1: Drive to Survive",
+     2019,
+     "finished",
+     40,
+     20
+    ],
+    [
+     "tv",
+     "Ted Lasso",
+     2020,
+     "finished",
+     34,
+     60
+    ],
+    [
+     "tv",
+     "The Last Dance",
+     2020,
+     "finished",
+     10,
+     120
+    ],
+    [
+     "movie",
+     "Moneyball",
+     2011,
+     "finished",
+     1,
+     90
+    ],
+    [
+     "movie",
+     "Rocky",
+     1976,
+     "finished",
+     1,
+     200
+    ],
+    [
+     "movie",
+     "Ford v Ferrari",
+     2019,
+     "finished",
+     1,
+     70
+    ],
+    [
+     "tv",
+     "Sunderland 'Til I Die",
+     2018,
+     "finished",
+     14,
+     150
+    ],
+    [
+     "movie",
+     "Rush",
+     2013,
+     "finished",
+     1,
+     100
+    ],
+    [
+     "tv",
+     "Welcome to Wrexham",
+     2022,
+     "watching",
+     12,
+     4
+    ]
+   ],
+   "expect": {
+    "row_words_any": "sport|football|racing|underdog|athlete|boxing|game|team|champion|race"
+   }
+  },
+  {
+   "id": "one-doc",
+   "name": "One documentary so far",
+   "description": "Set up Sparrow last week and has watched one thing: a nature documentary film. Watches a bit of everything with a partner (films more than series, comedies, thrillers, the odd documentary); no strong habits yet. Not into children's titles.",
+   "history": [
+    [
+     "movie",
+     "My Octopus Teacher",
+     2020,
+     "finished",
+     1,
+     3
+    ]
+   ],
+   "expect": {
+    "genre_share_max": {
+     "Documentary": 0.5
+    }
+   }
+  },
+  {
+   "id": "one-series",
+   "name": "One series so far",
+   "description": "New to Sparrow; has watched one thing, all of Breaking Bad, over the last month. Likes gripping drama but is open to films and series of every kind, and wants to find what to watch next without being buried in crime.",
+   "history": [
+    [
+     "tv",
+     "Breaking Bad",
+     2008,
+     "finished",
+     62,
+     4
+    ]
+   ],
+   "expect": {
+    "genre_share_max": {
+     "Crime": 0.6
+    },
+    "films_share_min": 0.15
+   }
+  }
+ ]
+}

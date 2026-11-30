@@ -38,6 +38,7 @@ import {
 } from "./ui";
 import { scope } from "./Collection";
 import { CastRow, SeasonEpisodes, TitleInfo } from "./TitleParts";
+import { Liked } from "./ForYou";
 import {
   StorageOptions,
   places,
@@ -190,6 +191,13 @@ export default function Title({ user }: { user: User }) {
                 </button>
               )}
               <span className="hero-icons">
+                {title.tmdb_id && (
+                  <Liked
+                    mediaType={title.media_type}
+                    tmdbId={title.tmdb_id}
+                    title={title.title}
+                  />
+                )}
                 {user.role !== "viewer" && title.tmdb_id && (
                   <CollectionCare
                     mediaType={title.media_type}

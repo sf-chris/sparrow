@@ -2059,6 +2059,265 @@ a.tonight-art:hover .still img {
   padding: 0 0.2rem;
 }
 
+/* For you: picks under the search box, before anything is typed. Columns:
+   six across on a desktop (two rows of six picks), four on a tablet; shelves
+   page through the same columns. A phone swipes every row sideways. */
+.for-you {
+  --cols: 6;
+  --gap: clamp(0.9rem, 1.4vw, 1.4rem);
+}
+@media (max-width: 1180px) {
+  .for-you {
+    --cols: 4;
+  }
+}
+.for-you .bar {
+  flex-wrap: wrap;
+  row-gap: 0.4rem;
+}
+.for-you .bar h2 {
+  white-space: nowrap;
+}
+.for-you .bar-end {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.for-you-persona {
+  max-width: 62ch;
+  margin-top: 0.9rem;
+  color: var(--ink-2);
+  font-size: var(--t-body);
+  line-height: 1.45;
+}
+.for-you-note {
+  margin-top: 0.9rem;
+}
+.for-you-refresh {
+  width: 1.85rem;
+  height: 1.85rem;
+  color: inherit;
+}
+.for-you-refresh:hover {
+  background: color-mix(in oklch, currentColor 16%, transparent);
+}
+.for-you-refresh:disabled {
+  background: transparent;
+  cursor: default;
+}
+.for-you-refresh .spin {
+  animation: spin 1s linear infinite;
+}
+.for-you-picks {
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 1.9rem var(--gap);
+  padding-top: 1.25rem;
+}
+.pick {
+  position: relative;
+}
+.pick-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.35;
+}
+.pick .cover-title .owned {
+  margin-left: 0.3rem;
+  vertical-align: -0.3rem;
+}
+/* Seen it / Not for me: on the cover's corner, shown on hover or focus
+   (always on touch screens). */
+.pick-actions {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  display: flex;
+  gap: 0.3rem;
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
+}
+.pick:hover .pick-actions,
+.pick:focus-within .pick-actions {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .pick-actions {
+    opacity: 1;
+  }
+}
+.pick-action {
+  display: grid;
+  place-items: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border: 0;
+  border-radius: 50%;
+  background: oklch(19.5% 0.01 75 / 0.78);
+  color: oklch(100% 0 0);
+}
+.pick-action:hover,
+.pick-action:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+/* Seen it asks: liked it? Over the top of the cover until answered. */
+.pick-ask {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  right: 0.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.55rem 0.55rem;
+  border-radius: var(--radius);
+  background: oklch(19.5% 0.01 75 / 0.88);
+  color: oklch(100% 0 0);
+}
+.pick-ask-q {
+  flex-basis: 100%;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.pick-ask .pick-action {
+  background: oklch(100% 0 0 / 0.16);
+}
+.pick-skip {
+  margin-left: auto;
+  padding: 0.2rem 0.25rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--t-meta);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* Shelves: named rows under the picks that scroll sideways. */
+.shelf {
+  margin-top: 2.4rem;
+}
+.shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 2px solid var(--ink);
+}
+.shelf-head h3 {
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: 850;
+  font-stretch: 78%;
+  line-height: 1.1;
+  text-transform: var(--case-display);
+}
+.shelf-arrows {
+  display: flex;
+  flex: none;
+  gap: 0.2rem;
+}
+.shelf-arrow {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+}
+.shelf-arrow:hover:not(:disabled) {
+  background: var(--paper-sink);
+}
+.shelf-arrow:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .shelf-arrows {
+    display: none; /* rows swipe */
+  }
+}
+.shelf-row {
+  display: flex;
+  gap: var(--gap);
+  margin: 0 -0.3rem;
+  padding: 1.2rem 0.3rem 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 0.3rem;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+.shelf-row > li {
+  flex: none;
+  width: calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));
+  scroll-snap-align: start;
+}
+.shelf-row > li.rate {
+  width: calc((100% - (var(--cols) + 1) * var(--gap)) / (var(--cols) + 2));
+}
+@media (max-width: 760px) {
+  /* Every row swipes, edge to edge, the next cover peeking in. */
+  .for-you-picks,
+  .shelf-row {
+    display: flex;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: var(--gutter);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .for-you-picks::-webkit-scrollbar,
+  .shelf-row::-webkit-scrollbar {
+    display: none;
+  }
+  .for-you-picks {
+    padding-bottom: 0.6rem;
+  }
+  .for-you-picks > li {
+    flex: none;
+    width: min(42vw, 13rem);
+    scroll-snap-align: start;
+  }
+  .shelf-row > li {
+    width: min(36vw, 11rem);
+  }
+  .shelf-row > li.rate {
+    width: min(29vw, 9rem);
+  }
+}
+.rate-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
+.rate-action {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.1rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink);
+}
+.rate-action:hover,
+.rate-action:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 /* ─── A title: the hero ─────────────────────────────────────────
    One picture across the screen. On it, only what you came for: what it
    is, play, request. Follow and the ⓘ sit beside them as two quiet icons;
@@ -5022,4 +5281,392 @@ button.link:hover {
 .cast-row:focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
+}
+
+/* For you: taste in a few words, and the panel to say it in your own. */
+.for-you-taste {
+  max-width: 62ch;
+}
+.taste-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.15rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-meta);
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+}
+.tone-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  margin-top: 0.55rem;
+}
+.tone-words ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tone-words li {
+  padding: 0.15rem 0.55rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-weight: 650;
+}
+.taste-panel {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 44rem;
+  margin-top: 1rem;
+  padding: 1rem 1.1rem 1.1rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--radius);
+}
+.taste-field {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.6rem;
+}
+.taste-field label,
+.taste-people legend {
+  padding-top: 0.45rem;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.taste-field :is(textarea, input) {
+  width: 100%;
+  min-height: var(--control);
+  padding: 0.45rem 0.7rem;
+  border: 1.5px solid var(--rule);
+  border-radius: calc(var(--radius) * 0.75);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.taste-field .btn {
+  min-height: var(--control);
+  padding: 0 1rem;
+  font-size: var(--t-small);
+}
+.taste-shelves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-left: 9.1rem;
+}
+.taste-shelves li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.65rem;
+  border-radius: var(--pill);
+  background: var(--paper-sink);
+  font-size: var(--t-small);
+}
+.taste-shelves button {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}
+.taste-shelves button:hover {
+  background: color-mix(in oklch, currentColor 14%, transparent);
+}
+.taste-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.taste-people legend {
+  float: left;
+  width: 8.5rem;
+  padding-top: 0;
+}
+.taste-people label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--t-small);
+}
+@media (max-width: 640px) {
+  .taste-field {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .taste-field label {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+  .taste-shelves {
+    margin-left: 0;
+  }
+  .taste-people legend {
+    float: none;
+    width: 100%;
+  }
+}
+/* Why not? Chips over the cover, and beside a title's thumbs. */
+.why-chip {
+  padding: 0.25rem 0.55rem;
+  border: 0;
+  border-radius: var(--pill);
+  background: oklch(100% 0 0 / 0.16);
+  color: inherit;
+  font: inherit;
+  font-size: var(--t-meta);
+  font-weight: 650;
+}
+.why-chip:hover,
+.why-chip:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.pick-ask.why {
+  gap: 0.3rem;
+}
+.rate.pick .pick-ask {
+  top: 0.4rem;
+}
+.hero-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: 0.4rem;
+}
+/* A shelf with a theme page: its name and See all lead there. */
+.shelf-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  color: inherit;
+  text-decoration: none;
+}
+.shelf-link svg {
+  opacity: 0;
+  transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
+}
+.shelf-link:hover svg,
+.shelf-link:focus-visible svg {
+  opacity: 1;
+  transform: translateX(2px);
+}
+.shelf-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.6rem;
+}
+.shelf-all {
+  color: var(--ink);
+  font-size: var(--t-meta);
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+}
+
+/* A theme page: everything behind one row, your top picks first, and two
+   sliders that lean it darker or lighter, easier or more demanding. */
+.theme-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-bottom: 0.9rem;
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-weight: 750;
+  text-decoration: none;
+}
+.theme-back:hover {
+  color: var(--ink);
+}
+.theme-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.8rem 2rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 2px solid var(--ink);
+}
+.theme-head h1 {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4.2vw, 3.4rem);
+  font-weight: 850;
+  font-stretch: 78%;
+  line-height: 0.98;
+  text-transform: var(--case-display);
+  text-wrap: balance;
+}
+.theme-about {
+  max-width: 62ch;
+  margin-top: 0.7rem;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.theme-sliders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.4rem;
+}
+.theme-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--t-meta);
+  font-weight: 650;
+}
+.theme-slider-end {
+  min-width: 4.6rem;
+  color: var(--ink-2);
+}
+.theme-slider-end:first-of-type {
+  text-align: right;
+}
+.theme-slider input {
+  width: 7.5rem;
+  accent-color: var(--accent);
+}
+.theme-top .for-you-picks {
+  padding-top: 1.4rem;
+}
+@media (max-width: 640px) {
+  .theme-sliders {
+    width: 100%;
+  }
+  .theme-slider {
+    flex: 1 1 100%;
+  }
+  .theme-slider input {
+    flex: 1;
+    width: auto;
+  }
+  .theme-slider-end {
+    min-width: 0;
+  }
+}
+
+/* For you before anything is connected, and the Z.ai note. */
+.for-you-setup {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 40rem;
+  margin-top: 1rem;
+  padding: 1rem 1.2rem 1.1rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+}
+.for-you-setup h3 {
+  font-size: var(--t-body);
+  font-weight: 800;
+}
+.for-you-setup ol,
+.for-you-model ol {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.3rem;
+  list-style: decimal;
+}
+.for-you-setup a,
+.for-you-model a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.for-you-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.4rem 0.6rem;
+  max-width: 44rem;
+  margin-top: 0.9rem;
+  padding: 0.55rem 0.5rem 0.55rem 0.85rem;
+  border-left: 3px solid var(--rule);
+  font-size: var(--t-small);
+}
+.for-you-model ol {
+  grid-column: 1 / -1;
+}
+.for-you-model .icon-btn {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+/* Your list: titles kept without downloading. */
+.bar-button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--reverse-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.bar-button:hover {
+  text-decoration: underline;
+}
+.your-list .page-head .lede {
+  max-width: 44rem;
+}
+.list-marks {
+  margin-top: 1rem;
+}
+.list-covers {
+  margin-top: 1rem;
+}
+.list-more {
+  margin-top: 1rem;
+}
+.bring-list .field-label {
+  padding-top: 0.45rem;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.bring-list .segmented {
+  justify-self: start;
+}
+.bring-list input[type="file"] {
+  border-style: dashed;
+}
+.bring-help {
+  font-size: var(--t-meta);
+}
+.bring-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  font-size: var(--t-small);
+}
+.bring-error {
+  color: var(--red);
+}
+@media (max-width: 40rem) {
+  .bring-list .taste-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

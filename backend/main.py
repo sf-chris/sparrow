@@ -280,9 +280,11 @@ async def lifespan(app: FastAPI):
     titles = title_index.current()
     if titles:
         titles.start()  # builds and refreshes itself from TMDB
+    recommendations.start()  # each person's For you set, on their schedule
     await connect.start()
     yield
     await connect.stop()
+    await recommendations.stop()
     if titles:
         await titles.stop()
     await subtitles.stop()
@@ -1395,6 +1397,8 @@ from .agents.discovery import install_discovery
 discovery = install_discovery(app, accounts, catalogue, lambda: agent_service)
 from .agents.ledger import install_ledger
 install_ledger(app, lambda: agent_service)
+from .agents.recommendations import install_recommendations
+recommendations = install_recommendations(app, accounts, storage, lambda: agent_service)
 
 # ─── Static file serving ──────────────────────────────────────────────────────
 

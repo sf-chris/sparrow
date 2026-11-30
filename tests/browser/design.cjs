@@ -20,13 +20,17 @@ const path = require('node:path');
       await page.waitForTimeout(150);
       await page.evaluate(() => Promise.all([document.fonts.load('400 16px "Archivo"'), document.fonts.load('900 48px "Archivo"')]));
       await page.evaluate(() => document.fonts.ready);
-      await page.evaluate(() => Promise.all([...document.images].map(image => image.decode().catch(() => {}))));
+      await page.evaluate(() => Promise.race([Promise.all([...document.images].map(image => image.decode().catch(() => {}))), new Promise(done => setTimeout(done, 5000))]));
       const layout = await page.evaluate(() => ({
         overflow: document.documentElement.scrollWidth > innerWidth,
         offenders: [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => `${el.tagName.toLowerCase()}.${el.getAttribute('class') || ''}`).slice(0, 6),
         fonts: [...document.fonts].some(f => f.family.replace(/"/g, '') === 'Archivo' && f.status === 'loaded'),
         brokenImages: [...document.images].filter(i => !i.complete || !i.naturalWidth).length,
         clippedControls: [...document.querySelectorAll('button, input, select, textarea')].filter(el => {
+          // Controls in a row that scrolls sideways (a shelf) scroll into view.
+          for (let up = el.parentElement; up; up = up.parentElement) {
+            if (/auto|scroll/.test(getComputedStyle(up).overflowX) && up.scrollWidth > up.clientWidth) return false;
+          }
           const r = el.getBoundingClientRect();
           return r.width && r.height && (r.left < -1 || r.right > innerWidth + 1);
         }).map(el => el.getAttribute('aria-label') || el.textContent.trim()),

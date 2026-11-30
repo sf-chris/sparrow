@@ -134,6 +134,136 @@ async def suggest(query, *args, **kwargs):
     ]
 
 
+# A fictional catalogue for For you: titles beyond the collection, with
+# genres, themes and people, so taste and picks run for real offline.
+PICKS = {
+    201: ("Salt and Iron", "movie", ["Drama", "Mystery"], ["lighthouse", "island"]),
+    202: ("The Glass Orchard", "movie", ["Drama"], ["family", "grief"]),
+    203: ("Low Tide Club", "tv", ["Comedy", "Drama"], ["seaside", "friendship"]),
+    204: ("Signal Fire", "movie", ["Science Fiction", "Mystery"], ["radio", "first contact"]),
+    205: ("Paper Lanterns", "movie", ["Romance", "Drama"], ["festival", "letters"]),
+    206: ("Night Ferry", "tv", ["Crime", "Mystery"], ["island", "detective"]),
+    207: ("Borrowed Light", "movie", ["Drama"], ["lighthouse", "grief"]),
+    208: ("The Cartographer", "movie", ["Adventure", "Drama"], ["maps", "island"]),
+    209: ("Small Hours", "tv", ["Drama", "Mystery"], ["radio", "night"]),
+    210: ("Driftwood Kings", "movie", ["Comedy"], ["seaside", "friendship"]),
+    211: ("The Ninth Wave", "movie", ["Thriller", "Mystery"], ["storm", "island"]),
+    212: ("Copper Sky", "tv", ["Science Fiction", "Drama"], ["first contact", "family"]),
+    213: ("Hollow Pines", "movie", ["Mystery"], ["forest", "detective"]),
+    214: ("Afterglow", "movie", ["Romance"], ["letters", "seaside"]),
+    # Enough beyond the top picks for shelves.
+    215: ("The Lamplighter", "movie", ["Drama", "Romance"], ["lighthouse", "letters"]),
+    216: ("The Quiet Coast", "tv", ["Drama", "Mystery"], ["island", "grief"]),
+    217: ("Saltmarsh", "movie", ["Mystery", "Thriller"], ["storm", "detective"]),
+    218: ("Northern Static", "movie", ["Science Fiction", "Thriller"], ["radio", "night"]),
+    219: ("The Long Field", "movie", ["Drama"], ["family", "farm"]),
+    220: ("Kite Season", "movie", ["Comedy", "Romance"], ["seaside", "festival"]),
+    221: ("Bellwether", "tv", ["Crime", "Drama"], ["detective", "island"]),
+    222: ("Ember Road", "movie", ["Adventure", "Drama"], ["maps", "journey"]),
+    223: ("Undertow", "movie", ["Thriller"], ["storm", "island"]),
+    224: ("The Stargazers", "tv", ["Science Fiction", "Drama"], ["first contact", "night"]),
+    225: ("Glasshouse", "movie", ["Drama", "Mystery"], ["family", "secrets"]),
+    226: ("Pier Pressure", "tv", ["Comedy"], ["seaside", "friendship"]),
+    227: ("The Map Room", "movie", ["Adventure", "Mystery"], ["maps", "island"]),
+    228: ("Winter Letters", "movie", ["Romance", "Drama"], ["letters", "grief"]),
+    229: ("Fogbound", "movie", ["Mystery", "Thriller"], ["lighthouse", "storm"]),
+    230: ("Radio Nowhere", "tv", ["Mystery", "Science Fiction"], ["radio", "night"]),
+    231: ("The Orchard Keeper", "movie", ["Drama"], ["family", "farm"]),
+    232: ("Tidewater", "tv", ["Drama"], ["island", "family"]),
+    233: ("Lantern Bay", "movie", ["Comedy", "Drama"], ["festival", "seaside"]),
+    234: ("The Signalman", "movie", ["Thriller", "Mystery"], ["radio", "detective"]),
+    235: ("Second Sunrise", "movie", ["Romance"], ["letters", "journey"]),
+    236: ("Shipwright", "tv", ["Drama", "Adventure"], ["island", "maps"]),
+    237: ("Moth Hour", "movie", ["Mystery"], ["night", "forest"]),
+    238: ("Brightwater", "movie", ["Comedy"], ["friendship", "seaside"]),
+    239: ("Cold Meridian", "movie", ["Science Fiction", "Adventure"], ["first contact", "maps"]),
+    240: ("The Keeper's Daughter", "movie", ["Drama", "Mystery"], ["lighthouse", "family"]),
+    241: ("The Surveyors", "movie", ["History", "Adventure"], ["maps", "journey"]),
+    242: ("Dust and Lanterns", "movie", ["Western"], ["festival", "lighthouse"]),
+    243: ("Islanders", "movie", ["Documentary"], ["island", "family"]),
+    244: ("The Wireless War", "movie", ["History", "War"], ["radio", "letters"]),
+}
+GENRE_IDS = {"Drama": 18, "Mystery": 9648, "Comedy": 35, "Science Fiction": 878, "Romance": 10749,
+             "Crime": 80, "Adventure": 12, "Thriller": 53, "History": 36, "Western": 37, "Documentary": 99,
+             "War": 10752}
+
+
+def pick_details(identity):
+    name, kind, genres, themes = PICKS[identity]
+    people = [{"id": 900 + identity % 4, "name": ["Petra Lind", "Arno Vale", "Ines Moreau", "Kofi Mensah"][identity % 4],
+               "job": "Director", "order": 0}]
+    return {
+        "id": identity, "title": name, "name": name, "media_type": kind,
+        "overview": "An original title from Sparrow's fictional test catalogue.",
+        "release_date": f"20{10 + identity % 15}-03-01", "first_air_date": f"20{10 + identity % 15}-03-01",
+        "original_language": "en", "poster_path": f"/art/{identity}.svg", "vote_average": 7.6 - identity % 5 / 10,
+        "vote_count": 800 + identity * 3, "popularity": 30.0, "genres": [{"name": g} for g in genres],
+        "genre_ids": [GENRE_IDS[g] for g in genres],
+        "keywords": {"keywords" if kind == "movie" else "results": [{"id": 3000 + i, "name": t} for i, t in enumerate(themes)]},
+        "credits": {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}], "crew": people},
+        "aggregate_credits": {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}]},
+        "created_by": people if kind == "tv" else [],
+        "runtime": 95 if identity % 2 else 125, "episode_run_time": [28], "number_of_seasons": 2,
+    }
+
+
+async def fixture_catalogue(path, params):
+    parts = path.strip("/").split("/")
+    listing = [pick_details(i) for i in PICKS]
+    # Each question gets its own twenty (the catalogue lists twenty a page).
+    turn = sum(map(ord, path + repr(sorted(params.items())))) % len(listing)
+    listing = listing[turn:] + listing[:turn]
+    if parts[0] == "search" and parts[1] in ("movie", "tv"):
+        wanted = str(params.get("query", "")).lower()
+        return {"results": [pick_details(i) for i, (name, kind, _, _) in PICKS.items()
+                            if kind == parts[1] and name.lower() == wanted]}
+    if parts[0] == "find":
+        return {"movie_results": [], "tv_results": []}
+    if parts[0] == "discover" and "without_genres" in params:
+        # Their themes outside their genres.
+        skip = {int(g) for g in params["without_genres"].split(",")}
+        return {"results": [d for d in listing if not skip & set(d["genre_ids"])]}
+    if parts[0] in ("trending", "discover") or (len(parts) > 2 and parts[2] in ("recommendations", "combined_credits")) \
+            or parts[-1] == "top_rated":
+        return {"results": listing, "cast": listing, "crew": []}
+    identity = int(parts[1])
+    if identity in PICKS:
+        return pick_details(identity)
+    base = details(identity)
+    base["keywords"] = {"keywords": [{"id": 3000, "name": "lighthouse"}, {"id": 3001, "name": "island"}]}
+    base["credits"] = {"cast": [{"id": 950, "name": "Mara Ellison", "order": 0}],
+                       "crew": [{"id": 900, "name": "Petra Lind", "job": "Director"}]}
+    base["aggregate_credits"] = base["credits"]
+    base["vote_average"], base["vote_count"] = 7.4, 900
+    return base
+
+
+m.recommendations.catalog.fetch = fixture_catalogue
+
+
+# Title profiles without a model: the Cataloguer's batches answered from the
+# fixture's genres and themes, so moods, mood rows and theme pages run.
+from backend.agents import taste as T  # noqa: E402
+from backend.agents import title_profiles as P  # noqa: E402
+
+
+async def fixture_profiles(system, prompt, schema):
+    rows = []
+    for line in prompt.splitlines()[1:]:
+        key = line.split(" | ")[0]
+        kind, number = key.split(":")
+        name, _, genres, themes = PICKS.get(int(number), ("", kind, ["Drama", "Mystery"], ["lighthouse", "island"]))
+        guess = P.estimate(T.Title(kind, int(number), name, genres=genres, keywords=themes))
+        dials = [round(guess.dials[n]) for n in P.NAMES]
+        dials[0] = 2 + int(number) % 4  # how dark varies, for the theme page's slider
+        rows.append({"id": key, "d": dials, "vibe": ["quiet"], "subjects": themes, "setting": [],
+                     "best_for": "a quiet evening", "feel": f"{name or 'This one'} feels like the sea at night.",
+                     "known": True})
+    return {"titles": rows}, {"input_tokens": 100, "output_tokens": 50}
+
+
+m.recommendations.cataloguer = lambda: P.Cataloguer(m.recommendations.profiles, fixture_profiles, "fixture",
+                                                    allowance=1.0)
 m.meta_svc.tmdb_quick_suggest = suggest
 # Find searches the title index; the fixture's titles are the whole catalogue,
 # with their covers served locally and no live catalogue search.
@@ -197,6 +327,8 @@ async def lifespan(app):
         art_dir.mkdir(exist_ok=True)
         (art_dir / f"{identity}.svg").write_text(fixture_art(identity, title))
         (art_dir / f"{identity}-backdrop.svg").write_text(fixture_art(identity, title, wide=True))
+    for identity, (title, *_rest) in PICKS.items():
+        (STATE / "art" / f"{identity}.svg").write_text(fixture_art(101 + identity % 6, title))
     titles = title_index.current()
     titles.store(
         (kind, identity, title, "", "2024", 10.0 - identity / 100, 100, 7.0, f"/art/{identity}.svg")

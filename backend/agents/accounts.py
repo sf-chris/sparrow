@@ -87,6 +87,9 @@ class Policy(BaseModel):
     max_file_size_gb: float = Field(default=0, ge=0, le=1000)
     max_agent_calls: int = Field(default=40, ge=1, le=200)
     max_agent_dollars: float = Field(default=3, gt=0, le=100)
+    # For you, a month, for the whole household (title profiles and new
+    # picks); past it, picks are made in code until the next month. 0: code only.
+    for_you_dollars: float = Field(default=5, ge=0, le=100)
 
 
 def digest(value: str) -> str:
@@ -364,7 +367,7 @@ class Accounts:
             row = db.execute("SELECT * FROM server_preferences WHERE id=1").fetchone()
         return {
             "defaults": {**Preferences().model_dump(), **json.loads(row["defaults"])},
-            "policy": json.loads(row["policy"]),
+            "policy": {**Policy().model_dump(), **json.loads(row["policy"])},
             "revision": row["revision"],
         }
 

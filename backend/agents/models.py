@@ -54,6 +54,7 @@ class AgentKind(str, Enum):
     MEDIA = "media"
     LIBRARIAN = "librarian"
     DISCOVERY = "discovery"
+    RECOMMENDER = "recommender"
     SUBTITLE = "subtitle"
 
 

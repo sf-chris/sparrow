@@ -98,6 +98,32 @@ ROLES: dict[str, Role] = {
         "discovery", "cheap", "Discovery: finds and inspects titles for a description; no acquisition authority",
         max_steps=8, max_tokens=1400,
         prompt=("backend.agents.discovery:Discovery.register",), tools=("backend.agents.discovery:Discovery.tools",)),
+    "recommender": Role(
+        "recommender", "smart", "Recommender: chooses a person's For you set and shelves from their taste and a scored shortlist; no acquisition authority",
+        # The smart model at low effort: in the persona benchmark it chose
+        # better and made fewer wrong picks than the cheap one
+        # (docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md). A set with its
+        # shelves, rows, recall and next interests costs about 6¢ (6.1¢ over
+        # twenty viewers on 1 December, once its finish tool repaired what it
+        # could instead of refusing; 11¢ before). The allowance is
+        # per person per day (its budget scope carries the date); each call
+        # reserves three worst cases, so it sits well above what a set costs.
+        # The loop re-reads its own prefix, which the provider caches; an
+        # uncached estimate refused the last calls of long sets.
+        # With rows it describes itself, next interests and typed shelves it
+        # takes a few more steps.
+        effort="low", max_steps=12, max_tokens=5000, max_dollars=0.50, cache=True,
+        prompt=("backend.agents.recommendations:Recommendations.SYSTEM",),
+        tools=("backend.agents.recommendations:Recommendations.tools",)),
+    "cataloguer": Role(
+        "cataloguer", "cheap", "Cataloguer: scores each title once on thirteen dials with vibe, subject and setting "
+        "tags, twenty titles per structured call; profiles are shared by the household",
+        # About 9¢ per thousand titles (measured over 3,192 titles in the
+        # persona benchmark, 30 November 2026); a new viewer's first set
+        # profiles about 250. The allowance is for the whole server per day;
+        # titles past it keep their estimates until the next day.
+        effort="low", max_steps=1, max_tokens=8000, max_dollars=0.30,
+        prompt=("backend.agents.title_profiles:SYSTEM",), tools=("backend.agents.title_profiles:SCHEMA",)),
     "fetch_scout": Role(
         "fetch", "fetch", "Fetch: the cheap model reads the scout's short list and proposes one row",
         note_only_limit=2, idle_backoff=3600, title_letters=8,

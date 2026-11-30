@@ -79,6 +79,8 @@ PHASES = {
     "picture_read": "the vision model reading picture subtitles",
     "discovery": "Discovery finding titles",
     "librarian": "the Librarian keeping followed titles current",
+    "recommender": "the Recommender choosing a person's For you set",
+    "cataloguer": "the Cataloguer profiling titles (dials and tags) for For you",
 }
 FETCH_PHASES = ("fetch", "scout_pick", "escalated_search", "stall")
 SEARCH_PHASES = FETCH_PHASES + ("pick_review",)

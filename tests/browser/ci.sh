@@ -34,4 +34,5 @@ SPARROW_VISUAL_OUT="$evidence/household" node tests/browser/household.cjs
 SPARROW_VISUAL_OUT="$evidence/design" node tests/browser/design.cjs
 SPARROW_VISUAL_OUT="$evidence/reimagined" node tests/browser/reimagined.cjs
 SPARROW_VISUAL_OUT="$evidence/follow-up" node tests/browser/follow-up.cjs
+SPARROW_VISUAL_OUT="$evidence/for-you" node tests/browser/for-you.cjs
 SPARROW_SCREENSHOT_OUT="${SPARROW_SCREENSHOT_OUT:-$evidence/screenshots}" node tests/browser/screenshots.cjs
