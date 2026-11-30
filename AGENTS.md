@@ -262,7 +262,7 @@ Everything new lives in `backend/agents/`:
 - Current model defaults: Fetch cheap with smart review and escalation
   (`SPARROW_FETCH_SCOUT=off` keeps it smart throughout), Media cheap with self-escalation,
   Librarian and Discovery cheap with bounded turns and spend, the Recommender
-  smart at low effort (better picks, fewer wrong ones, about 6.5¢ a set with shelves). Cheap is
+  smart at low effort (better picks, fewer wrong ones, about 10¢ a set with shelves, rows and next interests). Cheap is
   `glm-5.3-flash`, smart is `glm-5.3` (Z.ai key in Settings → Connections or
   `ZAI_API_KEY`). The subtitle agent (household switch) is managed by `glm-5.3`
   at high effort. Cheap page checkers (`glm-5.3-flash`, `glm-5.3` second opinion

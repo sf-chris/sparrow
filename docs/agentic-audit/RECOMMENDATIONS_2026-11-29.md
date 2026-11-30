@@ -141,6 +141,101 @@ against 3.35, and its names say what's on them. Without a model key, the
 code's shelves show. Shelves roughly double the agent's work: about 6.5¢ and a
 minute a set, against 2.6¢ for picks alone.
 
+## Profiles, moods and theme pages (30 November, second pass)
+
+The owner asked for world-standard techniques and then for twelve of them
+built: a profile for every title, taste on its dials, micro-genre rows, real
+awards, next interests, the agent writing rows, mood sliders, reasons for a
+thumbs-down, taste in their own words, rows for two, rows for the moment, and
+learning which rows land; theme pages behind each row; per person; tested on
+personas built from common viewing habits; with background work batched and
+priced, and the page fast.
+
+**What changed.** `title_profiles.py`: the Cataloguer (glm-5.3-flash, twenty
+titles per structured call) scores each title once on thirteen dials with
+vibe, subject and setting tags and a line on how it feels; profiles are shared
+by the household within a daily allowance for the server and estimated from
+genres without a model; awards come from Wikidata weekly. `taste.py`: moods
+(each dial's mean over what they like, its spread and how much it matters),
+limits from reasons, tone in the score, the set calibrated to the languages
+they watch, quality bars per kind. `themes.py`: rows described as queries;
+micro-genres; their mood in other genres; award rows; the moment's rows;
+rows for two; theme pages. `recommendations.py`: profiles before taste is read,
+the agent's row and recall tools, next interests, typed shelves, theme pages
+built after each set, rows seen and opened, and a set made only once the last
+was looked at. The persona file grew from ten to eighteen viewers, each with
+an `expect` block checked by code; the benchmark profiles titles for real,
+judges one theme page per viewer, measures read times, and gained a
+model-alone baseline.
+
+| Run | What it measured |
+|---|---|
+| 1 | The first build, code only for 12 viewers before it was stopped for fixes (its numbers are in the run log) |
+| alone | glm-5.3 alone: the history in, twelve picks and six shelves out of its memory, titles looked up afterwards |
+| 2 | Stopped: fixes below landed while it ran |
+| 3 | The branch: code only and agent, 18 viewers, three judge calls each |
+
+Fixes between runs 1 and 3, each found by a persona probe: series in other
+languages kept off every row for people who don't watch them; the mood search
+outside their genres finds well-known titles in their language (TMDB's best
+rated by average are niche titles with a few votes); network sitcoms no longer
+held back with procedurals; the set calibrated to the languages they watch (a
+world-cinema viewer's picks had drifted to English); quality bars per kind and
+a lighter prior for series (a teenager's films and good British series were
+shut out); the slate keeps to the same habits as the shelves; recall.
+
+| Run | Variant | Pick fit | Bad picks | Probably seen | Novelty | Shelf fit | Shelf misfits | Broad fit | Theme page fit | Theme misfits | Checks | Per set |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | agent | 4.10 | 3% | 27% | 3.28 | 3.74 | 25% | 3.25 | 3.42 | 32% | 177/179 (17/18 all) | 10.0¢ |
+| 3 | code only | 3.65 | 16% | 33% | 2.67 | 3.62 | 31% | 2.57 | 3.12 | 36% | 158/162 | – |
+| 4 | code only (the branch) | 3.61 | 18% | 38% | 2.61 | 3.51 | 30% | 2.11 | 3.40 | 31% | 158/162 | – |
+| alone | glm-5.3 from memory | 4.09 | 3% | 51% | 2.41 | 4.04 | 21% | – | – | – | 78/92; invented titles in 13 of 17 | 0.7¢ |
+| 14 (29 Nov) | agent, before | 3.96 | 2% | – | – | 3.63 | 25% | 3.50 | – | – | – | 6.5¢ |
+
+**The model alone.** The owner asked whether one big prompt to glm-5.3 would beat
+the system. The same judge rates its picks about as well (4.09), but half are
+titles the viewer has probably seen, its novelty is the lowest of the three,
+it can't know this week's releases or the household's library, and in 13 of
+17 viewers it named titles that don't exist or came out garbled ("No
+Country-adjacent: Blood Simple"). The judge is the same model, so it favours
+its own memory; it still flags half as already seen. The agent now has the
+model's knowledge where it helps: its recall tool names titles it knows and
+the catalogue checks each one before it can be picked.
+
+**Agent against code.** The agent's picks are 0.45 better with a fifth of the
+bad ones, its broadening shelves 0.7 better, and its theme pages 0.3 better
+(run 3, before theme pages were focused). Run 4's agent half stopped when the
+Z.ai account ran out of credit; the three agent sets it finished cost 7–11¢.
+The trimmed context (ten candidate shelves, thirty candidates a page, five
+rows) did not bring sets back to 6.5¢; recall, rows, next interests and typed
+shelves are what the extra 3–4¢ buys.
+
+**Theme pages.** Focusing a page on the subjects of what the person watched in
+its row (and a classic film buff's era) raised code-alone theme pages from
+3.12 to 3.40 and cut their misfits from 36% to 31%. The weakest remain narrow
+themes (a sports fan's documentaries, 1.8 before the focus).
+
+**Cost.** Profiles: 8.8¢ per thousand titles (3,192 titles in runs 1 and 2),
+about 250 for a new viewer's first set, shared by the household after. A set:
+about 10¢ for the agent, made only when something changed or a week passed
+and only once the last set was looked at. Reading the page took 1–2 ms on the
+server and a theme page under 1 ms; in the browser test a theme page opened in
+about 0.2 seconds.
+
+**A household.** With the real catalogue and agent, the crime-thriller viewer
+and the comfort-comedy viewer chose each other; the first typed "something for
+a rainy Sunday", wrote "Smart, tense crime; not much gore" and turned down The
+Raid as too violent. The set (122 s, 10¢) had "Rainy Sunday crime binges" (crime
+and drama series, tense and absorbing; its query kept), "For you and Sam"
+(Catch Me If You Can, White Collar, Better Call Saul, The Shawshank Redemption),
+and next interests of Nordic noir, true-crime docuseries, 1970s paranoid
+thrillers and Korean crime thrillers.
+
+**Decision.** Keep the agent and profiles: better picks, better broadening,
+better theme pages, no invented titles, and a page that is read, not made.
+The write-up page has every viewer's picks, shelves and first theme page.
+
+
 ## What each viewer got
 
 From the middle of the final code's three runs (run 8, first repeat), glm-5.3. Fit is the judge's mean for the set.
