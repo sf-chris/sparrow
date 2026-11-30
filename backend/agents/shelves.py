@@ -373,13 +373,17 @@ def choose(shelves: list[Shelf], size: int = SHOWN) -> list[Shelf]:
     return picked
 
 
-def arrange(chosen: list[tuple[Shelf, str, set]], taken: set, show: int = SHOW) -> list[tuple[Shelf, str, list]]:
+def arrange(chosen: list[tuple[Shelf, str, set]], taken: set, show: int = SHOW,
+            broad_first: bool = False) -> list[tuple[Shelf, str, list]]:
     """Each chosen shelf's titles, leaving out what's already on the page
     above it, so a title shows once. Shelves left too short are dropped."""
     taken = set(taken)
     # The shelf with the fewest titles to choose from claims its titles
     # first, so a broad row can't empty a narrow one; they show in order.
-    order = sorted(range(len(chosen)), key=lambda i: (len(chosen[i][0].items), i))
+    # broad_first: a row that broadens claims before all, when a page would
+    # otherwise lose it.
+    order = sorted(range(len(chosen)), key=lambda i: (broad_first and not chosen[i][0].broad,
+                                                      len(chosen[i][0].items), i))
     rows: dict[int, list] = {}
     for i in order:
         shelf, _, leave_out = chosen[i]

@@ -414,14 +414,53 @@ PAGE_ROWS = 10  # rows on a theme page under the top picks
 TOP = 12
 
 
-def theme_query(shelf: S.Shelf, titles: dict[str, T.Title], taste: T.Taste) -> Optional[Query]:
+def focus(shelf: S.Shelf, profiles: Optional[dict] = None, keys: Iterable[str] = ()) -> list[str]:
+    """What a row's titles are about, in the profiles' own words: subjects
+    shared by its titles (and the titles it came from, counted double), so a
+    sports fan's documentary page is about sport, not every documentary."""
+    counts: Counter = Counter()
+    names: dict[str, str] = {}
+    sources = [(s.profile, 1) for s in shelf.items[:12]]
+    sources += [((profiles or {}).get(k), 3) for k in keys]  # what they watched: one is enough
+    for profile, weight in sources:
+        if profile is None or profile.estimated:
+            continue
+        for x in profile.subjects:
+            counts[norm(x)] += weight
+            names.setdefault(norm(x), x)
+    return [names[k] for k, n in counts.most_common(4) if n >= 3]
+
+
+def era(shelf: S.Shelf, titles: dict[str, T.Title], keys: Iterable[str] = (), today: Optional[date] = None) -> list:
+    """The years a row keeps to, when nearly all of it comes from well
+    before now (a classic film buff's rows stay classic on their pages)."""
+    today = today or date.today()
+    theirs = [titles[k] for k in keys if k in titles]
+    # From what they watched when there's enough of it; the row's own titles
+    # may already have drifted to now.
+    years = sorted(int(t.year) for t in (theirs if len(theirs) >= 3 else [s.title for s in shelf.items[:12]] + theirs)
+                   if t.year.isdigit())
+    if len(years) < 3:
+        return []
+    inner = years[len(years) // 10: len(years) - len(years) // 10 or None]  # the middle eight in ten
+    if inner and inner[-1] <= today.year - 25:
+        return [inner[0] - 10, inner[-1] + 10]
+    return []
+
+
+def theme_query(shelf: S.Shelf, titles: dict[str, T.Title], taste: T.Taste, profiles: Optional[dict] = None) -> Optional[Query]:
     """What a shelf is about, as a query its theme page can gather more for."""
     if shelf.query is not None:
+        if shelf.kind in ("micro", "award") and not shelf.query.years:
+            years = era(shelf, titles)
+            if years:  # a classic film buff's mood rows stay classic on their pages
+                return Query(**{**asdict(shelf.query), "years": years})
         return shelf.query
     kind, _, rest = shelf.id.partition(":")
     if kind == "like" and rest in titles:
         seed = titles[rest]
-        return Query(like=rest, genres=seed.genres[:2], kind=seed.media_type if shelf.kind == "like" else "both")
+        return Query(like=rest, genres=seed.genres[:2], kind=seed.media_type if shelf.kind == "like" else "both",
+                     themes=focus(shelf, profiles, [rest]), years=era(shelf, titles, [rest]))
     if kind == "strand":
         members = [titles[k] for st in taste.strands if st["name"] == rest for k in st["seeds"] if k in titles]
         if not members:
@@ -430,17 +469,29 @@ def theme_query(shelf: S.Shelf, titles: dict[str, T.Title], taste: T.Taste) -> O
         themes = Counter(k for m in members for k in T._values(m, "keywords"))
         label = rest.rsplit(" ", 1)[0] if rest.endswith((" films", " series")) else rest
         kinds = {m.media_type for m in members}
-        q = Query(kind=next(iter(kinds)) if len(kinds) == 1 else "both", genres=[g for g, _ in genres.most_common(2)])
-        if label in themes:
-            q.themes = [label]
+        seeds = [k for st in taste.strands if st["name"] == rest for k in st["seeds"]]
+        q = Query(kind=next(iter(kinds)) if len(kinds) == 1 else "both", genres=[g for g, _ in genres.most_common(2)],
+                  years=era(shelf, titles, seeds))
+        # What its titles are about first; a strand named for a theme only
+        # when they share nothing narrower.
+        q.themes = focus(shelf, profiles, seeds) or ([label] if label in themes else [])
         return q
     if kind == "person":
         return Query(people=[rest])
     if kind == "language":
         return Query(language=rest)
     if kind == "genre":
-        return Query(genres=[rest])
+        seeds = [k for k, _ in taste.seeds[:30] if k in titles and rest in titles[k].genres]
+        return Query(genres=[rest], themes=focus(shelf, profiles, seeds), years=era(shelf, titles, seeds))
     return None
+
+
+def broad(q: Query) -> Query:
+    """The same theme without its focus (subjects; then era too), for when
+    the focused page is thin."""
+    if q.themes:
+        return Query(**{**asdict(q), "themes": []})
+    return Query(**{**asdict(q), "years": []})
 
 
 def page_rows(pool: list[T.Scored], q: Query, taste: T.Taste, awards: dict, kinds: str,
@@ -453,7 +504,8 @@ def page_rows(pool: list[T.Scored], q: Query, taste: T.Taste, awards: dict, kind
     rows: list[tuple[str, str, list]] = []
     taken: set = set()
 
-    top = S.fill(pool, kinds, limit=TOP)
+    # Two rows of top picks when there's plenty for the rows under them, one otherwise.
+    top = S.fill(pool, kinds, limit=TOP if len(pool) >= 4 * TOP else FEWEST)
     if len(top) < FEWEST:
         return []
     rows.append(("top", "Top picks for you", top))

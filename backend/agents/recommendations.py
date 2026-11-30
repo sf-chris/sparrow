@@ -61,6 +61,8 @@ REFRESH_SPACING = 600  # seconds between asked-for refreshes
 CATALOGUE_FIRST = 240  # titles profiled before a set is chosen (what they watched first, then candidates)
 THEME_NEW = 120  # catalogue titles a theme page may add to what the run found
 ROW_SEARCHES = 3  # catalogue searches the agent's row tool may make per run
+ROWS = 5  # rows the agent may describe per run
+LISTED = 10  # candidate shelves the shelves tool shows, closest kinds first
 PROMPTS = 5  # typed shelves a person may keep
 ROW_KINDS = {"like", "micro", "strand", "person", "interest", "language", "different", "tone", "award", "new",
              "here", "genre", "world", "popular", "custom", "prompt", "blend", "context", "top", "rate"}
@@ -385,7 +387,10 @@ async def discover_for(catalog: Catalog, q: "TH.Query", kinds: str, titles: dict
         if len(base) <= 3:
             continue  # nothing to search by
         for page in range(1, pages + 1):
-            for sort, votes in (("vote_average.desc", 150 if kind == "movie" else 40), ("popularity.desc", 40 if kind == "movie" else 15)):
+            sorts = [("vote_average.desc", 150 if kind == "movie" else 40), ("popularity.desc", 40 if kind == "movie" else 15)]
+            if pages > 1:  # a theme page: its best known titles too
+                sorts.append(("vote_count.desc", 40 if kind == "movie" else 15))
+            for sort, votes in sorts:
                 jobs.append((kind, {**base, "sort_by": sort, "vote_count.gte": votes, "page": page}))
 
     allow = allowed(taste)
@@ -994,14 +999,14 @@ class Recommendations:
         self.save(user_id, data)
         return data
 
-    def shelf_cards(self, work: dict, chosen: list, taken: set) -> list[dict]:
+    def shelf_cards(self, work: dict, chosen: list, taken: set, broad_first: bool = False) -> list[dict]:
         """Chosen shelves as the page shows them: each title once on the page."""
         out = []
-        for shelf, title, items in S.arrange(chosen, taken):
+        for shelf, title, items in S.arrange(chosen, taken, broad_first=broad_first):
             row = {"id": shelf.id, "title": title, "kind": shelf.kind, "titles": [
                 self.card(s, "Best rated" if work["cold"] else T.reason(s, work["titles"]), work["library"])
                 for s in items]}
-            if not work["cold"] and TH.theme_query(shelf, work["titles"], work["taste"]) is not None:
+            if not work["cold"] and TH.theme_query(shelf, work["titles"], work["taste"], work.get("profiles")) is not None:
                 row["theme"] = TH.slug(shelf.id)
             out.append(row)
         return out
@@ -1014,6 +1019,8 @@ class Recommendations:
         fixed = [(shelf, shelf.title, set()) for shelf in [*work.get("fixed", []), *work.get("blends", [])]]
         order = chosen[:1] + fixed + chosen[1:]
         rows = self.shelf_cards(work, order, {c["key"] for c in picks})
+        if not any(r["kind"] in S.BROAD for r in rows) and any(shelf.broad for shelf, _, _ in order):
+            rows = self.shelf_cards(work, order, {c["key"] for c in picks}, broad_first=True)  # keep one past the usual
         taken = {c["key"] for c in picks} | {c["key"] for r in rows for c in r["titles"]}
         left = [s for s in work.get("suitable", []) if s.key not in taken]
         context = {}
@@ -1144,7 +1151,7 @@ class Recommendations:
         wanted = []
         for row in data.get("shelves", []):
             shelf = shelves.get(row["id"])
-            q = TH.theme_query(shelf, work["titles"], work["taste"]) if shelf else None
+            q = TH.theme_query(shelf, work["titles"], work["taste"], work["profiles"]) if shelf else None
             if q is not None:
                 wanted.append((shelf, row["title"], q))
         gathered = await asyncio.gather(*(self.theme_titles(work, q) for _, _, q in wanted), return_exceptions=True)
@@ -1179,7 +1186,7 @@ class Recommendations:
         kinds, taste = work["kinds"], work["taste"]
         today = date.fromtimestamp(work["now"])
         listed: list[dict] = []
-        listed += await discover_for(self.catalog, q, kinds, work["titles"], taste, today, pages=2)
+        listed += await discover_for(self.catalog, q, kinds, work["titles"], taste, today, pages=3)
         if q.like:
             kind, number = split_key(q.like)
             for page in (1, 2, 3):
@@ -1226,6 +1233,14 @@ class Recommendations:
         like = by_key.get(q.like) or (T.Scored(work["titles"][q.like], 0, {}, [], {}, profile=work["profiles"].get(q.like))
                                       if q.like in work["titles"] else None)
         found = [s for s in scored if TH.matches(s, q, awards, like)]
+        need = TH.TOP + TH.FEWEST
+        if len(found) < need and shelf.query is not None and q != shelf.query:
+            q = shelf.query  # a described row's own words, without the era added
+            found = [s for s in scored if TH.matches(s, q, awards, like)]
+        while len(found) < need and (q.themes or q.years) and shelf.query is None:
+            # Too few about what the row is about: the theme without its focus.
+            q = TH.broad(q)
+            found = [s for s in scored if TH.matches(s, q, awards, like)]
         rows = TH.page_rows(found, q, taste, awards, kinds, date.fromtimestamp(now))
         if not rows:
             return None
@@ -1646,7 +1661,7 @@ class Recommendations:
                 pool = [s for s in pool if s.lane == lane]
             elif lane in ("movie", "tv"):
                 pool = [s for s in pool if s.title.media_type == lane]
-            page = pool[offset: offset + 40]
+            page = pool[offset: offset + 30]
             return {"total": len(pool), "offset": offset, "candidates": [self.brief(s, work["titles"], work["taste"]) for s in page]}
 
         async def explore_tool(ctx, args):
@@ -1737,9 +1752,16 @@ class Recommendations:
         async def shelves_tool(ctx, args):
             work = self._work_or_fail(ctx)
             out = []
-            for shelf in work["shelves"]:
+            # The closest kinds first, every kind that broadens, at most ten:
+            # the agent reads every title it keeps, and each one is paid for
+            # again on every later turn.
+            rank = {kind: n for n, kind in enumerate(S.ORDER)}
+            ranked = sorted(work["shelves"], key=lambda sh: (not sh.broad and rank.get(sh.kind, 99) > 6,
+                                                               rank.get(sh.kind, 99)))
+            listed = ranked[:LISTED]
+            for shelf in listed:
                 lines = []
-                for s in shelf.items[:S.SHOW + 4]:  # spares for what's left out or picked
+                for s in shelf.items[:S.SHOW + 2]:  # spares for what's left out or picked
                     t = s.title
                     bits = [t.year, *(g.lower() for g in t.genres[:2])]
                     if t.language not in ("en", ""):
@@ -1753,6 +1775,8 @@ class Recommendations:
 
         async def row_tool(ctx, args):
             work = self._work_or_fail(ctx)
+            if len(work["rows"]) >= ROWS:
+                raise ToolError(f"You've made {ROWS} rows for this set; choose from them and the shelves.")
             try:
                 q = TH.Query.read(args.get("query") or {})
             except ValueError as exc:
@@ -1777,7 +1801,7 @@ class Recommendations:
             work["rows"][shelf_id] = S.Shelf(shelf_id, name, "interest" if args.get("broadens") else "custom",
                                              f"your description: {q.words()}", items, query=q)
             return {"id": shelf_id, "matches": len(items), "searched": searched,
-                    "titles": [self.line(s) for s in items[:S.SHOW + 4]]}
+                    "titles": [self.line(s) for s in items[:S.SHOW + 2]]}
 
         async def finish_tool(ctx, args):
             work = self._work_or_fail(ctx)
@@ -1980,7 +2004,7 @@ class Recommendations:
         return [
             tool("taste", "This person's taste in plain facts, recent activity, their last set and settings.", {}, [],
                  taste_tool),
-            tool("candidates", "The scored shortlist, best first, 40 at a time. lane narrows it: new, here (already "
+            tool("candidates", "The scored shortlist, best first, 30 at a time. lane narrows it: new, here (already "
                  "in Sparrow), stretch, movie or tv.",
                  {"lane": {"type": "string", "enum": ["all", "new", "here", "stretch", "movie", "tv"]},
                   "offset": {"type": "integer", "minimum": 0}}, [], candidates_tool),
