@@ -261,15 +261,16 @@ thing and never get recommended anything else").
   who never watches adult ratings gets films rated PG-13 at most; an
   English-only series viewer's new series are in English. It replaces New
   this year, which kept to their genres.
-- *Wildcards*: the best rated of the well known in three genres they barely
+- *Wildcards*: the best rated of the well known in four genres they barely
   watch, a language and a decade they don't (a classic-film viewer's is
-  something recent), chosen afresh each day a set or its rows are made, from
-  genres whose usual feel they could take; live action unless the wildcard is
-  animation; never far darker, more violent or scarier than what they choose,
-  nor a genre they've turned down at all; award winners first, the ones
-  nearly everyone has seen last, six at most from one axis; the axes take
-  turns so ten titles span them. Each says where it's from ("Wildcard ·
-  Westerns").
+  something recent), chosen afresh each day a set or its rows are made and
+  drawn toward genres whose usual feel suits them; live action unless the
+  wildcard is animation; never far darker, more violent or scarier than what
+  they choose, nor a genre they've turned down at all; award winners first,
+  the ones nearly everyone has seen last, six at most from one axis; the axes
+  take turns so ten titles span them; a pool the day's axes leave short is
+  filled from loved titles outside their genres found for other rows. Each
+  says where it's from ("Wildcard · Westerns").
 
 Neither ever goes past the limits a person set or offers children's titles to
 grown-ups (or grown-up ones to a family). Each is a pool (30 and 40 titles)
@@ -302,9 +303,10 @@ refused finishes, each another full call. What code can repair now isn't
 refused: a reason a little over 110 characters is cut at a clause; a shelf
 left too short is dropped and, without one that broadens, the closest
 broadening shelf it was shown is added; picks over a limit (a director, ones
-they've probably seen, and with little to go on half in one genre or three
-quarters of one kind) give way to the scored set's next best; three rows
-that come up short end the row tool. Naming a title they haven't watched is
+they've probably seen, more adult ratings or English than their habits, and
+with little to go on half in one genre or three quarters of one kind) give
+way to the scored set's next best; too few shelves are topped up from the
+code's own choice; three rows that come up short end the row tool. Naming a title they haven't watched is
 still refused. The row tool takes every profile dial (violence was refused,
 a bug) and awards given as a flag. A set now costs **6.5¢** on average (9.5¢
 at most), down from 11¢: on Weekly someone who looks every week costs about

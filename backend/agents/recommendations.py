@@ -60,7 +60,7 @@ MONTHLY = 5.0  # the household's default For you allowance a month, in dollars (
 PICKS = 12  # titles in a set
 RESERVES = 8  # scored titles kept to replace ones turned down
 SEEDS = 10  # favourites whose "more like this" lists are read
-DETAILS = 360  # most candidates whose full facts are fetched per run (picks, shelves, new releases, wildcards)
+DETAILS = 380  # most candidates whose full facts are fetched per run (picks, shelves, new releases, wildcards)
 EXPLORES = 2  # catalogue explorations the agent may make per run
 RECALLS = 15  # titles the agent may name from its own knowledge per run
 REFRESH_SPACING = 600  # seconds between asked-for refreshes
@@ -604,8 +604,7 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
                        *[g for g in genre_ids[:2] if g != str(table.get(axis.genre, ""))]]
             if without:
                 params["without_genres"] = ",".join(without)
-            for page in (1, 2):  # a light taste leaves out much of each
-                jobs.append(discover(kind, {**params, "page": page}, f"wild:{axis.id}", 0.0))
+            jobs.append(discover(kind, params, f"wild:{axis.id}", 0.0))
 
     # Rows described in words: next interests the Recommender proposed and
     # the person's own typed shelves.
@@ -665,7 +664,7 @@ def prerank(pool: Pool, taste: T.Taste, limit: int = DETAILS) -> list[str]:
         # A favourite's list, and the new releases, get more room than other sources.
         # (New releases: both kinds, both orders, many left out by habits.)
         room = 24 if name.startswith("like:") else 50 if name == "fresh" \
-            else 24 if name.startswith("wild:") else 14
+            else 12 if name.startswith("wild:") else 14
         for e in entries[:room]:
             keep.setdefault(e["key"], e)
     for e in ranked:

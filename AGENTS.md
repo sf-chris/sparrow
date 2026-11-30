@@ -103,9 +103,11 @@ Everything new lives in `backend/agents/`:
   third and sixth: New releases (the last eight months, films and series
   whatever their mix, in a genre they watch or their mood, within their
   habits, best fit first, at most three of a genre in ten) and Wildcards (the
-  best rated of the well known in three genres, a language and a decade they
-  never watch, chosen afresh each set; never far darker, more violent or
-  scarier than they choose; award winners first; six at most from one).
+  best rated of the well known in four genres, a language and a decade they
+  never watch, chosen afresh each set and drawn toward genres whose usual feel
+  suits them; never far darker, more violent or scarier than they choose;
+  award winners first; six at most from one; a short pool filled from loved
+  titles outside their genres found for other rows).
   Neither is ever more than their limits allow; each shows ten of a pool a
   day and is refound in code (no model) every three days someone looks. The household's For you allowance
   (household limits, $5 a month by default, Recommender and Cataloguer
@@ -239,7 +241,9 @@ Everything new lives in `backend/agents/`:
   long reason is cut at a clause, a shelf left too short is dropped and one
   that broadens added, and picks over a limit (a director, ones they've
   probably seen, with little to go on half in one genre or three quarters
-  of one kind) give way to the scored set's next best. Sessions never wake themselves; the
+  of one kind, more adult ratings or English than their habits) give way to
+  the scored set's next best, and too few shelves are topped up from the
+  code's own choice. Sessions never wake themselves; the
   allowance is per person per day ($0.50 ceiling). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Cataloguer** (cheap tier, structured calls, no session): scores twenty
