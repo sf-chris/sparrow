@@ -128,6 +128,9 @@ def listing(keys):
 
 async def fetch(path, params):
     parts = path.strip("/").split("/")
+    if parts[0] == "search" and parts[1] in ("movie", "tv"):
+        wanted = params["query"].lower()
+        return listing([k for k, v in CATALOGUE.items() if k[0] == parts[1] and v[0].lower() == wanted])
     if parts == ["search", "keyword"]:
         return {"results": [{"id": 1000 + abs(hash(params["query"])) % 999, "name": params["query"]}]}
     if len(parts) == 2 and parts[1] == "top_rated":

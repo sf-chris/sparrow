@@ -352,6 +352,34 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
         removed = await self.client.delete(f"/api/v1/recommendations/prompts/{prompt['id']}")
         self.assertEqual(removed.json()["prompts"], [])
 
+    async def test_the_agent_names_titles_it_knows_and_the_catalogue_checks_them(self):
+        await self.setup_viewer()
+        picks = [{"id": k, "title": name(k), "reason": "Crime, like what you watched"}
+                 for k in ("movie:14", "movie:6", "movie:17", "movie:11", "movie:12")]
+        picks.append({"id": "movie:44", "title": "Salt Road", "reason": "A heist out west"})
+        calls = [
+            response("taste", {}),
+            response("recall", {"titles": [{"title": "Salt Road", "year": 2015, "kind": "film"},
+                                           {"title": "A Film Nobody Made", "year": 2019, "kind": "film"},
+                                           {"title": "Harbour Heist", "year": 2010, "kind": "film"}]}),
+            response("recall", {"titles": [{"title": "Vault", "kind": "film"}]}),
+            response("finish", {"persona": "You like heists.", "picks": picks, "interests": R.INTERESTS,
+                                "shelves": []}),
+        ]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", lambda *a, **k: []):
+            data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "agent")
+        self.assertIn("movie:44", [p["key"] for p in data["picks"]])  # named, real, and theirs to see
+        session = self.service.store.get_session(data["session_id"])
+        results = [b["content"] for m in session.messages if isinstance(m.get("content"), list)
+                   for b in m["content"] if b.get("type") == "tool_result"]
+        recalled = json.loads(results[1])
+        self.assertEqual([b["id"] for b in recalled["found"]], ["movie:44"])
+        self.assertEqual(recalled["not_in_the_catalogue"], ["A Film Nobody Made"])
+        self.assertEqual(recalled["already_watched_or_turned_down"], ["Harbour Heist"])
+        self.assertIn("once for this set", results[2])
+
     async def test_rows_for_two_only_when_both_choose_each_other(self):
         other = self.accounts.create_user("bee", "fixture-password-123", "Bee Keeper",
                                           invitation=self.accounts.invite("viewer", []))

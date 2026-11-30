@@ -56,6 +56,7 @@ RESERVES = 8  # scored titles kept to replace ones turned down
 SEEDS = 10  # favourites whose "more like this" lists are read
 DETAILS = 320  # most candidates whose full facts are fetched per run (picks and shelves)
 EXPLORES = 2  # catalogue explorations the agent may make per run
+RECALLS = 15  # titles the agent may name from its own knowledge per run
 REFRESH_SPACING = 600  # seconds between asked-for refreshes
 CATALOGUE_FIRST = 240  # titles profiled before a set is chosen (what they watched first, then candidates)
 THEME_NEW = 120  # catalogue titles a theme page may add to what the run found
@@ -1357,9 +1358,10 @@ class Recommendations:
         "You choose film and series recommendations for one person in a home media library. "
         "Your tools give their taste (worked out from what they watched, requested, follow, liked and turned down), "
         "a scored shortlist of candidates, a way to explore the catalogue, and title details. "
-        "Call taste first, then candidates (read a second page if the first is thin for a strand). Explore only to "
-        "cover a strand of their taste the shortlist misses (at most two). Then call shelves, make any rows you want "
-        "with row, and finish once.\n"
+        "Call taste first, then candidates (read a second page if the first is thin for a strand). Use what you "
+        "know too: recall names titles you'd expect for them that the candidates lack, once, and the catalogue "
+        "checks them. Explore only to cover a strand of their taste the shortlist misses (at most two). Then call "
+        "shelves, make any rows you want with row, and finish once.\n"
         "Taste has their moods (the dials they keep to: how dark, fast, demanding, funny, how things end) and "
         "candidates carry how each feels (feel) and how well its tone fits them (tone_fit, 0-1). What they say in "
         "their own words beats what their history suggests; what they turned down and why (too dark, too slow) "
@@ -1495,6 +1497,67 @@ class Recommendations:
         if s.famous:
             bits.append("probably seen")
         return f"{t.key} {t.title} ({', '.join(b for b in bits if b)})"
+
+    async def recall(self, work: dict, named: list) -> dict:
+        """Titles the agent named from its own knowledge, checked against the
+        catalogue: ones that don't exist, or that they know, are said so."""
+        taste, now = work["taste"], work["now"]
+        today = date.fromtimestamp(now)
+        keys, missing, known = [], [], []
+        for row in named:
+            kind = "tv" if row.get("kind") == "series" else "movie"
+            if work["kinds"] not in ("both", kind):
+                continue
+            name = " ".join(str(row.get("title") or "").split())[:120]
+            year = row.get("year")
+            params = {"query": name, "page": 1}
+            if isinstance(year, int) and 1900 < year <= today.year:
+                params["year" if kind == "movie" else "first_air_date_year"] = year
+            try:
+                found = await self.catalog.get(f"/search/{kind}", "search", **params)
+            except ToolError:
+                found = {}
+            results = [r for r in found.get("results") or [] if same_title(plain(name), plain(r.get("title") or r.get("name") or ""))]
+            if not results:
+                missing.append(name)
+                continue
+            entry = _listed(results[0], kind, allowed(taste))
+            if not entry or not released_by(entry["released"], today):
+                missing.append(name)
+                continue
+            if entry["key"] in work["exclude"]:
+                known.append(name)
+                continue
+            keys.append(entry["key"])
+        facts = await self.catalog.titles(list(dict.fromkeys(keys)))
+        cataloguer = self.cataloguer()
+        if cataloguer and facts:
+            await cataloguer.ensure(facts, limit=RECALLS)
+        profiles = self.profiles.get(facts)
+        ways = S.habits(taste, work["titles"])
+        briefs = []
+        for key, t in facts.items():
+            work["titles"][key] = t
+            s = work.setdefault("pool", {}).get(key)
+            if s is None:
+                s = T.score(t, taste, 0.0, [], now, key in work["library"], profile=profiles.get(key))
+                s.famous = T.famous(t) or (t.votes >= work.get("famous_votes", {}).get(t.media_type, 10 ** 9)
+                                           and s.fit.get("genres", 0) >= 0.4)
+                if t.collection_id and t.collection_id in taste.watched_series:
+                    s.follows = t.collection
+                s.sources = ["recall"]
+                work["pool"][key] = s
+                if S.suitable(s, taste, ways):
+                    work.setdefault("anywhere", []).append(s)
+                    if ways.foreign_series or t.media_type != "tv" or t.language in ("en", ""):
+                        work["suitable"].append(s)
+            briefs.append(self.brief(s, work["titles"], taste))
+        out = {"found": briefs}
+        if missing:
+            out["not_in_the_catalogue"] = missing
+        if known:
+            out["already_watched_or_turned_down"] = known
+        return out
 
     async def search_rows(self, work: dict, q: "TH.Query") -> int:
         """More of the catalogue for a row the agent described; profiled
@@ -1643,6 +1706,16 @@ class Recommendations:
                 out.append(self.brief(work["pool"][key], work["titles"], work["taste"]))
             out.sort(key=lambda b: -b["score"])
             return {"found": out, "explores_left": EXPLORES - work["explored"]}
+
+        async def recall_tool(ctx, args):
+            work = self._work_or_fail(ctx)
+            if work.get("recalled"):
+                raise ToolError("You've named titles once for this set. Choose from the candidates.")
+            named = [t for t in (args.get("titles") or []) if isinstance(t, dict)][:RECALLS]
+            if not named:
+                raise ToolError("Name titles as title, year and film or series.")
+            work["recalled"] = True
+            return await self.recall(work, named)
 
         async def details_tool(ctx, args):
             work = self._work_or_fail(ctx)
@@ -1913,6 +1986,13 @@ class Recommendations:
                   "from_year": {"type": "integer"}, "to_year": {"type": "integer"},
                   "language": {"type": "string"}, "sort": {"type": "string", "enum": ["best", "popular", "new"]}},
                  ["media_type"], explore_tool),
+            tool("recall", f"Name up to {RECALLS} titles you know would suit them that the candidates lack (great "
+                 "ones you'd expect to see, strands the shortlist covers poorly). Each is looked up in the catalogue; "
+                 "real ones they don't know join the candidates, scored like the rest. Once per set.",
+                 {"titles": {"type": "array", "maxItems": RECALLS, "items": {"type": "object", "properties": {
+                     "title": {"type": "string"}, "year": {"type": "integer"},
+                     "kind": {"type": "string", "enum": ["film", "series"]}}, "required": ["title", "kind"]}}},
+                 ["titles"], recall_tool),
             tool("details", "A candidate's story and fuller facts.", identity, ["media_type", "tmdb_id"], details_tool),
             tool("shelves", "Candidate shelves (rows shown under the picks): each with a suggested name, how its "
                  "titles were found, whether it broadens their taste, and its titles best first.", {}, [],
