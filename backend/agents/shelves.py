@@ -452,7 +452,7 @@ def arrange(chosen: list[tuple[Shelf, str, set]], taken: set, show: int = SHOW,
 
 # ─── Sparrow's own rows: New releases and Wildcards ─────────────────────────
 
-FRESH_DAYS = 150  # how new "new" is
+FRESH_DAYS = 240  # how new "new" is (eight months: enough new titles in a niche such as anime)
 FRESH_BAR = 6.3  # the least a new release is rated (pulled to the middle when few voted)
 WILD_BAR = {"movie": 7.2, "tv": 7.6}  # wildcards are worth the risk: loved, not just liked
 POOL = {"fresh": 30, "wild": 40}  # titles kept per row; a day shows ten of them
@@ -464,6 +464,8 @@ WILD_GENRES = {
     "Thriller": "thrillers", "Action": "action", "Adventure": "adventures", "Drama": "drama",
 }
 WILD_LANGUAGES = ("ko", "ja", "fr", "es", "it", "de", "da", "sv", "hi", "zh", "pt", "fa", "tr")
+WILD_TONE = 0.4  # a wildcard this far from their mood is one they'd dislike even as a change
+FRESH_TONE = 0.55  # a new release outside their genres needs at least their mood
 FAMILY_SAFE_OFF = {"Horror", "War"}  # never a family's wildcard
 
 
@@ -489,7 +491,7 @@ def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str
     liked = taste.facets.get("genres", {})
     avoided = taste.avoid.get("genres", {})
     family = taste.kids_share >= 0.3
-    open_genres = [g for g in WILD_GENRES if liked.get(g, 0) < 0.08 and avoided.get(g, 0) < 0.2
+    open_genres = [g for g in WILD_GENRES if liked.get(g, 0) < 0.08 and avoided.get(g, 0) < 0.05
                    and not (family and g in FAMILY_SAFE_OFF) and (allowed is None or g in allowed)]
     out = [Axis(f"genre:{g}", WILD_GENRES[g], genre=g) for g in rng.sample(open_genres, min(genres, len(open_genres)))]
     languages = taste.facets.get("language", {})
@@ -535,9 +537,11 @@ def _spread(items: list, key, most: int, window: int = SHOW) -> list:
 
 def fresh(scored: list[T.Scored], taste: T.Taste, kinds: str, today: date, ways: Optional[Habits] = None,
           limit: int = POOL["fresh"]) -> list[T.Scored]:
-    """New releases from every genre, the best fit to them first, at most
-    three of one genre in any ten. Only the hard rules apply, not their
-    habits, so it isn't more of the same."""
+    """New releases they could well like, from every genre: within their
+    habits (formats, ratings, languages; a habit needs five titles to bind,
+    so one download doesn't), in a genre they watch or in their mood, the
+    best fit first, at most three of one genre in any ten. (Wildcards are
+    the row that ignores what they watch.)"""
     since = today.toordinal() - FRESH_DAYS
     out = []
     for s in scored:
@@ -550,19 +554,29 @@ def fresh(scored: list[T.Scored], taste: T.Taste, kinds: str, today: date, ways:
             continue
         if not since <= released <= today.toordinal() or bayes(t) < FRESH_BAR or not acceptable(s, taste):
             continue
-        if ways and not ways.foreign_series and t.media_type == "tv" and t.language not in ("en", ""):
-            continue  # series in other languages only for people who watch them
+        if ways:
+            genres = set(t.genres)
+            if not ways.need <= genres or ways.never & genres or (not ways.mature and t.certification in MATURE):
+                continue
+            if not ways.foreign_series and t.media_type == "tv" and t.language not in ("en", ""):
+                continue  # series in other languages only for people who watch them
+        mood = T.tone_fit(s.profile, taste) if taste.tone and s.profile is not None else 0.0
+        if s.fit.get("genres", 0) <= 0 and mood < FRESH_TONE:
+            continue  # nothing of theirs: neither a genre they watch nor their mood
         out.append(s)
     out.sort(key=lambda s: -(s.score + 0.1 * T.quality(s.title)))
     return _spread(out, lambda s: (s.title.genres or [""])[0], 3)[:limit]
 
 
 def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
-         limit: int = POOL["wild"]) -> list[tuple[T.Scored, Axis]]:
+         limit: int = POOL["wild"], awards: Optional[dict] = None) -> list[tuple[T.Scored, Axis]]:
     """Wildcards: the loved titles found for this set's axes, outside their
-    main genres, within the hard rules. In each axis the best rated and,
-    among those, the ones closest to their mood come first (a thriller fan's
-    western is a tense one); the axes take turns so ten titles span them."""
+    main genres, within the hard rules and not far from their mood (a
+    comedy fan's wildcard isn't bleak). In each axis award winners first
+    (fans inflate some series' ratings), then the best rated and closest to
+    their mood (a thriller fan's western is a tense one); the axes take turns
+    so ten titles span them."""
+    awards = awards or {}
     by_id = {a.id: a for a in axes}
     main = set(list(taste.facets.get("genres", {}))[:2])
     lanes: dict[str, list] = {}
@@ -573,12 +587,15 @@ def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
             continue
         if bayes(t) < WILD_BAR[t.media_type] or set(t.genres[:1]) & main or not acceptable(s, taste):
             continue
+        if taste.tone and s.profile is not None and T.tone_fit(s.profile, taste) < WILD_TONE:
+            continue
         lanes.setdefault(found[0], []).append(s)
 
     def value(s):
-        # Loved, close to their mood, and not one nearly everyone has seen.
+        # Acclaimed, loved, close to their mood, and not one nearly everyone has seen.
         tone = T.tone_fit(s.profile, taste) if taste.tone and s.profile is not None else 0.5
-        return T.quality(s.title) + 0.3 * tone - (0.5 if T.famous(s.title) else 0.0)
+        won = 0.35 if (awards.get(s.key) or {}).get("wins") else 0.0
+        return T.quality(s.title) + 0.3 * tone + won - (0.5 if T.famous(s.title) else 0.0)
 
     for items in lanes.values():
         items.sort(key=lambda s: -value(s))

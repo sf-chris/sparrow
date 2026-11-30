@@ -88,23 +88,29 @@ class ReachTests(unittest.TestCase):
                              rating=8.6), taste, ["wild:genre:Western"])
         row = S.wild([famous, *pool], taste, "both", axes[:1])
         self.assertNotEqual(row[0][0].key, "movie:960")
+        # An award winner leads its turn (fans inflate some series' ratings).
+        won = {"movie:905": {"wins": ["Academy Award for Best Picture"], "nominations": []}}
+        self.assertEqual(S.wild(pool, taste, "both", axes[:1], awards=won)[0][0].key, "movie:905")
 
     def test_new_releases_span_every_genre_within_the_hard_rules(self):
         taste, titles = self.crime()
         recent = (TODAY - timedelta(days=40)).isoformat()
-        pool = [scored(made(f"movie:{800 + n}", ["Action"], recent), taste, ["fresh"], 0.9 - n / 100)
+        # Each with something of theirs: a genre they watch (crime, thrillers) beside its own.
+        pool = [scored(made(f"movie:{800 + n}", ["Action", "Crime"], recent), taste, ["fresh"], 0.9 - n / 100)
                 for n in range(8)]
-        pool += [scored(made(f"movie:{820 + n}", [g], recent), taste, ["fresh"], 0.5)
+        pool += [scored(made(f"movie:{820 + n}", [g, "Thriller"], recent), taste, ["fresh"], 0.5)
                  for n, g in enumerate(["Comedy", "Horror", "Romance", "Documentary", "Music", "Western", "War"])]
-        pool += [scored(made("movie:840", ["Comedy"], (TODAY - timedelta(days=400)).isoformat()), taste, ["fresh"]),
-                 scored(made("movie:841", ["Family", "Animation"], recent), taste, ["fresh"]),
-                 scored(made("movie:842", ["Comedy"], recent, votes=20, rating=4.0), taste, ["fresh"]),
-                 scored(made("movie:843", ["Comedy"], recent), taste, ["popular"]),
-                 scored(made("movie:844", ["Comedy"], recent), taste, ["similar"])]
+        pool += [scored(made("movie:840", ["Comedy", "Crime"], (TODAY - timedelta(days=400)).isoformat()), taste,
+                        ["fresh"]),
+                 scored(made("movie:841", ["Family", "Animation", "Crime"], recent), taste, ["fresh"]),
+                 scored(made("movie:842", ["Comedy", "Crime"], recent, votes=20, rating=4.0), taste, ["fresh"]),
+                 scored(made("movie:843", ["Comedy", "Crime"], recent), taste, ["popular"]),
+                 scored(made("movie:844", ["Comedy", "Crime"], recent), taste, ["similar"]),
+                 scored(made("movie:845", ["Romance"], recent), taste, ["fresh"])]  # nothing of theirs
         row = S.fresh(pool, taste, "both", TODAY)
         keys = [s.key for s in row]
         self.assertIn("movie:843", keys)  # this week's popular, when it's new
-        self.assertFalse({"movie:840", "movie:841", "movie:842", "movie:844"} & set(keys))
+        self.assertFalse({"movie:840", "movie:841", "movie:842", "movie:844", "movie:845"} & set(keys))
         first = [s.title.genres[0] for s in row[:10]]
         self.assertLessEqual(first.count("Action"), 3)  # not all action
         self.assertGreaterEqual(len(set(first)), 4)

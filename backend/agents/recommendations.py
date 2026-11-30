@@ -953,7 +953,7 @@ class Recommendations:
         work["fixed"] = self.fixed_rows(work, data, suitable, awards)
         # Sparrow's own rows: whatever the slate takes is left out when shown.
         rested = set(data.get("wild_seen", {}))
-        wild = S.wild(scored, taste, kinds, work.get("axes", []))
+        wild = S.wild(scored, taste, kinds, work.get("axes", []), awards=awards)
         wild.sort(key=lambda pair: pair[0].key in rested)  # titles shown in an earlier pool go last
         work["rotating"] = {"fresh": S.fresh(scored, taste, kinds, today, ways), "wild": wild}
 
