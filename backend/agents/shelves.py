@@ -59,7 +59,7 @@ class Shelf:
 
 
 def bayes(t: T.Title) -> float:
-    return (t.votes * t.rating + 150 * 6.3) / (t.votes + 150)
+    return T.bayes(t)
 
 
 MATURE = {"R", "NC-17", "TV-MA"}
@@ -139,11 +139,12 @@ def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool
     if avoided >= 0.5 or themes >= 0.6:
         return False
     # Near the standard of what they watch: weepies for an arthouse viewer or
-    # procedural filler for a prestige one rate a little lower. Series have
-    # fewer votes, so their ratings sit nearer the middle: a lower bar.
+    # procedural filler for a prestige one rate a little lower. Each kind
+    # against what they like of it; series have fewer votes, so their ratings
+    # sit nearer the middle: a lower bar.
     if t.media_type == "tv":
-        return bayes(t) >= max(6.0, min(7.0, taste.rating - 0.9))
-    return bayes(t) >= max(6.0, min(7.4, taste.rating - 0.7))
+        return bayes(t) >= max(6.0, min(7.0, taste.rating_for("tv") - 1.1))
+    return bayes(t) >= max(6.0, min(7.4, taste.rating_for("movie") - 0.7))
 
 
 def fill(candidates: Iterable[T.Scored], kinds: str, per_maker: Optional[int] = 2, limit: int = KEEP) -> list:

@@ -274,6 +274,10 @@ class Taste:
     tone: dict = field(default_factory=dict)
     limits: dict = field(default_factory=dict)  # dial -> {"max" or "min": value} from their reasons
     foreign_share: float = 0.0  # share of liked weight in titles not in English
+    ratings: dict = field(default_factory=dict)  # typical rating of what they like, per kind (series rate higher)
+
+    def rating_for(self, kind: str) -> float:
+        return self.ratings.get(kind, self.rating)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -362,6 +366,13 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
     foreign = sum(v for k, v in positive if titles[k].language not in ("en", "")) / total
     rated = [(titles[k].rating, v) for k, v in positive if titles[k].votes >= 50]
     rating = sum(r * v for r, v in rated) / sum(v for _, v in rated) if rated else 7.0
+    # Per kind: series rate higher than films on the catalogue, so a bar from
+    # someone's series would shut out the films they'd like (and the reverse).
+    ratings = {}
+    for kind in ("movie", "tv"):
+        some = [(titles[k].rating, v) for k, v in positive if titles[k].votes >= 50 and titles[k].media_type == kind]
+        if len(some) >= 2:
+            ratings[kind] = round(sum(r * v for r, v in some) / sum(v for _, v in some), 2)
     liked = len(positive)
     liked_facets = shares(positive)
     avoided = shares(negative) if negative else {}
@@ -389,6 +400,7 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         confidence="low" if liked < 4 else "medium" if liked < 8 else "high",
         tone=tone_taste(positive, profiles or {}),
         foreign_share=round(foreign, 3),
+        ratings=ratings,
         limits=limits_from(signals, profiles or {}, now),
     )
 
@@ -577,10 +589,20 @@ def facet_fit(values: list, weights_: dict, idf: Optional[dict] = None) -> tuple
     return min(1.0, score / 1.25), [v for _, v in hits[:3]]
 
 
+# Votes' worth of an average rating a title's own rating is weighed against:
+# series get far fewer votes than films, so fewer.
+PRIOR = {"movie": 150, "tv": 80}
+
+
+def bayes(t: Title) -> float:
+    """The rating, pulled toward the middle when few have voted."""
+    m = PRIOR.get(t.media_type, 150)
+    return (t.votes * t.rating + m * 6.3) / (t.votes + m)
+
+
 def quality(t: Title) -> float:
     """The rating, pulled toward the middle when few have voted (0..1)."""
-    bayes = (t.votes * t.rating + 150 * 6.3) / (t.votes + 150)
-    return max(0.0, min(1.0, (bayes - 5.5) / 3.0))
+    return max(0.0, min(1.0, (bayes(t) - 5.5) / 3.0))
 
 
 def score(t: Title, taste: Taste, support: float = 0.0, because: Optional[list] = None,
@@ -611,8 +633,7 @@ def score(t: Title, taste: Taste, support: float = 0.0, because: Optional[list] 
     fresh = t.year.isdigit() and int(t.year) >= this_year - 1
     new_bonus = 0.05 * (0.5 + taste.recent_share) if fresh else 0.0
     # Well below the standard of what they usually like.
-    bayes = (t.votes * t.rating + 150 * 6.3) / (t.votes + 150)
-    rating_cost = 0.08 * max(0.0, taste.rating - 0.8 - bayes)
+    rating_cost = 0.08 * max(0.0, taste.rating_for(t.media_type) - 0.8 - bayes(t))
     follow_cost = 0.06 if t.collection_id and t.collection_id in taste.watched_series else 0.0
     if taste.tone and profile is not None:
         # Tone counts beside genres, themes and people: how dark, how fast,
