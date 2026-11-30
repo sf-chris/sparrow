@@ -299,6 +299,39 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reason.startswith("Crime like what you watched"))
         self.assertIn("different", [r["kind"] for r in data["shelves"]])  # a shelf that broadens, added
 
+    async def test_shelves_left_too_short_are_topped_up_from_the_codes_choice(self):
+        await self.viewer()
+        real = S.build
+
+        def build(scored, taste, *args, **kwargs):
+            shelves = [s for s in real(scored, taste, *args, **kwargs) if s.id in ("like:movie:1", "different")]
+            crime = [s for s in scored if "Crime" in s.title.genres and not s.follows]
+            return shelves + [
+                S.Shelf("genre:Crime", "More crime", "genre", "their genre", sorted(crime, key=lambda s: s.title.year)),
+                S.Shelf("genre:Thriller", "Thrillers", "genre", "their genre",
+                        [s for s in crime if "Thriller" in s.title.genres])]
+
+        everything = [f"movie:{n}" for n in range(1, 100)]
+        calls = [R.response("taste", {}), R.response("candidates", {}), R.response("shelves", {}),
+                 R.response("finish", {"persona": "You like crime.", "interests": R.INTERESTS, "picks": [
+                     {"id": k, "title": R.name(k), "reason": "Crime, like what you watched"}
+                     for k in ("movie:14", "movie:6", "movie:17", "movie:11", "movie:12", "movie:13")],
+                     "shelves": [{"id": "like:movie:1", "title": "Heists", "leave_out": everything},
+                                 {"id": "genre:Crime", "title": "Crime, oldest first", "leave_out": everything},
+                                 {"id": "genre:Thriller", "title": "Thrillers", "leave_out": everything},
+                                 {"id": "different", "title": "Out west and at war"}]})]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", build):
+            data = await self.recs.generate(self.owner["id"])
+        sessions = [x for x in self.service.store.get_sessions() if x.agent.value == "recommender"]
+        errors = [str(b.get("content"))[:600] for x in sessions for m in x.messages
+                  if isinstance(m.get("content"), list) for b in m["content"]
+                  if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")]
+        self.assertEqual(data["source"], "agent", msg=str(errors))  # saved first time, not refused
+        kinds = [r["kind"] for r in data["shelves"]]
+        self.assertIn("different", kinds)
+        self.assertGreaterEqual(len(data["shelves"]), 3)
+
     async def test_after_one_download_the_agent_cant_fill_the_set_with_its_genre(self):
         self.recs.model_call = fake_model([])
         await self.watch("movie", 1)

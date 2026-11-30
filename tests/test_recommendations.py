@@ -537,8 +537,8 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             response("taste", {}),
             response("candidates", {}),
             response("shelves", {}),
-            # Refused: a name citing a title they haven't watched, a shelf
-            # listed twice, and too few shelves left once the short one goes.
+            # Refused: a name citing a title they haven't watched and a shelf
+            # listed twice (the short one is dropped and the rest topped up).
             response("finish", {"persona": "You like crime.", "picks": picks, "shelves": [
                 {"id": "like:movie:1", "title": "Heists and hard cops",
                  "leave_out": [f"movie:{n}" for n in range(4, 30)]},
@@ -567,7 +567,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
                        for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error"))
         self.assertIn("haven't watched", refusal)
         self.assertIn("listed twice", refusal)
-        self.assertIn("would keep fewer", refusal)
+        self.assertNotIn("would keep fewer", refusal)  # too few left: topped up from the code's own choice
 
     async def test_liked_or_not_from_anywhere_shapes_the_page(self):
         await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))

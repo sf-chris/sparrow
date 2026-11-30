@@ -598,9 +598,10 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
             if axis.years:
                 params[f"{date_field}.gte"] = f"{axis.years[0]}-01-01"
                 params[f"{date_field}.lte"] = min(f"{axis.years[1]}-12-31", today.isoformat())
-            # Live action unless the wildcard is animation (a western, not an anime).
+            # Live action unless the wildcard is animation (a western, not an
+            # anime), and outside both their main genres (the row leaves those out).
             without = [*([FAMILY_IDS[kind]] if family else []), *([] if axis.genre == "Animation" else ["16"]),
-                       *([genre_ids[0]] if genre_ids and axis.genre != genres[0] else [])]
+                       *[g for g in genre_ids[:2] if g != str(table.get(axis.genre, ""))]]
             if without:
                 params["without_genres"] = ",".join(without)
             jobs.append(discover(kind, params, f"wild:{axis.id}", 0.0))
@@ -663,7 +664,7 @@ def prerank(pool: Pool, taste: T.Taste, limit: int = DETAILS) -> list[str]:
         # A favourite's list, and the new releases, get more room than other sources.
         # (New releases: both kinds, both orders, many left out by habits.)
         room = 24 if name.startswith("like:") else 50 if name == "fresh" \
-            else 10 if name.startswith("wild:") else 14
+            else 16 if name.startswith("wild:") else 14
         for e in entries[:room]:
             keep.setdefault(e["key"], e)
     for e in ranked:
@@ -2110,6 +2111,16 @@ class Recommendations:
                             shelves.append((shelf, shelf.title, set()))
                             ctx.facts["broad_added"] = shelf.id
                             break
+                if len(shelves) < fewest:
+                    # Too few left: the shelves code would have shown, in its order, then the rest.
+                    first = S.choose(work["shelves"], size=len(work["shelves"]))
+                    for shelf in first + [sh for sh in work["shelves"] if sh not in first]:
+                        if len(shelves) >= fewest:
+                            break
+                        if shelf.id not in {sh.id for sh, _, _ in shelves} and \
+                                shelf.id in kept(shelves + [(shelf, shelf.title, set())]):
+                            shelves.append((shelf, shelf.title, set()))
+                            ctx.facts.setdefault("shelves_added", []).append(shelf.id)
                 if len(shelves) < fewest:
                     problems.append(f"{', '.join(repr(n) for n in short) or 'Your shelves'} would keep fewer than "
                                     f"{S.FEWEST - 1} titles once your picks, leave_out and the shelves above take "
