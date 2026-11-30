@@ -359,6 +359,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         Catalogue(self.storage, None)  # its tables: assets and watch state
         catalog = Catalog(Path(self.temp.name) / "taste.sqlite3", lambda: "fixture", get=fetch)
         self.recs = install_recommendations(self.app, self.accounts, self.storage, lambda: self.service, catalog)
+        self.recs.model_call = lambda *_: None  # no model call from a test: profiles are estimated
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app), base_url="http://testserver",
             headers={"X-Sparrow-Request": "1"}, cookies={COOKIE: self.accounts.new_session(self.owner["id"])})
