@@ -500,7 +500,15 @@ def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str
     open_genres = [g for g in WILD_GENRES if liked.get(g, 0) < 0.08 and avoided.get(g, 0) < 0.05
                    and not (family and g in FAMILY_SAFE_OFF) and (allowed is None or g in allowed)
                    and not too_heavy(usual(g), taste)]
-    out = [Axis(f"genre:{g}", WILD_GENRES[g], genre=g) for g in rng.sample(open_genres, min(genres, len(open_genres)))]
+    # Drawn with weight toward genres whose usual feel suits them (a light
+    # taste's wildcards lean to documentaries and music, a dark one's to war).
+    weights = {g: 0.15 + T.tone_fit(usual(g), taste) ** 2 for g in open_genres}
+    drawn: list = []
+    while weights and len(drawn) < genres:
+        g = rng.choices(list(weights), weights=list(weights.values()))[0]
+        drawn.append(g)
+        del weights[g]
+    out = [Axis(f"genre:{g}", WILD_GENRES[g], genre=g) for g in drawn]
     languages = taste.facets.get("language", {})
     other = [code for code in WILD_LANGUAGES if languages.get(code, 0) < 0.1]
     if other:
@@ -629,6 +637,27 @@ def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
     for axis_id, items in lanes.items():
         items.sort(key=lambda s: -value(s))
         del items[PER_AXIS:]
+    if sum(len(items) for items in lanes.values()) < 2 * SHOW:
+        # A taste these axes found little for: other loved titles outside
+        # their genres, found for other rows, by the same rules.
+        have = {s.key for items in lanes.values() for s in items}
+        liked = taste.facets.get("genres", {})
+        for s in sorted(scored, key=lambda s: -value(s)):
+            t = s.title
+            genre = next(iter(t.genres), "")
+            if s.key in have or genre not in WILD_GENRES or liked.get(genre, 0) >= 0.08 or set(t.genres[:1]) & main \
+                    or (kinds != "both" and t.media_type != kinds) or bayes(t) < WILD_BAR[t.media_type] \
+                    or not acceptable(s, taste) or too_heavy(s, taste) \
+                    or (taste.tone and s.profile is not None and T.tone_fit(s.profile, taste) < WILD_TONE):
+                continue
+            axis = by_id.setdefault(f"genre:{genre}", Axis(f"genre:{genre}", WILD_GENRES[genre], genre=genre))
+            if axis not in axes:
+                axes = [*axes, axis]
+            if len(lanes.setdefault(axis.id, [])) < PER_AXIS:
+                lanes[axis.id].append(s)
+                have.add(s.key)
+            if len(have) >= 2 * SHOW:
+                break
     out, seen = [], set()
     while any(lanes.values()) and len(out) < limit:
         for axis_id in [a.id for a in axes]:

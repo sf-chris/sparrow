@@ -93,6 +93,22 @@ class ReachTests(unittest.TestCase):
         won = {"movie:905": {"wins": ["Academy Award for Best Picture"], "nominations": []}}
         self.assertEqual(S.wild(pool, taste, "both", axes[:1], awards=won)[0][0].key, "movie:905")
 
+    def test_a_short_wildcard_pool_is_filled_from_loved_titles_outside_their_genres(self):
+        taste, _ = self.crime()
+        old = (TODAY - timedelta(days=3000)).isoformat()
+        axes = [S.Axis("genre:Western", "westerns", genre="Western")]
+        found = [scored(made(f"movie:{900 + n}", ["Western"], old), taste, ["wild:genre:Western"]) for n in range(3)]
+        others = [scored(made(f"movie:{930 + n}", [g], old), taste, ["tone"])
+                  for n, g in enumerate(["Music", "Documentary", "Animation", "Music", "Documentary", "Animation",
+                                         "History", "History"])]
+        theirs = [scored(made("movie:950", ["Crime"], old), taste, ["tone"])]  # their own genre: never
+        row = S.wild(found + others + theirs, taste, "both", axes)
+        keys = [s.key for s, _ in row]
+        self.assertGreaterEqual(len(keys), 10)
+        self.assertNotIn("movie:950", keys)
+        self.assertEqual(row[0][1].id, "genre:Western")  # the day's own axes first
+        self.assertIn("Wildcard", "Wildcard · " + S.wild_label(row[3][1], row[3][0].title))
+
     def test_a_comedy_fans_change_of_pace_isnt_grim(self):
         taste, _ = self.crime()
         light = {n: {"mean": 3.0, "spread": 0.8, "weight": 0.3} for n in P.NAMES}
