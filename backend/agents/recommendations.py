@@ -68,6 +68,7 @@ CATALOGUE_FIRST = 240  # titles profiled before a set is chosen (what they watch
 THEME_NEW = 120  # catalogue titles a theme page may add to what the run found
 ROW_SEARCHES = 3  # catalogue searches the agent's row tool may make per run
 ROWS = 5  # rows the agent may describe per run
+ROW_MISSES = 3  # rows that come up short before the row tool says to finish with what there is
 LISTED = 10  # candidate shelves the shelves tool shows, closest kinds first
 PROMPTS = 5  # typed shelves a person may keep
 ROW_KINDS = {"like", "micro", "strand", "person", "interest", "language", "different", "tone", "award", "new",
@@ -1884,6 +1885,9 @@ class Recommendations:
             work = self._work_or_fail(ctx)
             if len(work["rows"]) >= ROWS:
                 raise ToolError(f"You've made {ROWS} rows for this set; choose from them and the shelves.")
+            if work.get("row_misses", 0) >= ROW_MISSES:
+                raise ToolError("The catalogue found too little for your last rows; choose from the shelves tool's "
+                                "shelves and the rows you made, and finish.")
             try:
                 q = TH.Query.read(args.get("query") or {})
             except ValueError as exc:
@@ -1901,6 +1905,7 @@ class Recommendations:
             by_key = {s.key: s for s in pool}
             items = S.fill(TH.run(q, pool, work["awards"], by_key), kinds)
             if len(items) < S.FEWEST:
+                work["row_misses"] = work.get("row_misses", 0) + 1
                 hint = "" if args.get("search") else " Loosen it, or search the catalogue (search: true)."
                 raise ToolError(f"Only {len(items)} suitable titles match ({q.words()}); a row needs {S.FEWEST}.{hint}")
             shelf_id = f"row:{len(work['rows']) + 1}"
@@ -2033,7 +2038,9 @@ class Recommendations:
             candidates = {shelf.id: shelf for shelf in [*work["shelves"], *work["rows"].values()]}
             wanted = args.get("shelves") if isinstance(args.get("shelves"), list) else []
             shelves, used = [], set()
-            fewest = min(4, len(candidates))
+            # With little to go on there are few good shelves; Sparrow's own rows
+            # (New releases, Wildcards) and the moment's fill the page.
+            fewest = min(4 if work["taste"].confidence != "low" else 2, len(candidates))
             if len(wanted) < fewest:
                 problems.append(f"choose {fewest} to 8 shelves from the shelves tool or rows you made (call it first "
                                 "if you haven't)")

@@ -282,6 +282,23 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(keys[:3], list(crime[:3]))  # the agent's first half stays
         self.assertLessEqual(sum("Crime" in genres_of(k) for k in keys), 3)
 
+    async def test_rows_that_keep_coming_up_short_stop_wasting_steps(self):
+        await self.viewer()
+        empty = {"query": {"genres": ["Western"], "themes": ["submarines"]}, "name": "Nothing"}
+        calls = [R.response("taste", {}), R.response("candidates", {}), R.response("shelves", {}),
+                 *[R.response("row", empty) for _ in range(4)],
+                 R.response("finish", {"persona": "You like crime.", "interests": R.INTERESTS, "picks": [
+                     {"id": k, "title": R.name(k), "reason": "Crime, like what you watched"}
+                     for k in ("movie:14", "movie:6", "movie:17", "movie:11", "movie:12", "movie:13")]})]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", lambda *a, **k: []):
+            data = await self.recs.generate(self.owner["id"])
+        session = self.service.store.get_session(data["session_id"])
+        errors = [str(b.get("content")) for m in session.messages if isinstance(m.get("content"), list)
+                  for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error")]
+        self.assertEqual(len(errors), 4)
+        self.assertIn("found too little", errors[-1])  # the fourth isn't even looked for
+
     async def test_only_when_they_ask(self):
         await self.viewer()
         response = await self.client.put("/api/v1/recommendations/settings",
