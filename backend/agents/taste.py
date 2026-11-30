@@ -273,6 +273,7 @@ class Taste:
     # mean of what they like, how consistent they are, and how much it matters.
     tone: dict = field(default_factory=dict)
     limits: dict = field(default_factory=dict)  # dial -> {"max" or "min": value} from their reasons
+    foreign_share: float = 0.0  # share of liked weight in titles not in English
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -358,6 +359,7 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
     this_year = date.fromtimestamp(now).year
     recent = sum(v for k, v in positive if titles[k].year.isdigit() and int(titles[k].year) >= this_year - 3) / total
     kids = sum(v for k, v in positive if set(titles[k].genres) & FAMILY_GENRES) / total
+    foreign = sum(v for k, v in positive if titles[k].language not in ("en", "")) / total
     rated = [(titles[k].rating, v) for k, v in positive if titles[k].votes >= 50]
     rating = sum(r * v for r, v in rated) / sum(v for _, v in rated) if rated else 7.0
     liked = len(positive)
@@ -386,6 +388,7 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         watched_series=sorted({titles[k].collection_id for k, _ in positive if titles[k].collection_id}),
         confidence="low" if liked < 4 else "medium" if liked < 8 else "high",
         tone=tone_taste(positive, profiles or {}),
+        foreign_share=round(foreign, 3),
         limits=limits_from(signals, profiles or {}, now),
     )
 
@@ -619,6 +622,10 @@ def score(t: Title, taste: Taste, support: float = 0.0, because: Optional[list] 
     else:
         match = 0.58 * similarity
     limit_cost = 0.12 * over_limits(profile, taste)
+    # Someone who mostly watches in other languages: English is the exception
+    # (tone doesn't see language, so it would otherwise drift to English).
+    if taste.foreign_share >= 0.6 and t.language == "en":
+        limit_cost += 0.1 * taste.foreign_share
     total = (match + 0.16 * min(1.0, support) + 0.18 * quality(t) + new_bonus
              - fame_cost - kids_cost - rating_cost - follow_cost - limit_cost - 0.4 * avoid)
     lane = "here" if in_library else "new" if fresh else "match"
@@ -687,6 +694,12 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
     if taste and kinds == "both" and taste.kinds:
         for kind in caps:
             caps[kind] = max(1, math.ceil(size * min(1.0, taste.kinds.get(kind, 0.0) + 0.12)))
+    # Calibrated to their languages too (Steck, "Calibrated recommendations"):
+    # someone who mostly watches in other languages gets English about as
+    # often as they choose it, a little more.
+    english = 1.0  # the largest share of the set so far that may be in English
+    if taste and taste.foreign_share >= 0.5:
+        english = 1.1 - taste.foreign_share
     # Places per strand: proportional, at least one for any strand with a tenth.
     quotas: dict[str, int] = {}
     if taste and len(taste.strands) > 1:
@@ -709,6 +722,9 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
                 continue
             if sum(1 for c in chosen if c.title.media_type == t.media_type) >= caps.get(t.media_type, size):
                 continue
+            if t.language == "en" and english < 1 and sum(1 for c in chosen if c.title.language == "en") + 1 > \
+                    max(1, math.ceil((len(chosen) + 1) * english)):
+                continue  # at every length, so the top picks are calibrated too
             if need_new and s.lane != "new":
                 continue
             penalty = max((likeness(t, c.title) for c in chosen), default=0.0)

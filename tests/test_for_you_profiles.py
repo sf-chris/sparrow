@@ -199,6 +199,20 @@ class MoodTests(unittest.TestCase):
         light = P.Profile("movie:98", dict(zip(P.NAMES, map(float, MOODS["Animation"]))))
         self.assertGreater(T.tone_fit(self.profiles["movie:4"], taste), T.tone_fit(light, taste))
 
+    def test_the_set_matches_the_languages_they_watch(self):
+        taste = T.build_taste([T.Signal("movie", n, "finished", NOW) for n in (1, 2, 3, 5)], self.titles, NOW,
+                              profiles=self.profiles)
+        taste.foreign_share = 0.8  # four in five of what they like isn't in English
+        english = [T.score(t, taste, profile=self.profiles[k]) for k, t in self.titles.items() if k.startswith("movie")]
+        foreign = []
+        for n, s in enumerate(english[:15]):
+            t = T.Title.from_dict({**s.title.to_dict(), "tmdb_id": 900 + n, "language": "fr", "directors": [f"Réal {n}"],
+                                   "collection_id": 0})
+            foreign.append(T.Scored(t, s.score - 0.2, s.fit, [], {}))  # each a little behind its English twin
+        chosen = T.slate(english + foreign, 12, taste=taste)
+        self.assertLessEqual(sum(s.title.language == "en" for s in chosen), 4)  # calibrated: about their share
+        self.assertLessEqual(sum(s.title.language == "en" for s in chosen[:6]), 2)  # at every length
+
     def test_rows_by_description(self):
         with self.assertRaisesRegex(ValueError, "unknown genre"):
             TH.Query.read({"genres": ["Crimes"]})
