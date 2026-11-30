@@ -2111,6 +2111,15 @@ class Recommendations:
                             shelves.append((shelf, shelf.title, set()))
                             ctx.facts["broad_added"] = shelf.id
                             break
+                core = {"micro", "strand", "genre", "person", "language"}
+                if not any(sh.kind in core for sh, _, _ in shelves) and len(shelves) < 8:
+                    # A page leads with their own taste: a row named for it (their
+                    # mood, a strand, a genre, a maker), the closest code would show.
+                    for shelf in S.choose(work["shelves"], size=len(work["shelves"])):
+                        if shelf.kind in core and shelf.id in kept(shelves + [(shelf, shelf.title, set())]):
+                            shelves.insert(1, (shelf, shelf.title, set()))
+                            ctx.facts["core_added"] = shelf.id
+                            break
                 if len(shelves) < fewest:
                     # Too few left: the shelves code would have shown, in its order, then the rest.
                     first = S.choose(work["shelves"], size=len(work["shelves"]))

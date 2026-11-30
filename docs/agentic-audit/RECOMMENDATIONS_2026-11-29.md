@@ -306,7 +306,9 @@ broadening shelf it was shown is added; picks over a limit (a director, ones
 they've probably seen, more adult ratings or English than their habits, and
 with little to go on half in one genre or three quarters of one kind) give
 way to the scored set's next best; too few shelves are topped up from the
-code's own choice; three rows that come up short end the row tool. Naming a title they haven't watched is
+code's own choice, and a page without a row named for their taste (a mood,
+strand, genre or maker) gets the closest one; three rows that come up short
+end the row tool. Naming a title they haven't watched is
 still refused. The row tool takes every profile dial (violence was refused,
 a bug) and awards given as a flag. A set now costs **6.5¢** on average (9.5¢
 at most), down from 11¢: on Weekly someone who looks every week costs about

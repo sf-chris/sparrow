@@ -348,6 +348,30 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("different", kinds)
         self.assertGreaterEqual(len(data["shelves"]), 3)
 
+    async def test_every_page_has_a_row_named_for_their_own_taste(self):
+        await self.viewer()
+        real = S.build
+
+        def build(scored, taste, *args, **kwargs):
+            shelves = [s for s in real(scored, taste, *args, **kwargs) if s.id in ("like:movie:1", "different")]
+            crime = [s for s in scored if "Crime" in s.title.genres and not s.follows]
+            return shelves + [
+                S.Shelf("popular", "Popular this week", "popular", "popular", crime[::2]),
+                S.Shelf("here", "Ready to watch", "here", "here", crime[1::2]),
+                S.Shelf("genre:Crime", "More crime", "genre", "their genre", sorted(crime, key=lambda s: s.title.year))]
+
+        calls = [R.response("taste", {}), R.response("candidates", {}), R.response("shelves", {}),
+                 R.response("finish", {"persona": "You like crime.", "interests": R.INTERESTS, "picks": [
+                     {"id": k, "title": R.name(k), "reason": "Crime, like what you watched"}
+                     for k in ("movie:14", "movie:6", "movie:17", "movie:11", "movie:12", "movie:13")],
+                     "shelves": [{"id": "like:movie:1", "title": "Heists"}, {"id": "different", "title": "Out west"},
+                                 {"id": "popular", "title": "Popular"}, {"id": "here", "title": "Here now"}]})]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", build):
+            data = await self.recs.generate(self.owner["id"])
+        self.assertEqual(data["source"], "agent")
+        self.assertEqual([r["kind"] for r in data["shelves"]][:2], ["like", "genre"])  # added second
+
     async def test_after_one_download_the_agent_cant_fill_the_set_with_its_genre(self):
         self.recs.model_call = fake_model([])
         await self.watch("movie", 1)

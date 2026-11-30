@@ -242,8 +242,9 @@ Everything new lives in `backend/agents/`:
   that broadens added, and picks over a limit (a director, ones they've
   probably seen, with little to go on half in one genre or three quarters
   of one kind, more adult ratings or English than their habits) give way to
-  the scored set's next best, and too few shelves are topped up from the
-  code's own choice. Sessions never wake themselves; the
+  the scored set's next best, too few shelves are topped up from the code's
+  own choice, and a page without a row named for their taste gets the
+  closest one. Sessions never wake themselves; the
   allowance is per person per day ($0.50 ceiling). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Cataloguer** (cheap tier, structured calls, no session): scores twenty
