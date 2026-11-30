@@ -485,6 +485,32 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
         for result in (data.get("results") or [])[:20]:
             pool.add(_listed(result, kind, allow), 0.0, "", "popular")
 
+    def fresh_filters(kind):
+        # Never children's titles for grown-ups; a family's rated for children
+        # (films) or children's and animated series; films rated PG-13 at most
+        # for someone who never watches adult ratings.
+        family = {"without_genres": FAMILY_IDS[kind]} if taste.kids_share < 0.1 else {}
+        children = {"certification_country": "US", "certification.lte": "PG"} if kind == "movie" else \
+            {"with_genres": "10751|10762|16"}
+        if taste.kids_share < 0.3:
+            children = {"certification_country": "US", "certification.lte": "PG-13"} \
+                if kind == "movie" and not ways.mature else {}
+        return family, children
+
+    # New releases, of either kind whatever their mix (a series watcher's new
+    # films too): this week's most popular and the best liked of the last
+    # months; new series in English for someone who watches series only in
+    # English (this week's most popular are often in other languages).
+    for kind in want:
+        family, children = fresh_filters(kind)
+        date_field = "primary_release_date" if kind == "movie" else "first_air_date"
+        english = {"with_original_language": "en"} if kind == "tv" and not ways.foreign_series else {}
+        for order in ("popularity.desc", "vote_count.desc"):
+            jobs.append(discover(kind, {f"{date_field}.gte": (today - timedelta(days=S.FRESH_DAYS)).isoformat(),
+                                        f"{date_field}.lte": today.isoformat(), "sort_by": order,
+                                        "vote_count.gte": 60 if kind == "movie" else 15, **family, **children,
+                                        **english}, "fresh", 0.0))
+
     for kind in want:
         share = taste.kinds.get(kind, 0.0)
         if share < 0.15 and kinds == "both" and taste.kinds and taste.confidence != "low":
@@ -553,23 +579,10 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
                                      "tone", 0.04))
         # What everyone's watching this week.
         jobs.append(trending(kind))
-        # New releases from every genre, and this set's wildcards: genres,
-        # a language and a decade they don't watch, best loved first. Never
-        # children's titles for grown-ups; a wildcard leaves out their main
-        # genre so it really is somewhere else.
-        family = {"without_genres": FAMILY_IDS[kind]} if taste.kids_share < 0.1 else {}
-        # A family's: rated for children (films), or children's and animated series.
-        children = {} if taste.kids_share < 0.3 else \
-            {"certification_country": "US", "certification.lte": "PG"} if kind == "movie" else \
-            {"with_genres": "10751|10762|16"}
-        # New series in English for someone who watches series only in English
-        # (this week's most popular are often in other languages).
-        english = {"with_original_language": "en"} if kind == "tv" and not ways.foreign_series else {}
-        for order in ("popularity.desc", "vote_count.desc"):  # this week's, and the best liked
-            jobs.append(discover(kind, {f"{date_field}.gte": (today - timedelta(days=S.FRESH_DAYS)).isoformat(),
-                                        f"{date_field}.lte": today.isoformat(), "sort_by": order,
-                                        "vote_count.gte": 60 if kind == "movie" else 15, **family, **children,
-                                        **english}, "fresh", 0.0))
+        # This set's wildcards: genres, a language and a decade they don't
+        # watch, best loved first. Never children's titles for grown-ups; a
+        # wildcard leaves out their main genre so it really is somewhere else.
+        family, children = fresh_filters(kind)
         for axis in axes or []:
             if axis.genre and axis.genre not in table:
                 continue
