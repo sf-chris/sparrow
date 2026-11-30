@@ -113,6 +113,13 @@ QUERY_SCHEMA = {
 }
 
 
+def glm_caller(key: str, model: str, effort: str):
+    """Structured calls to the model, for the Cataloguer."""
+    from . import glm_loop
+
+    return glm_loop.caller(key, model, effort)
+
+
 def normalise_genres(title: T.Title) -> T.Title:
     genres = []
     for g in title.genres:
@@ -616,6 +623,9 @@ class Recommendations:
         self.profiles = P.Profiles(self.catalog.path)
         self.awards = P.Awards(self.profiles)
         self._cataloguer: Optional[P.Cataloguer] = None
+        # (key, model, effort) -> structured call; tests and the persona
+        # evaluation put their own here.
+        self.model_call: Callable = glm_caller
         self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.tasks: set = set()
         self.registered = False
@@ -841,7 +851,7 @@ class Recommendations:
         service = self.get_service()
         if not service:
             return None
-        from . import glm_loop, ledger
+        from . import ledger
         from .profiles import resolve
 
         profile = resolve("cataloguer", self.storage.get_config())
@@ -850,7 +860,7 @@ class Recommendations:
         key = service.runtime._api_key_getter()
         if not key:
             return None
-        call = glm_loop.caller(key, profile.model, profile.effort_sent or "low")
+        call = self.model_call(key, profile.model, profile.effort_sent or "low")
 
         def record(model, usage, dollars, titles, seconds):
             ledger.record_call(service.store, session_id="", phase="cataloguer", model=model, usage=usage,

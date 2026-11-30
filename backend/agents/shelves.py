@@ -355,6 +355,12 @@ def choose(shelves: list[Shelf], size: int = SHOWN) -> list[Shelf]:
     for shelf in shelves:
         by_kind.setdefault(shelf.kind, []).append(shelf)
     chosen = [by_kind[k][0] for k in ORDER if k in by_kind]
+    # Their mood in other genres and what fans of their favourites watch
+    # outside them often find the same titles: one of the two then.
+    if "tone" in by_kind and "different" in by_kind:
+        tone, different = by_kind["tone"][0], by_kind["different"][0]
+        if len({s.key for s in tone.items[:8]} & {s.key for s in different.items[:8]}) >= 3:
+            chosen.remove(tone if len(tone.items) < len(different.items) else different)
     chosen += [s for k in ("like", "strand") for s in by_kind.get(k, [])[1:2]]
     chosen.sort(key=lambda s: (ORDER.index(s.kind), shelves.index(s)))
     picked = chosen[:size]

@@ -84,6 +84,14 @@ CATALOGUE = {
     ("movie", 62): ("The Assayer", ["History", "Drama"], ["heist", "detective"], "Max Orr", 2018, 1200),
     ("movie", 63): ("Frontier Court", ["Western", "History"], ["corruption", "police"], "Nia Holm", 2014, 1150),
 }
+# A deeper shelf of crime, as a real catalogue has.
+for _i, _name in enumerate(["Saltmarsh", "Gravel Road", "Copper Wire", "Night Ferry", "Stone Quay", "Mill Lane",
+                            "Ember Street", "Tin Roof", "Grey Harbour", "Brick Lane Job", "Ninth Ward", "Rust Belt",
+                            "Low Bridge", "Canal Street", "Back Alley", "Steel Pier", "Fog Line", "Cold Storage",
+                            "Iron Gate", "Slate Yard", "Mud Flats", "Glass Tower", "Rope Walk", "Chalk Line"]):
+    CATALOGUE[("movie", 70 + _i)] = (_name, ["Crime", ["Thriller", "Drama", "Mystery"][_i % 3]],
+                                     [["heist", "police"], ["detective", "corruption"], ["police", "detective"],
+                                      ["heist", "corruption"]][_i % 4], f"Maker {_i}", 2005 + _i % 15, 1000 + 37 * _i)
 COLLECTION = {("movie", 1): 500, ("movie", 8): 500}
 
 
@@ -97,6 +105,8 @@ def details(kind, number):
         "original_language": "en", "vote_average": 7.4, "vote_count": votes, "popularity": 20.0,
         "release_date": f"{year}-05-01", "first_air_date": f"{year}-05-01", "overview": f"{name}. A fixture.",
         "poster_path": f"/p{number}.jpg",
+        # Films of 90, 110 or 130 minutes; series of 25-minute episodes over two seasons.
+        "runtime": 90 + (number % 3) * 20, "episode_run_time": [25], "number_of_seasons": 2,
     }
     if kind == "movie":
         data["credits"] = {"cast": [{"id": 7, "name": "Ivy Lane", "order": 0}], "crew": crew}
@@ -118,6 +128,8 @@ def listing(keys):
 
 async def fetch(path, params):
     parts = path.strip("/").split("/")
+    if parts == ["search", "keyword"]:
+        return {"results": [{"id": 1000 + abs(hash(params["query"])) % 999, "name": params["query"]}]}
     if len(parts) == 2 and parts[1] == "top_rated":
         return listing([k for k in CATALOGUE if k[0] == parts[0]])
     if parts[0] == "discover" and "without_genres" in params:
@@ -125,7 +137,10 @@ async def fetch(path, params):
         return listing([k for k, v in CATALOGUE.items() if k[0] == parts[1] and not {"Crime", "Documentary"} & set(v[1])])
     if parts[0] in ("discover", "trending", "person"):
         kind = parts[1] if parts[0] != "person" else "movie"
-        return listing([k for k in CATALOGUE if k[0] == kind])
+        keys = [k for k in CATALOGUE if k[0] == kind]
+        # Each search its own slice, as the real catalogue's are.
+        shift = sum(map(ord, json.dumps(params, sort_keys=True))) % len(keys)
+        return listing(keys[shift:] + keys[:shift])
     if len(parts) == 3 and parts[2] == "recommendations":
         kind, number = parts[0], int(parts[1])
         strand = CATALOGUE[(kind, number)][1][0]
@@ -456,15 +471,18 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             # A slipped id: Little Robot's title with Bunny Town's id.
             response("finish", {"persona": "You go for crime films and nature series.", "interests": INTERESTS, "picks": [
                 *[{"id": k, "title": name(k), "reason": f"Like what you watched ({k})"}
-                  for k in ("movie:4", "movie:6", "tv:23", "movie:7", "movie:8")],
+                  for k in ("movie:14", "movie:6", "tv:23", "movie:7", "movie:8")],
                 {"id": "movie:31", "title": "Little Robot", "reason": "A warm robot story"}]}),
         ]
         self.service.runtime._call_api = AsyncMock(side_effect=calls)
         with patch("backend.agents.recommendations.S.build", lambda *a, **k: []):  # picks only here
             data = await self.recs.generate(self.owner["id"])
-        self.assertEqual(data["source"], "agent")
+        sessions = [x for x in self.service.store.get_sessions() if x.agent.value == "recommender"]
+        self.assertEqual(data["source"], "agent", [str(b.get("content"))[:400] for x in sessions for m in x.messages
+                                                   if isinstance(m.get("content"), list) for b in m["content"]
+                                                   if b.get("type") == "tool_result" and b.get("is_error")])
         # The slipped id was put right from its title.
-        self.assertEqual([p["key"] for p in data["picks"]], ["movie:4", "movie:6", "tv:23", "movie:7", "movie:8", "movie:30"])
+        self.assertEqual([p["key"] for p in data["picks"]], ["movie:14", "movie:6", "tv:23", "movie:7", "movie:8", "movie:30"])
         self.assertEqual(data["persona"], "You go for crime films and nature series.")
         session = self.service.store.get_session(data["session_id"])
         self.assertEqual(session.status, SessionStatus.CLOSED)
@@ -487,7 +505,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             return shelves + [S.Shelf("genre:Crime", "More crime", "genre", "their genre", crime)]
 
         picks = [{"id": k, "title": name(k), "reason": "Crime, like what you watched"}
-                 for k in ("movie:4", "movie:6", "movie:9", "movie:10", "movie:40", "movie:41")]
+                 for k in ("movie:14", "movie:6", "movie:17", "movie:11", "movie:40", "movie:41")]
         calls = [
             response("taste", {}),
             response("candidates", {}),
@@ -507,7 +525,10 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.service.runtime._call_api = AsyncMock(side_effect=calls)
         with patch("backend.agents.recommendations.S.build", build):
             data = await self.recs.generate(self.owner["id"])
-        self.assertEqual(data["source"], "agent")
+        sessions = [x for x in self.service.store.get_sessions() if x.agent.value == "recommender"]
+        self.assertEqual(data["source"], "agent", [str(b.get("content"))[:400] for x in sessions for m in x.messages
+                                                   if isinstance(m.get("content"), list) for b in m["content"]
+                                                   if b.get("type") == "tool_result" and b.get("is_error")])
         names = [shelf["title"] for shelf in data["shelves"]]
         self.assertEqual(names[:2], ["Heists and hard cops", "Their themes, other genres"])
         heists = data["shelves"][0]["titles"]
