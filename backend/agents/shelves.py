@@ -167,6 +167,21 @@ def fill(candidates: Iterable[T.Scored], kinds: str, per_maker: Optional[int] = 
     return out
 
 
+def shared_subject(keys: Iterable[str], profiles: dict) -> str:
+    """A subject two or more of these titles are about, in the profiles' words."""
+    counts = Counter(x for k in keys if profiles.get(k) is not None and not profiles[k].estimated
+                     for x in profiles[k].subjects)
+    return next((x for x, n in counts.most_common(1) if n >= 2), "")
+
+
+def plural(genre: str) -> str:
+    return {"documentary": "Documentaries", "drama": "Dramas", "comedy": "Comedies", "romance": "Romances",
+            "mystery": "Mysteries", "thriller": "Thrillers", "western": "Westerns", "animation": "Animation",
+            "science fiction": "Sci-fi", "horror": "Horror", "crime": "Crime stories", "reality": "Reality series",
+            "action": "Action", "adventure": "Adventures", "fantasy": "Fantasy", "family": "Family viewing",
+            "history": "History", "war": "War stories", "music": "Music stories"}.get(genre, genre.title())
+
+
 def _kind_word(taste: T.Taste) -> str:
     tv = taste.kinds.get("tv", 0.0)
     return "series" if tv >= 0.65 else "films" if tv <= 0.35 else "films and series"
@@ -266,12 +281,9 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         title = f"More {name}" if name.endswith(("films", "series")) else f"More {name} stories"
         if label.title() in GENRES or label == "documentary":
             # Named for a genre: say what its titles share, when they share a subject.
-            shared = Counter(x for m in strand["seeds"] for x in getattr(profiles.get(m), "subjects", [])
-                             if profiles.get(m) is not None and not profiles[m].estimated)
-            subject = next((x for x, n in shared.most_common(1) if n >= 2), "")
+            subject = shared_subject(strand["seeds"], profiles)
             if subject:
-                plural = {"documentary": "Documentaries", "drama": "Dramas", "comedy": "Comedies"}.get(label, label.title())
-                title = f"{plural} about {subject}"
+                title = f"{name[:1].upper() + name[1:] if name != label else plural(label)} about {subject}"
         add(f"strand:{name}", title, "strand",
             f"close to what they watched in this strand ({', '.join(strand['titles'][:3])})", items)
 
@@ -296,10 +308,11 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         add(f"language:{language}", f"{word} {_kind_word(taste)}", "language",
             f"titles in {word}, which they watch", [s for s in ranked if s.title.language == language])
 
-    # Their main genres.
+    # Their main genres, named for what they watch of it when that's one subject.
     for genre in list(taste.facets.get("genres", {}))[:2]:
-        add(f"genre:{genre}", f"More {genre.lower()}", "genre", f"their genre {genre}, best matches first",
-            [s for s in ranked if genre in s.title.genres[:2] and fits(s, 0.3)])
+        subject = shared_subject([k for k, _ in taste.seeds[:30] if k in titles and genre in titles[k].genres], profiles)
+        add(f"genre:{genre}", f"{plural(genre.lower())} about {subject}" if subject else f"More {genre.lower()}", "genre",
+            f"their genre {genre}, best matches first", [s for s in ranked if genre in s.title.genres[:2] and fits(s, 0.3)])
 
     # Their moods crossed with their genres, subjects and settings.
     for shelf in [*TH.micro_rows(pool, taste, profiles, awards, kinds), *TH.award_rows(pool, taste, awards, kinds)]:

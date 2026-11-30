@@ -369,7 +369,9 @@ async def discover_for(catalog: Catalog, q: "TH.Query", kinds: str, titles: dict
         table = MOVIE_GENRES if kind == "movie" else TV_GENRES
         genres = [str(table[g]) for g in q.genres if g in table]
         if not genres and not themes and not q.language and taste:
-            genres = [str(table[g]) for g in list(taste.facets.get("genres", {}))[:2] if g in table]
+            # A row of mood alone searches their genres, other than any it leaves out.
+            genres = [str(table[g]) for g in list(taste.facets.get("genres", {}))[:5]
+                      if g in table and g not in q.without][:2]
         field = "primary_release_date" if kind == "movie" else "first_air_date"
         base = {"include_adult": "false", "language": "en-US", f"{field}.lte": today.isoformat()}
         if genres:
@@ -384,8 +386,8 @@ async def discover_for(catalog: Catalog, q: "TH.Query", kinds: str, titles: dict
         if q.years:
             base[f"{field}.gte"] = f"{q.years[0]}-01-01"
             base[f"{field}.lte"] = min(f"{q.years[1]}-12-31", today.isoformat())
-        if len(base) <= 3:
-            continue  # nothing to search by
+        if len(base) <= 3 and not q.dials:
+            continue  # nothing to search by (a row of mood alone matches dials afterwards)
         for page in range(1, pages + 1):
             sorts = [("vote_average.desc", 150 if kind == "movie" else 40), ("popularity.desc", 40 if kind == "movie" else 15)]
             if pages > 1:  # a theme page: its best known titles too
