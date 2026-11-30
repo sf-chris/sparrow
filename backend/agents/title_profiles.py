@@ -282,6 +282,10 @@ class Profiles:
                            [(k, json.dumps(v["wins"]), json.dumps(v["nominations"])) for k, v in rows.items()])
             db.execute("INSERT OR REPLACE INTO title_meta VALUES ('awards_at', ?)", (str(time.time()),))
 
+    def set_meta(self, name: str, value: str):
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO title_meta VALUES (?, ?)", (name, value))
+
     def meta(self, name: str) -> str:
         with self._db() as db:
             row = db.execute("SELECT value FROM title_meta WHERE name=?", (name,)).fetchone()
@@ -459,6 +463,7 @@ class Cataloguer:
 
 WIKIDATA = "https://query.wikidata.org/sparql"
 AWARDS_EVERY = 7 * 86400
+AWARDS_RETRY = 6 * 3600  # after a failed refresh (offline, or Wikidata busy)
 PAIRS_QUERY = (
     "SELECT ?movie ?tv ?a ?won WHERE { { ?f wdt:P4947 ?movie } UNION { ?f wdt:P4983 ?tv } "
     "{ ?f wdt:P166 ?a BIND(1 AS ?won) } UNION { ?f wdt:P1411 ?a BIND(0 AS ?won) } }"
@@ -536,8 +541,10 @@ class Awards:
             return response.text
 
     def due(self, now: Optional[float] = None) -> bool:
+        now = now or time.time()
         at = float(self.profiles.meta("awards_at") or 0)
-        return (now or time.time()) - at >= AWARDS_EVERY
+        failed = float(self.profiles.meta("awards_failed") or 0)
+        return now - at >= AWARDS_EVERY and now - failed >= AWARDS_RETRY
 
     async def refresh(self, force: bool = False) -> int:
         if self._running or not (force or self.due()):
@@ -553,6 +560,7 @@ class Awards:
             return len(rows)
         except Exception as exc:
             log.warning("Awards refresh failed: %s", type(exc).__name__)
+            self.profiles.set_meta("awards_failed", str(time.time()))
             return 0
         finally:
             self._running = False

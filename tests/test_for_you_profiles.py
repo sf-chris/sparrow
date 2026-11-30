@@ -168,6 +168,11 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
         awards.fetch = AsyncMock(return_value="movie,tv,a,won\n")
         self.assertEqual(await awards.refresh(force=True), 0)
         self.assertIn("movie:7", self.profiles.awards(["movie:7"]))
+        # Offline: tried again hours later, not every check.
+        awards.fetch = AsyncMock(side_effect=OSError("offline"))
+        self.assertEqual(await awards.refresh(force=True), 0)
+        self.assertFalse(awards.due(time.time() + 3600))
+        self.assertTrue(awards.due(time.time() + 8 * 86400))
 
 
 class MoodTests(unittest.TestCase):

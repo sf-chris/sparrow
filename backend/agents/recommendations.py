@@ -1771,7 +1771,8 @@ class Recommendations:
             shelves, used = [], set()
             fewest = min(4, len(candidates))
             if len(wanted) < fewest:
-                problems.append(f"choose {fewest} to 7 shelves from the shelves tool (call it first if you haven't)")
+                problems.append(f"choose {fewest} to 8 shelves from the shelves tool or rows you made (call it first "
+                                "if you haven't)")
             for row in wanted[:8]:
                 if not isinstance(row, dict):
                     continue

@@ -18,8 +18,10 @@ sees.
     --max-dollars   stop scheduling paid runs past this (default 3)
 
 Variants: scored (no model), flash (glm-5.3-flash agent), smart (glm-5.3
-agent), or model=<id>[@effort]. Writes results.json and report.md. Keys are
-never written.
+agent), model=<id>[@effort], or llm: the model alone, one call with the
+history and no catalogue (titles it names are looked up afterwards; ones
+that don't exist or were watched are dropped). Writes results.json and
+report.md. Keys are never written.
 
 The judge rates the top picks one by one, then (in a second call) the shelves
 under them: each shelf's fit and whether its titles belong under its name,
@@ -150,7 +152,7 @@ async def signals_for(catalog: Catalog, persona: dict, now: float) -> list[T.Sig
 
 def variant_profile(variant: str) -> tuple[str, str]:
     """(model, effort) of an agent variant; ("", "") for scored."""
-    if variant == "scored":
+    if variant in ("scored", "llm"):
         return "", ""
     if variant == "flash":
         return "glm-5.3-flash", "low"
@@ -236,6 +238,64 @@ async def run_one(persona: dict, variant: str, catalog: Catalog, tmdb: str, zai:
         "catalogue_requests": catalog.requests - requests, "message": data.get("message", ""),
         "ended": ended,
     }
+
+
+LLM_SYSTEM = (
+    "You recommend films and series to one viewer from their history, from your own knowledge. Give twelve top "
+    "picks they haven't watched, each with a short reason (under 90 characters), and six shelves (rows) of eight "
+    "titles each with a short name, at least one reaching sensibly past their usual taste. Real titles only, "
+    "released by today; nothing they watched; no title twice anywhere."
+)
+TITLE = {"type": "object", "required": ["title", "year", "kind"], "properties": {
+    "title": {"type": "string"}, "year": {"type": "integer"}, "kind": {"type": "string", "enum": ["film", "series"]}}}
+LLM_SCHEMA = {"type": "object", "required": ["picks", "shelves"], "properties": {
+    "picks": {"type": "array", "items": {**TITLE, "required": ["title", "year", "kind", "reason"],
+                                         "properties": {**TITLE["properties"], "reason": {"type": "string"}}}},
+    "shelves": {"type": "array", "items": {"type": "object", "required": ["name", "titles"], "properties": {
+        "name": {"type": "string"}, "titles": {"type": "array", "items": TITLE}}}}}}
+
+
+async def run_llm(persona: dict, catalog: Catalog, zai: str, signals) -> dict:
+    """The model alone: the history in, picks and shelves out of its memory."""
+    from backend.agents import glm_loop
+    from backend.agents.subtitle_contract import cost
+
+    began = time.time()
+    prompt = (f"Today is {time.strftime('%d %B %Y')}.\n\nWhat they did:\n{_history(persona)}")
+    answer, usage = await glm_loop.structured(zai, "glm-5.3", "low", LLM_SYSTEM, prompt, LLM_SCHEMA, max_tokens=12000)
+    exclude = {key_of(s.media_type, s.tmdb_id) for s in signals}
+    seen, missing = set(), []
+
+    async def card(row, reason=""):
+        kind = "tv" if row.get("kind") == "series" else "movie"
+        path = "/search/movie" if kind == "movie" else "/search/tv"
+        field = "year" if kind == "movie" else "first_air_date_year"
+        found = await catalog.get(path, "search", query=row.get("title", ""), **{field: row.get("year")}, page=1)
+        results = found.get("results") or []
+        if not results:
+            missing.append(row.get("title", ""))
+            return None
+        key = key_of(kind, results[0]["id"])
+        if key in exclude or key in seen:
+            return None
+        seen.add(key)
+        await catalog.title(key)
+        return {"key": key, "media_type": kind, "tmdb_id": int(results[0]["id"]),
+                "title": results[0].get("title") or results[0].get("name") or row.get("title", ""),
+                "year": str(row.get("year", "")), "reason": reason}
+
+    picks = [c for c in [await card(r, r.get("reason", "")) for r in answer.get("picks", [])[:14]] if c][:12]
+    shelves = []
+    for n, row in enumerate(answer.get("shelves", [])[:7]):
+        titles = [c for c in [await card(t) for t in row.get("titles", [])[:10]] if c]
+        if len(titles) >= 5:
+            shelves.append({"id": f"llm:{n}", "title": row.get("name", ""), "kind": "llm", "titles": titles})
+    return {"persona": persona["id"], "variant": "llm", "model": "", "source": "llm", "persona_text": "", "facts": {},
+            "picks": picks, "shelves": shelves, "tone": [], "interests": [], "context": {}, "themes": [],
+            "view_ms": 0, "theme_ms": 0, "profiles_written": 0, "profile_cost": 0, "exclude": sorted(exclude),
+            "seconds": round(time.time() - began, 1), "cost": round(cost("glm-5.3", usage), 5), "model_calls": 1,
+            "tools": [], "tool_errors": [], "catalogue_requests": 0, "message": "", "ended": [],
+            "invented": missing}
 
 
 async def judge(result: dict, persona: dict, catalog: Catalog, zai: str, model: str) -> dict:
@@ -386,15 +446,21 @@ def check(result: dict, persona: dict, catalog: Catalog) -> list[dict]:
     rule("picks", len(picks) >= 10, f"{len(picks)} picks")
     rule("nothing they know", not set(page) & set(result.get("exclude", [])))
     rule("each title once", len(page) == len(set(page)))
-    rule("page reads fast", result.get("view_ms", 999) < 100, f"{result.get('view_ms')} ms")
+    alone = result["variant"] == "llm"
+    if alone:
+        rule("no invented titles", not result.get("invented"), ", ".join(result.get("invented", [])[:4]))
+    else:
+        rule("page reads fast", result.get("view_ms", 999) < 100, f"{result.get('view_ms')} ms")
     if result.get("themes"):
         rule("theme page reads fast", result.get("theme_ms", 999) < 100, f"{result.get('theme_ms')} ms")
     expect = persona.get("expect") or {}
-    if persona["id"] != "new-user":
+    if persona["id"] != "new-user" and not alone:
         rule("a row past their usual", any(s["kind"] in BROAD_KINDS for s in result.get("shelves", [])),
              ", ".join(s["kind"] for s in result.get("shelves", [])))
         rule("theme pages", len(result.get("themes", [])) >= 2, f"{len(result.get('themes', []))} pages")
     tone = result.get("tone", [])
+    if alone:
+        expect = {k: v for k, v in expect.items() if not k.startswith("moods")}
     if "moods_any" in expect:
         rule("moods", set(tone) & set(expect["moods_any"]), f"{tone} vs {expect['moods_any']}")
     if "moods_none" in expect:
@@ -607,7 +673,10 @@ async def main():
             if variant != "scored" and spent >= args.max_dollars:
                 return
             try:
-                r = await run_one(personas[pid], variant, catalog, tmdb, zai, signals[pid])
+                if variant == "llm":
+                    r = await run_llm(personas[pid], catalog, zai, signals[pid])
+                else:
+                    r = await run_one(personas[pid], variant, catalog, tmdb, zai, signals[pid])
             except Exception as exc:  # a broken run is a result, not a crash
                 import traceback
                 r = {"persona": pid, "variant": variant, "error": f"{type(exc).__name__}: {exc}", "picks": [],
