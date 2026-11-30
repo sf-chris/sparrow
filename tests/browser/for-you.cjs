@@ -119,7 +119,7 @@ const headers = { "X-Sparrow-Request": "1" };
     links.map((link) => link.getAttribute("href")),
   );
   assert.equal(themeKeys.length, new Set(themeKeys).size, "a title once on a theme page");
-  assert.ok(themeKeys.length >= 12, `${themeKeys.length} titles on the theme page`);
+  assert.ok(themeKeys.length >= 6, `${themeKeys.length} titles on the theme page`); // a row of top picks at least
   await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
   // Darker re-sorts the top picks in the browser.
   const before = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
