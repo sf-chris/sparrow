@@ -848,7 +848,11 @@ class Recommendations:
         scored.sort(key=lambda s: -s.score)
         kinds = work["kinds"]
         ways = S.habits(taste, titles)
-        suitable = [s for s in scored if S.suitable(s, taste, ways)]
+        anywhere = [s for s in scored if S.suitable(s, taste, ways)]
+        # Series in other languages only for people who watch them, as on the
+        # shelves (rows that ask for a language read every suitable title).
+        suitable = [s for s in anywhere if ways.foreign_series or s.title.media_type != "tv"
+                    or s.title.language in ("en", "")]
         # The slate keeps to the same habits as the shelves (formats, ratings,
         # register, calibre, limits) when there are enough such titles.
         enough = sum(1 for s in suitable if kinds == "both" or s.title.media_type == kinds) >= PICKS + RESERVES
@@ -859,8 +863,8 @@ class Recommendations:
         famous_votes = {k: min((s.title.votes for s in scored if s.famous and s.title.media_type == k), default=10 ** 9)
                         for k in ("movie", "tv")}
         work.update(taste=taste, titles=titles, scored=scored, slate=chosen, shelves=shelves, profiles=profiles,
-                    awards=awards, suitable=suitable, famous_votes=famous_votes,
-                    fixed=self.fixed_rows(work, data, suitable, awards))
+                    awards=awards, suitable=suitable, anywhere=anywhere, famous_votes=famous_votes)
+        work["fixed"] = self.fixed_rows(work, data, suitable, awards)
 
     def fixed_rows(self, work: dict, data: dict, suitable: list, awards: dict) -> list:
         """Rows the person asked for themselves (their typed shelves), shown
@@ -874,7 +878,7 @@ class Recommendations:
                 q = TH.Query.read(prompt["query"])
             except ValueError:
                 continue
-            items = S.fill(TH.run(q, suitable, awards, by_key), work["kinds"])
+            items = S.fill(TH.run(q, work["anywhere"] if q.language else suitable, awards, by_key), work["kinds"])
             out.append(S.Shelf(f"prompt:{prompt['id']}", prompt.get("name") or prompt["text"][:42], "prompt",
                                f"their own shelf: {prompt['text']}", items, query=q))
         return out
@@ -948,7 +952,7 @@ class Recommendations:
                 "slate": T.slate(scored, PICKS + RESERVES, variety=0.2, kinds=kinds, new_share=0), "exclude": exclude,
                 "library": {}, "cold": True, "shelves": shelves, "fingerprint": self.fingerprint(signals),
                 "user_id": user["id"], "now": now, "kinds": kinds, "order": [], "rows": {}, "fixed": [],
-                "suitable": [], "profiles": {}, "awards": {}, "searches": 0}
+                "suitable": [], "anywhere": [], "profiles": {}, "awards": {}, "searches": 0}
 
     def card(self, s: T.Scored, reason: str, library: dict) -> dict:
         t = s.title
@@ -1522,7 +1526,9 @@ class Recommendations:
                 s.follows = t.collection
             work.setdefault("pool", {})[key] = s
             if S.suitable(s, taste, ways):
-                work["suitable"].append(s)
+                work.setdefault("anywhere", []).append(s)
+                if ways.foreign_series or t.media_type != "tv" or t.language in ("en", "") or q.language:
+                    work["suitable"].append(s)
                 added += 1
         return added
 
@@ -1681,8 +1687,9 @@ class Recommendations:
                     raise ToolError("You've searched the catalogue enough for this set; describe rows from what's found.")
                 work["searches"] += 1
                 searched = await self.search_rows(work, q)
-            by_key = {s.key: s for s in work["suitable"]}
-            items = S.fill(TH.run(q, work["suitable"], work["awards"], by_key), kinds)
+            pool = work.get("anywhere", work["suitable"]) if q.language else work["suitable"]
+            by_key = {s.key: s for s in pool}
+            items = S.fill(TH.run(q, pool, work["awards"], by_key), kinds)
             if len(items) < S.FEWEST:
                 hint = "" if args.get("search") else " Loosen it, or search the catalogue (search: true)."
                 raise ToolError(f"Only {len(items)} suitable titles match ({q.words()}); a row needs {S.FEWEST}.{hint}")
