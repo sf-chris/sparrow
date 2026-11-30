@@ -246,6 +246,68 @@ better theme pages, no invented titles, and a page that is read, not made.
 The write-up page has every viewer's picks, shelves and first theme page.
 
 
+## Reaching past more of the same, and what it costs (1 December)
+
+The owner's two concerns after the second pass: a new set after every watch
+spends money on too little signal, and the page over-fits ("I download one
+thing and never get recommended anything else").
+
+**Two rows of Sparrow's own on every page**, third and sixth, kept to the
+hard rules only (the limits a person set, nothing for children unless they
+watch it or for grown-ups in a family, nothing they turned down), never to
+their habits:
+
+- *New releases*: the newest well-liked titles of every genre (released in
+  the last 150 days, this week's popular among them), the closest to their
+  taste first, at most three of one genre in any ten. A family's are rated
+  for children; an English-only series viewer's new series are in English.
+  It replaces New this year, which kept to their genres.
+- *Wildcards*: the best rated of the well known in three genres they barely
+  watch, a language and a decade they don't (a classic-film viewer's is
+  something recent), chosen afresh each day a set or its rows are made; live
+  action unless the wildcard is animation; within each, the closest to their
+  mood first and the ones nearly everyone has seen last; the axes take turns
+  so ten titles span them. Each says where it's from ("Wildcard · Westerns").
+
+Each is a pool (30 and 40 titles) from which the page shows ten a day,
+turned a few places daily, leaving out what's already on the page. Every
+three days that someone has looked, the pools are refound with the catalogue
+and code alone, no model call, without remaking the set.
+
+**One download can't close the page in.** A format or rating habit (always
+documentaries, never anything rated R) binds only once five titles show it.
+With little to go on (under four titles liked), no genre fills more than
+half the set, both films and series are searched, and about a quarter of the
+picks are the other kind from the first four on.
+
+**What a set costs, and when.** A scheduled set now waits for three new
+things since the last (watched, rated, turned down, requested or followed; a
+series counts once), or two weeks if anything changed, four regardless, and
+still only once they've looked at the last set. Schedules: Daily, Every 3
+days, Weekly (the default), Every 2 weeks, When I ask, Off; New picks now is
+always there. Their own words and a typed shelf still make a set straight
+away. The household's For you allowance (household limits, $5 a month by
+default) covers the Recommender and the Cataloguer together; once the month's
+ledger reaches it, sets are made in code and profiles estimated until the
+month turns, and the page says so. 0 keeps For you to code.
+
+At about 10¢ a set, a person on Weekly who looks every week costs about
+43¢ a month; Every 3 days about $1; Daily at most about $3 (and only on days
+with three new things). The allowance caps the household whatever the mix.
+
+### Results
+
+Code-only checks on the real catalogue (20 viewers: the eighteen plus two who
+have watched one thing, a nature documentary and all of Breaking Bad; every
+run must now show New releases and Wildcards, with at most a fifth of the
+wildcards in their two main genres): the first run passed 233 of 236; the
+family had no New releases (too few new titles rated for children), the
+British-mystery viewer lost theirs to New this year and this week's series
+in other languages, and after one series every pick was a series. After the
+fixes: **236 of 236, 20 of 20**, pages read in 2 ms.
+
+{AGENT_RESULTS}
+
 ## What each viewer got
 
 From the middle of the final code's three runs (run 8, first repeat), glm-5.3. Fit is the judge's mean for the set.

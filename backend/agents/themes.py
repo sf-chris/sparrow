@@ -28,6 +28,7 @@ from typing import Iterable, Optional
 
 from . import shelves as S
 from . import taste as T
+from . import title_profiles as P
 
 FEWEST = S.FEWEST
 
@@ -92,7 +93,9 @@ def has_tag(s: T.Scored, term: str) -> bool:
 
 # ─── The query ────────────────────────────────────────────────────────────
 
-DIAL_NAMES = {name for name, _ in MOODS}
+# Every profile dial (the row tool's schema offers all thirteen; the moods
+# name only some, so violence was refused).
+DIAL_NAMES = {name for name, _, _ in P.DIALS}
 
 
 @dataclass
@@ -138,14 +141,16 @@ class Query:
                 raise ValueError(f"unknown dial {name!r}")
             dials[name] = read_range(value)
         q.dials = dials
-        q.flags = [f for f in (str(x) for x in data.get("flags") or []) if f][:3]
-        bad = [f for f in q.flags if f not in ("true_story", "adaptation", "made_for_kids", "cult")]
+        flags = [f for f in (str(x) for x in data.get("flags") or []) if f][:4]
+        awarded = "awards" in flags or "award_winner" in flags  # awards is its own field; taken either way
+        q.flags = [f for f in flags if f not in ("awards", "award_winner")][:3]
+        bad = [f for f in q.flags if f not in P.FLAGS]
         if bad:
-            raise ValueError(f"unknown flag {bad[0]!r}")
+            raise ValueError(f"unknown flag {bad[0]!r}; flags are {', '.join(P.FLAGS)}")
         q.language = str(data.get("language") or "")[:5]
         years = [int(y) for y in data.get("years") or [] if str(y).isdigit()][:2]
         q.years = years if len(years) == 2 and years[0] <= years[1] else []
-        q.awards = bool(data.get("awards"))
+        q.awards = bool(data.get("awards")) or awarded
         q.max_minutes = max(0, min(600, int(data.get("max_minutes") or 0)))
         q.people = [str(p) for p in data.get("people") or []][:3]
         q.like = str(data.get("like") or "")

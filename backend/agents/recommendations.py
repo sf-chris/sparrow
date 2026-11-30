@@ -706,6 +706,18 @@ def _now() -> float:
     return time.time()
 
 
+def trim_reason(reason: str, most: int = 110) -> str:
+    """A reason cut to ``most`` characters at the last clause that fits
+    (a semicolon, dash, comma or full stop), else at a word, with an ellipsis."""
+    if len(reason) <= most:
+        return reason
+    head = reason[:most]
+    cut = max(head.rfind(mark) for mark in ("; ", " — ", " - ", ", ", ". ", ": "))
+    if cut >= 50:
+        return head[:cut].rstrip(" ,;:—-")
+    return head[:most - 1].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
+
+
 class Recommendations:
     """Everyone's For you sets: taste, schedule, the agent and its tools."""
 
@@ -1945,20 +1957,55 @@ class Recommendations:
                     problems.append(f"{s.title.title} is listed twice")
                 elif settings["kinds"] != "both" and s.title.media_type != settings["kinds"]:
                     problems.append(f"{s.title.title} is the wrong kind for this person's settings")
-                elif not reason or len(reason) > 110:
-                    problems.append(f"{s.title.title} needs a reason under 110 characters (it has {len(reason)})")
+                elif not reason:
+                    problems.append(f"{s.title.title} needs a reason under 110 characters")
                 elif s.title.collection_id and s.title.collection_id in series:
                     problems.append(f"{s.title.title} and {series[s.title.collection_id]} are the same film series")
                 else:
+                    if len(reason) > 110:
+                        # A little long: cut at a clause rather than ask again.
+                        reason = trim_reason(reason)
+                        ctx.facts.setdefault("reasons_trimmed", []).append(key)
                     seen.add(key)
                     if s.title.collection_id:
                         series[s.title.collection_id] = s.title.title
                     chosen.append((s, reason))
             taste = work["taste"]
-            for kind, word in (("movie", "films"), ("tv", "series")):
-                some = [s.title.title for s, _ in chosen if s.title.media_type == kind]
-                if settings["kinds"] == "both" and taste.kinds.get(kind, 0) < 0.15 and len(some) > 1:
-                    problems.append(f"they rarely watch {word}, so one at most ({', '.join(some)})")
+            # Over a limit on the picks, the extras give way to the scored
+            # set's next best rather than another call: more than one of a kind
+            # they rarely watch, more than four on one theme with little to go
+            # on, more than two by one director, more than two they've
+            # probably seen or that follow one they watched.
+            rare = {k for k in ("movie", "tv") if settings["kinds"] == "both" and taste.kinds.get(k, 0) < 0.15}
+            theirs = {k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.3} \
+                if taste.confidence == "low" else set()
+            limits = [(lambda s, k=k: s.title.media_type == k, 1) for k in rare]
+            limits += [(lambda s, k=k: k in T._values(s.title, "keywords"), 4) for k in theirs]
+            limits += [(lambda s, d=d: d in s.title.directors[:1], 2)
+                       for d in {d for s, _ in chosen for d in s.title.directors[:1]}]
+            limits.append((lambda s: s.famous or bool(s.follows), 2))
+            extra = set()
+            for test, most in limits:
+                over = [s.key for s, _ in chosen if test(s)][most:]
+                extra.update(over)
+            if extra:
+                target = len(chosen)
+                chosen = [(s, r) for s, r in chosen if s.key not in extra]
+                taken = {s.key for s, _ in chosen} | extra | seen
+                for s in [*work["slate"], *sorted(work["pool"].values(), key=lambda s: -s.score)]:
+                    if len(chosen) >= target:
+                        break
+                    if s.key in taken or s.key in work["exclude"] or s.follows or s.famous \
+                            or (settings["kinds"] != "both" and s.title.media_type != settings["kinds"]) \
+                            or (s.title.collection_id and s.title.collection_id in series) \
+                            or any(test(s) and sum(1 for c, _ in chosen if test(c)) >= most for test, most in limits):
+                        continue
+                    chosen.append((s, T.reason(s, work["titles"])))
+                    taken.add(s.key)
+                    if s.title.collection_id:
+                        series[s.title.collection_id] = s.title.title
+                seen = {s.key for s, _ in chosen}
+                ctx.facts["picks_swapped"] = sorted(extra)
             watched = {k for k, _ in taste.seeds} | {s.key for s in work["signals"]}
             seen_names = {t.title.casefold() for k, t in work["titles"].items() if k in watched}
             seen_names |= {s.title.casefold() for s in work["signals"] if s.title}
@@ -1999,19 +2046,32 @@ class Recommendations:
                         continue
                     used.add(shelf_id)
                     shelves.append((shelf, name, {str(k) for k in row.get("leave_out") or []}))
-            if len(candidates) >= 3 and any(c.broad for c in candidates.values()) \
-                    and shelves and not any(shelf.broad for shelf, _, _ in shelves):
-                problems.append("include a shelf that broadens their taste (one marked broadens)")
             if shelves:
-                # A shelf left too short once the picks and leave_out come off
-                # isn't shown: say so, rather than quietly showing fewer.
+                # Repaired here rather than asked again (each refusal is
+                # another full call): a shelf left too short once the picks
+                # and leave_out come off is dropped, and without one that
+                # broadens, the closest broadening shelf it was shown is added.
                 fixed = [(sh, sh.title, set()) for sh in [*work.get("fixed", []), *work.get("blends", [])]]
-                kept = {shelf.id for shelf, _, _ in S.arrange(fixed + shelves, {s.key for s, _ in chosen})}
-                short = [name for shelf, name, _ in shelves if shelf.id not in kept]
+                picked = {s.key for s, _ in chosen}
+
+                def kept(rows):
+                    return {shelf.id for shelf, _, _ in S.arrange(fixed + rows, picked)}
+
+                on = kept(shelves)
+                short = [name for shelf, name, _ in shelves if shelf.id not in on]
                 if short:
-                    problems.append(f"{', '.join(repr(n) for n in short)} would keep fewer than {S.FEWEST - 1} titles "
-                                    "once your picks, leave_out and the shelves above take theirs; leave out fewer "
-                                    "there, or choose another shelf")
+                    shelves = [row for row in shelves if row[0].id in on]
+                    ctx.facts["shelves_dropped"] = short
+                if not any(shelf.broad for shelf, _, _ in shelves):
+                    for shelf in [c for c in work["shelves"] if c.broad and c.id not in used]:
+                        if shelf.id in kept(shelves + [(shelf, shelf.title, set())]):
+                            shelves.append((shelf, shelf.title, set()))
+                            ctx.facts["broad_added"] = shelf.id
+                            break
+                if len(shelves) < fewest:
+                    problems.append(f"{', '.join(repr(n) for n in short) or 'Your shelves'} would keep fewer than "
+                                    f"{S.FEWEST - 1} titles once your picks, leave_out and the shelves above take "
+                                    f"theirs; choose at least {fewest} that keep enough")
             # Next interests: where their taste could go next, as rows the
             # catalogue can fill (tomorrow's run searches for them).
             interests = []
@@ -2046,21 +2106,6 @@ class Recommendations:
             if missing:
                 problems.append(f"make a row with the row tool for each shelf they asked for ({'; '.join(missing[:3])}) "
                                 "and give it in their_shelves")
-            if taste.confidence == "low":
-                # Reading one title too deeply: its own themes across most of the set.
-                theirs = {k for k, v in taste.facets.get("keywords", {}).items() if v >= 0.3}
-                themes = Counter(k for s, _ in chosen for k in set(T._values(s.title, "keywords")) if k in theirs)
-                heavy = [k for k, n in themes.items() if n > 4]
-                if heavy:
-                    problems.append(f"with so little to go on, keep to four titles about {heavy[0]}; vary the rest")
-            makers = Counter(d for s, _ in chosen for d in s.title.directors[:1])
-            crowded = [d for d, n in makers.items() if n > 2]
-            if crowded:
-                problems.append(f"more than two titles by {', '.join(crowded)}; keep two and vary the rest")
-            known = [s.title.title for s, _ in chosen if s.famous or s.follows]
-            if len(known) > 2:
-                problems.append(f"{len(known)} picks they've probably seen or that follow one they watched "
-                                f"({', '.join(known)}); keep at most two and swap the rest for titles they may not know")
             if problems:
                 # Name good swaps so one more call can fix the set.
                 taken = {s.key for s, _ in chosen} | seen

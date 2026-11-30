@@ -7,7 +7,7 @@ or they ask; and the household's monthly allowance."""
 
 import unittest
 from datetime import date, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from backend.agents import ledger
 from backend.agents import shelves as S
@@ -220,6 +220,51 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         settings = self.accounts.server_settings()
         self.accounts.set_defaults(settings["defaults"], {**settings["policy"], "for_you_dollars": 0})
         self.assertFalse(self.recs.within_allowance())  # 0: code only
+
+    async def test_the_agent_is_put_right_in_code_rather_than_asked_again(self):
+        """Each refusal costs another full call: what code can repair, it does."""
+        await self.viewer()
+        real = S.build
+
+        def build(scored, taste, *args, **kwargs):
+            shelves = [s for s in real(scored, taste, *args, **kwargs) if s.id in ("like:movie:1", "different")]
+            crime = [s for s in scored if "Crime" in s.title.genres and not s.follows]
+            return shelves + [
+                S.Shelf("genre:Crime", "More crime", "genre", "their genre", sorted(crime, key=lambda s: s.title.year)),
+                S.Shelf("genre:Thriller", "Thrillers", "genre", "their genre",
+                        [s for s in crime if "Thriller" in s.title.genres]),
+                S.Shelf("genre:Mystery", "Mysteries", "genre", "their genre",
+                        [s for s in crime if "Mystery" in s.title.genres or "Drama" in s.title.genres])]
+
+        long = ("Crime like what you watched, with the same hard-boiled detectives, corrupt cops; and a heist going "
+                "wrong at the end")
+        # Four they've probably seen or that follow one they watched (a classic everyone
+        # knows, a sequel, the most voted in their genre): two give way.
+        picks = [{"id": k, "title": R.name(k), "reason": long if k == "movie:14" else "Crime, like what you watched"}
+                 for k in ("movie:14", "movie:7", "movie:8", "movie:9", "movie:4", "movie:11")]
+        calls = [R.response("taste", {}), R.response("candidates", {}), R.response("shelves", {}),
+                 R.response("finish", {"persona": "You like tense crime films.", "picks": picks,
+                                       "interests": R.INTERESTS, "shelves": [
+                                           {"id": "like:movie:1", "title": "Heists and hard cops"},
+                                           {"id": "genre:Crime", "title": "Crime, oldest first"},
+                                           {"id": "genre:Thriller", "title": "Crime thrillers"},
+                                           {"id": "genre:Mystery", "title": "Crime mysteries"}]})]
+        self.service.runtime._call_api = AsyncMock(side_effect=calls)
+        with patch("backend.agents.recommendations.S.build", build):
+            data = await self.recs.generate(self.owner["id"])
+        session = self.service.store.get_session(data["session_id"])
+        errors = [b for m in session.messages if isinstance(m.get("content"), list) for b in m["content"]
+                  if b.get("type") == "tool_result" and b.get("is_error")]
+        self.assertEqual([str(b.get("content"))[:500] for b in errors], [])  # saved first time
+        self.assertEqual(data["source"], "agent")
+        keys = [p["key"] for p in data["picks"]]
+        self.assertEqual(len(keys), 6)
+        self.assertEqual(keys[:3], ["movie:14", "movie:7", "movie:8"])  # the first two such stay
+        self.assertFalse({"movie:9", "movie:4"} & set(keys))  # the rest gave way to the scored set's next best
+        reason = next(p["reason"] for p in data["picks"] if p["key"] == "movie:14")
+        self.assertLessEqual(len(reason), 110)
+        self.assertTrue(reason.startswith("Crime like what you watched"))
+        self.assertIn("different", [r["kind"] for r in data["shelves"]])  # a shelf that broadens, added
 
     async def test_only_when_they_ask(self):
         await self.viewer()

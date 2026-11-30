@@ -490,7 +490,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         calls = [
             response("taste", {}),
             response("candidates", {}),
-            # Refused: a title it never saw, one already watched, and three it has probably seen.
+            # Refused: a title it never saw, and one already watched.
             response("finish", {"persona": "You like crime.", "picks": [
                 {"id": "movie:999", "title": "Invented", "reason": "Invented"},
                 {"id": "movie:1", "title": "Harbour Heist", "reason": "Watched"},
@@ -518,7 +518,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
                        for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error"))
         self.assertIn("isn't one of the candidates", refusal)
         self.assertIn("already watched", refusal)
-        self.assertIn("probably seen", refusal)
+        self.assertNotIn("probably seen", refusal)  # over that limit, picks are swapped in code (test_for_you_reach)
         self.assertTrue(self.recs.row(self.owner["id"])["reserves"])
 
     async def test_agent_chooses_and_names_shelves_within_guardrails(self):
@@ -537,8 +537,8 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             response("taste", {}),
             response("candidates", {}),
             response("shelves", {}),
-            # Refused: nothing that broadens, a name citing a title they haven't
-            # watched, and a shelf left too short to show.
+            # Refused: a name citing a title they haven't watched, a shelf
+            # listed twice, and too few shelves left once the short one goes.
             response("finish", {"persona": "You like crime.", "picks": picks, "shelves": [
                 {"id": "like:movie:1", "title": "Heists and hard cops",
                  "leave_out": [f"movie:{n}" for n in range(4, 30)]},
@@ -567,7 +567,6 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
                        for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error"))
         self.assertIn("haven't watched", refusal)
         self.assertIn("listed twice", refusal)
-        self.assertIn("broadens", refusal)
         self.assertIn("would keep fewer", refusal)
 
     async def test_liked_or_not_from_anywhere_shapes_the_page(self):
