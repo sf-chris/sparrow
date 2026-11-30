@@ -263,8 +263,17 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         if any(label in T._values(m, "keywords") for m in members):
             # Named for a theme: only titles about it, so the name holds.
             items = [s for s in items if label in T._values(s.title, "keywords")]
-        add(f"strand:{name}", f"More {name}" if name.endswith(("films", "series")) else f"More {name} stories",
-            "strand", f"close to what they watched in this strand ({', '.join(strand['titles'][:3])})", items)
+        title = f"More {name}" if name.endswith(("films", "series")) else f"More {name} stories"
+        if label.title() in GENRES or label == "documentary":
+            # Named for a genre: say what its titles share, when they share a subject.
+            shared = Counter(x for m in strand["seeds"] for x in getattr(profiles.get(m), "subjects", [])
+                             if profiles.get(m) is not None and not profiles[m].estimated)
+            subject = next((x for x, n in shared.most_common(1) if n >= 2), "")
+            if subject:
+                plural = {"documentary": "Documentaries", "drama": "Dramas", "comedy": "Comedies"}.get(label, label.title())
+                title = f"{plural} about {subject}"
+        add(f"strand:{name}", title, "strand",
+            f"close to what they watched in this strand ({', '.join(strand['titles'][:3])})", items)
 
     # People who recur in what they watch.
     for name, strength in list(taste.facets.get("people", {}).items())[:3]:

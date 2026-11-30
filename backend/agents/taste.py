@@ -711,10 +711,12 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
     series, directors = set(), Counter()
     want_new = max(1, round(size * new_share)) if any(s.lane == "new" for s in pool[: size * 3]) else 0
     # How many of each kind, from what they watch (a little room either way).
-    caps = {"movie": size, "tv": size}
+    # (Shares of the set so far, held at every length, so the top picks
+    # follow their mix too, not only the whole slate with its reserves.)
+    caps = {"movie": 1.0, "tv": 1.0}
     if taste and kinds == "both" and taste.kinds:
         for kind in caps:
-            caps[kind] = max(1, math.ceil(size * min(1.0, taste.kinds.get(kind, 0.0) + 0.12)))
+            caps[kind] = min(1.0, taste.kinds.get(kind, 0.0) + 0.12)
     # Calibrated to their languages too (Steck, "Calibrated recommendations"):
     # someone who mostly watches in other languages gets English about as
     # often as they choose it, a little more.
@@ -741,7 +743,8 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
                 continue
             if any(directors[d] >= 2 for d in t.directors[:1]):
                 continue
-            if sum(1 for c in chosen if c.title.media_type == t.media_type) >= caps.get(t.media_type, size):
+            if caps.get(t.media_type, 1.0) < 1 and sum(1 for c in chosen if c.title.media_type == t.media_type) + 1 > \
+                    max(1, math.ceil((len(chosen) + 1) * caps[t.media_type])):
                 continue
             if t.language == "en" and english < 1 and sum(1 for c in chosen if c.title.language == "en") + 1 > \
                     max(1, math.ceil((len(chosen) + 1) * english)):

@@ -483,6 +483,16 @@ def theme_query(shelf: S.Shelf, titles: dict[str, T.Title], taste: T.Taste, prof
     if kind == "genre":
         seeds = [k for k, _ in taste.seeds[:30] if k in titles and rest in titles[k].genres]
         return Query(genres=[rest], themes=focus(shelf, profiles, seeds), years=era(shelf, titles, seeds))
+    main = [g for g in list(taste.facets.get("genres", {}))[:2] if g in S.GENRES]
+    if shelf.kind == "tone":
+        # Their feel, new ground: their two strongest moods outside their main genres.
+        dials = {name: mood_range(name, side) for name, side in moods(taste, 2)}
+        return Query(dials=dials, without=main) if dials else None
+    if shelf.kind == "new" and main:
+        year = date.today().year
+        return Query(genres=main, years=[year - 1, year])
+    if shelf.kind == "world" and main:
+        return Query(genres=main[:1], language="other", kind="movie")
     return None
 
 
