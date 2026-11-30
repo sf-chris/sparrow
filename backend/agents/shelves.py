@@ -456,6 +456,7 @@ FRESH_DAYS = 240  # how new "new" is (eight months: enough new titles in a niche
 FRESH_BAR = 6.3  # the least a new release is rated (pulled to the middle when few voted)
 WILD_BAR = {"movie": 7.2, "tv": 7.6}  # wildcards are worth the risk: loved, not just liked
 POOL = {"fresh": 30, "wild": 40}  # titles kept per row; a day shows ten of them
+PER_AXIS = 6  # wildcards kept from one axis, so no day's ten is all one
 # Genres a wildcard may come from, and how a reason names each.
 WILD_GENRES = {
     "Western": "westerns", "War": "war stories", "Music": "music stories", "Animation": "animation",
@@ -491,8 +492,14 @@ def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str
     liked = taste.facets.get("genres", {})
     avoided = taste.avoid.get("genres", {})
     family = taste.kids_share >= 0.3
+    from .title_profiles import estimate
+
+    def usual(genre):  # the genre's usual feel, from its dials alone
+        return estimate(T.Title("movie", 0, genre, genres=[genre]))
+
     open_genres = [g for g in WILD_GENRES if liked.get(g, 0) < 0.08 and avoided.get(g, 0) < 0.05
-                   and not (family and g in FAMILY_SAFE_OFF) and (allowed is None or g in allowed)]
+                   and not (family and g in FAMILY_SAFE_OFF) and (allowed is None or g in allowed)
+                   and not too_heavy(usual(g), taste)]
     out = [Axis(f"genre:{g}", WILD_GENRES[g], genre=g) for g in rng.sample(open_genres, min(genres, len(open_genres)))]
     languages = taste.facets.get("language", {})
     other = [code for code in WILD_LANGUAGES if languages.get(code, 0) < 0.1]
@@ -523,16 +530,17 @@ def wild_label(axis: Axis, t: T.Title) -> str:
     return axis.label[:1].upper() + axis.label[1:]
 
 
-def too_heavy(s: T.Scored, taste: T.Taste) -> bool:
+def too_heavy(s, taste: T.Taste) -> bool:
     """Much darker, more violent or scarier than anything they choose: a
     comedy fan's change of pace isn't a grim western, nor a family's an
     arthouse tragedy. (Their own limits, from why they turned titles down,
-    are a hard rule already.)"""
-    if s.profile is None or not taste.tone:
+    are a hard rule already.) ``s``: a scored title, or a profile."""
+    profile = getattr(s, "profile", s) if not hasattr(s, "dials") else s
+    if profile is None or not taste.tone:
         return False
     for name in ("dark", "violence", "scary"):
         d = taste.tone.get(name)
-        if d and s.profile.dials.get(name, 3.0) > d["mean"] + max(1.5, 2 * d["spread"]):
+        if d and profile.dials.get(name, 3.0) > d["mean"] + max(1.5, 2 * d["spread"]):
             return True
     return False
 
@@ -618,8 +626,9 @@ def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
         won = 0.35 if (awards.get(s.key) or {}).get("wins") else 0.0
         return T.quality(s.title) + 0.3 * tone + won - (0.5 if T.famous(s.title) else 0.0)
 
-    for items in lanes.values():
+    for axis_id, items in lanes.items():
         items.sort(key=lambda s: -value(s))
+        del items[PER_AXIS:]
     out, seen = [], set()
     while any(lanes.values()) and len(out) < limit:
         for axis_id in [a.id for a in axes]:

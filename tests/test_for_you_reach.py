@@ -210,6 +210,7 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(gone["key"], [c["key"] for c in self.recs.row(self.owner["id"])["rotating"]["wild"]])
         # Three days on and looked at since: refound in code, no model call.
         data = self.recs.row(self.owner["id"])
+        kept = data["rotating"]["wild"][0]["key"]
         data["rotating_at"] -= 4 * DAY
         data["visited_at"] = data["rotating_at"] + 60
         self.recs.save(self.owner["id"], data)
@@ -221,7 +222,7 @@ class PageReachTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(after["rotating_at"], data["rotating_at"] + 3 * DAY)
         self.assertEqual(after["generated_at"], data["generated_at"])  # the set itself unchanged
         self.assertEqual(len(self.service.store.get_sessions()), len(before))
-        self.assertIn(gone["key"], after["wild_seen"])  # last pool's wildcards go to the back
+        self.assertIn(kept, after["wild_seen"])  # last pool's wildcards go to the back
         # Nobody looked: nothing refound.
         after["rotating_at"] -= 4 * DAY
         after["visited_at"] = after["rotating_at"] - 60

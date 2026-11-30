@@ -565,10 +565,11 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
         # New series in English for someone who watches series only in English
         # (this week's most popular are often in other languages).
         english = {"with_original_language": "en"} if kind == "tv" and not ways.foreign_series else {}
-        jobs.append(discover(kind, {f"{date_field}.gte": (today - timedelta(days=S.FRESH_DAYS)).isoformat(),
-                                    f"{date_field}.lte": today.isoformat(), "sort_by": "popularity.desc",
-                                    "vote_count.gte": 60 if kind == "movie" else 15, **family, **children,
-                                    **english}, "fresh", 0.0))
+        for order in ("popularity.desc", "vote_count.desc"):  # this week's, and the best liked
+            jobs.append(discover(kind, {f"{date_field}.gte": (today - timedelta(days=S.FRESH_DAYS)).isoformat(),
+                                        f"{date_field}.lte": today.isoformat(), "sort_by": order,
+                                        "vote_count.gte": 60 if kind == "movie" else 15, **family, **children,
+                                        **english}, "fresh", 0.0))
         for axis in axes or []:
             if axis.genre and axis.genre not in table:
                 continue
