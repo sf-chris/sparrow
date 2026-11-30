@@ -215,11 +215,12 @@ Everything new lives in `backend/agents/`:
   what makes "done means spec met" real.
 - **Recommender** (smart tier at low effort, one closed session per set):
   reads the person's taste (moods, limits, their own words) and the scored
-  shortlist, explores the catalogue at most twice, makes rows from
+  shortlist, names titles it knows once (recall: the catalogue checks them),
+  explores the catalogue at most twice, makes up to five rows from
   descriptions (three catalogue searches at most), and saves a set of about
   twelve with reasons, the shelves under it, next interests and rows for the
-  shelves they typed. Sessions never wake themselves; the allowance is per
-  person per day ($0.50 ceiling). The benchmark that chose the smart model is
+  shelves they typed: about 10¢ a set. Sessions never wake themselves; the
+  allowance is per person per day ($0.50 ceiling). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Cataloguer** (cheap tier, structured calls, no session): scores twenty
   titles per call on the profile dials and tags; about 9¢ per thousand titles,
