@@ -139,6 +139,11 @@ async def fetch(path, params):
     return details(parts[0], int(parts[1]))
 
 
+INTERESTS = [{"name": "Westerns with a case to crack", "why": "Their detectives, out west",
+              "query": {"genres": ["Western"], "themes": ["detective"]}},
+             {"name": "War stories of heists", "query": {"genres": ["War"], "themes": ["heist"]}}]
+
+
 def name(key):
     kind, number = key.split(":")
     return CATALOGUE[(kind, int(number))][0]
@@ -382,6 +387,8 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.recs.due(self.owner, data))  # nothing shown yet
         data.update(picks=[{"key": "movie:2"}], generated_at=NOW,
                     fingerprint=self.recs.fingerprint(self.recs.signals(self.owner)))
+        self.assertFalse(self.recs.due(self.owner, data, NOW + WEEK))  # nobody has looked at it: no cost
+        data["visited_at"] = NOW + 60
         self.assertFalse(self.recs.due(self.owner, data, NOW + 2 * DAY))  # daily, but nothing new
         self.assertTrue(self.recs.due(self.owner, data, NOW + WEEK))  # a week on
         await self.watch("movie", 3)
@@ -447,7 +454,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
                 {"id": "movie:1", "title": "Harbour Heist", "reason": "Watched"},
                 *[{"id": k, "title": name(k), "reason": "Fits"} for k in ("movie:4", "movie:6", "tv:22", "movie:7", "movie:8")]]}),
             # A slipped id: Little Robot's title with Bunny Town's id.
-            response("finish", {"persona": "You go for crime films and nature series.", "picks": [
+            response("finish", {"persona": "You go for crime films and nature series.", "interests": INTERESTS, "picks": [
                 *[{"id": k, "title": name(k), "reason": f"Like what you watched ({k})"}
                   for k in ("movie:4", "movie:6", "tv:23", "movie:7", "movie:8")],
                 {"id": "movie:31", "title": "Little Robot", "reason": "A warm robot story"}]}),
@@ -492,7 +499,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
                  "leave_out": [f"movie:{n}" for n in range(4, 30)]},
                 {"id": "like:movie:1", "title": "Heists again"},
                 {"id": "genre:Crime", "title": "If you liked Gold Train"}]}),
-            response("finish", {"persona": "You like tense crime films.", "picks": picks, "shelves": [
+            response("finish", {"persona": "You like tense crime films.", "picks": picks, "interests": INTERESTS, "shelves": [
                 {"id": "like:movie:1", "title": "Heists and hard cops", "leave_out": ["movie:7"]},
                 {"id": "different", "title": "Their themes, other genres"},
                 {"id": "genre:Crime", "title": "Crime, oldest first"}]}),
@@ -527,7 +534,7 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             "media_type": "movie", "tmdb_id": 1, "verdict": "liked"})
         self.assertNotIn("movie:1", [r["key"] for r in liked.json()["rate"]])
         verdict = await self.client.get("/api/v1/recommendations/verdict/movie/1")
-        self.assertEqual(verdict.json(), {"verdict": "liked"})
+        self.assertEqual(verdict.json(), {"verdict": "liked", "reason": ""})
         # Seen it from a shelf takes it off the shelf.
         shelf = view["shelves"][0]["titles"][0]
         after = (await self.client.post("/api/v1/recommendations/feedback", json={

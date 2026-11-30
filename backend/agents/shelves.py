@@ -1,12 +1,15 @@
 """Shelves on For you: the rows under the top picks.
 
 "More like Heat", "Because you like anime", "More from Denis Villeneuve",
-"Korean films", "New this year", and rows that reach past the usual
-("Something different": what fans of their favourites also watch outside
-their main genres; world cinema in their genres; what's popular this week).
-Plumbing: built from one run's scored candidates, no model call. The Recommender chooses which to
-show, in what order and under what name, and leaves out misfits; without it
-the best few show under these default names.
+"Korean films", "New this year", micro-genres from the person's moods
+("Dark true stories", "Slow-burn crime series"; ``themes.py``), award
+winners, the next interests the Recommender proposed, and rows that reach
+past the usual ("Something different": what fans of their favourites also
+watch outside their main genres; their mood in other genres; world cinema;
+what's popular this week). Plumbing: built from one run's scored
+candidates, no model call. The Recommender chooses which to show, in what
+order and under what name, and leaves out misfits; without it the best few
+show under these default names.
 """
 
 from __future__ import annotations
@@ -23,7 +26,11 @@ FEWEST = 6  # fewer and it isn't a shelf
 SHOW = 10  # titles shown on a shelf
 SHOWN = 6  # shelves shown when no agent chooses
 # Rows that reach past what someone already watches.
-BROAD = {"different", "world", "popular"}
+BROAD = {"different", "world", "popular", "tone", "interest"}
+# Genre names a row's query may use (films' words; series genres are named the same).
+GENRES = ("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy",
+          "History", "Horror", "Kids", "Music", "Mystery", "Reality", "Romance", "Science Fiction", "Thriller",
+          "War", "Western")
 # Ratings fit for a family's shelves.
 KID_SAFE = {"G", "PG", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG"}
 
@@ -44,6 +51,7 @@ class Shelf:
     kind: str  # like | strand | person | genre | language | new | here | different | world | popular
     basis: str  # how its titles were found, in plain words, for the agent
     items: list = field(default_factory=list)  # Scored, best first
+    query: object = None  # a themes.Query when the row is a description (its theme page gathers more)
 
     @property
     def broad(self) -> bool:
@@ -107,6 +115,10 @@ def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool
     t = s.title
     if s.follows:
         return False
+    if T.over_limits(s.profile, taste) >= 1.0:
+        return False  # well past what they said was too dark, too slow, too violent
+    if s.profile is not None and "made_for_kids" in s.profile.flags and taste.kids_share < 0.1:
+        return False
     if ways:
         genres = set(t.genres)
         if not ways.need <= genres or ways.never & genres:
@@ -158,9 +170,14 @@ def _kind_word(taste: T.Taste) -> str:
 
 
 def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], signals: list[T.Signal],
-          kinds: str = "both", today: Optional[date] = None) -> list[Shelf]:
+          kinds: str = "both", today: Optional[date] = None, profiles: Optional[dict] = None,
+          awards: Optional[dict] = None, interests: Optional[list] = None) -> list[Shelf]:
     """Every shelf worth considering for this person, closest to their taste first."""
+    from . import themes as TH
+
     today = today or date.today()
+    profiles = profiles or {}
+    awards = awards or {}
     ways = habits(taste, titles)
     pool = [s for s in scored if suitable(s, taste, ways)]
     ranked = sorted(pool, key=lambda s: -s.score)
@@ -179,7 +196,7 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
 
     out: list[Shelf] = []
 
-    def add(shelf_id, title, kind, basis, items, per_maker=2):
+    def add(shelf_id, title, kind, basis, items, per_maker=2, query=None):
         if not ways.foreign_series and kind != "language":
             # Series in other languages only for people who watch them (world
             # rows of anything else filled with fan-rated romance series).
@@ -191,7 +208,7 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         for other in out:
             if len(top & {s.key for s in other.items[:8]}) >= 6:
                 return  # nearly the same row as one already here
-        out.append(Shelf(shelf_id, title, kind, basis, items))
+        out.append(Shelf(shelf_id, title, kind, basis, items, query))
 
     # More like: the latest thing they liked, then each main strand's favourite.
     seeds: list[str] = []
@@ -211,11 +228,20 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         if key not in titles:
             continue
         seed = titles[key]
-        # The catalogue's list, kept to titles that really resemble this one.
+        mood = profiles.get(key)
+        mood = mood if mood is not None and not mood.estimated else None
+        # The catalogue's list, kept to titles that really resemble this one
+        # and, where both are profiled, feel like it (a light comedy on a
+        # thriller's list is a fan's coincidence, not a recommendation).
         near = {s.key: T.likeness(s.title, seed) for s in pool if key in s.because}
+
+        def feels(s):
+            return mood is None or s.profile is None or s.profile.estimated \
+                or T.feel_likeness(s.profile, mood) >= 0.62
+
         add(f"like:{key}", f"More like {seed.title}", "like",
             f"the catalogue's more-like-this for {seed.title}, which they watched",
-            sorted((s for s in pool if near.get(s.key, 0) >= 0.12 and fits(s, 0.3)),
+            sorted((s for s in pool if near.get(s.key, 0) >= 0.12 and fits(s, 0.3) and feels(s)),
                    key=lambda s: -(s.score + 0.5 * near[s.key])))
 
     # Strands of their taste.
@@ -263,6 +289,20 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
         add(f"genre:{genre}", f"More {genre.lower()}", "genre", f"their genre {genre}, best matches first",
             [s for s in ranked if genre in s.title.genres[:2] and fits(s, 0.3)])
 
+    # Their moods crossed with their genres, subjects and settings.
+    for shelf in [*TH.micro_rows(pool, taste, profiles, awards, kinds), *TH.award_rows(pool, taste, awards, kinds)]:
+        add(shelf.id, shelf.title, shelf.kind, shelf.basis, shelf.items, query=shelf.query)
+    # The next interests the Recommender proposed last time, filled from today's pool.
+    for interest in interests or []:
+        try:
+            q = TH.Query.read(interest.get("query") or {})
+        except ValueError:
+            continue
+        name = str(interest.get("name") or "")[:42]
+        add(f"interest:{TH.slug(name)}", name, "interest",
+            f"a next interest proposed for them: {interest.get('why', '')}".strip(),
+            TH.run(q, pool, awards, {s.key: s for s in pool}), query=q)
+
     add("new", "New this year", "new", "released in the last year or so, close to their taste",
         [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1 and fits(s)
          and alike(s)])
@@ -287,6 +327,9 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
             sorted((s for s in pool if s.because and not set(s.title.genres[:1]) & (set(genres) - ways.need)
                     and (s.fit.get("genres", 0) > 0 or s.fit.get("keywords", 0) >= 0.25)
                     and T.quality(s.title) >= 0.5), key=lambda s: -stretch(s)))
+    stretch_row = TH.tone_stretch(pool, taste, kinds)
+    if stretch_row:
+        add(stretch_row.id, stretch_row.title, stretch_row.kind, stretch_row.basis, stretch_row.items)
     if not any(v >= 0.3 for k, v in taste.facets.get("language", {}).items() if k != "en"):
         lead = genres[0].lower() if genres else "films"
         add("world", f"World {lead}" if genres else "World cinema", "world",
@@ -300,7 +343,8 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
     return out
 
 
-ORDER = ["like", "strand", "person", "language", "different", "new", "here", "genre", "world", "popular"]
+ORDER = ["like", "micro", "strand", "person", "interest", "language", "different", "tone", "award", "new", "here",
+         "genre", "world", "popular"]
 
 
 def choose(shelves: list[Shelf], size: int = SHOWN) -> list[Shelf]:

@@ -38,6 +38,13 @@ SIGNAL_WEIGHT = {
     "disliked": -3.0,  # "Didn't like it": outweighs having watched it
 }
 POSITIVE = {k for k, v in SIGNAL_WEIGHT.items() if v > 0}
+# Why someone didn't like a title, as a limit on one of its dials: "too
+# dark" caps darkness a little below that title's, "too slow" asks for more
+# pace than it had.
+REASONS = {"slow": ("pace", "min"), "dark": ("dark", "max"), "violent": ("violence", "max"),
+           "scary": ("scary", "max"), "silly": ("challenge", "min")}
+REASON_WORDS = {"slow": "too slow", "dark": "too dark", "violent": "too violent", "scary": "too scary",
+                "silly": "too silly"}
 
 # Keywords that describe the production, not the story.
 META_KEYWORDS = {
@@ -194,6 +201,8 @@ class Signal:
     at: float  # when
     count: int = 1  # episodes, for a series
     title: str = ""
+    reason: str = ""  # why they didn't like it: a REASONS key
+
 
     @property
     def key(self) -> str:
@@ -260,6 +269,10 @@ class Taste:
     strands: list = field(default_factory=list)  # [{"name", "seeds": [keys], "share"}]
     watched_series: list = field(default_factory=list)  # film-series ids they've watched part of
     confidence: str = "high"  # low | medium | high: how much there is to go on
+    # Taste on the title dials (title_profiles.DIALS): per dial the weighted
+    # mean of what they like, how consistent they are, and how much it matters.
+    tone: dict = field(default_factory=dict)
+    limits: dict = field(default_factory=dict)  # dial -> {"max" or "min": value} from their reasons
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -299,7 +312,7 @@ def keyword_idf(titles: Iterable[Title]) -> dict[str, float]:
 
 
 def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[float] = None,
-                idf: Optional[dict] = None) -> Taste:
+                idf: Optional[dict] = None, profiles: Optional[dict] = None) -> Taste:
     now = now or time.time()
     w = weights(signals, now)
     known = {k: v for k, v in w.items() if k in titles}
@@ -372,7 +385,85 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         strands=strands(positive, titles),
         watched_series=sorted({titles[k].collection_id for k, _ in positive if titles[k].collection_id}),
         confidence="low" if liked < 4 else "medium" if liked < 8 else "high",
+        tone=tone_taste(positive, profiles or {}),
+        limits=limits_from(signals, profiles or {}, now),
     )
+
+
+# ─── Tone: taste on the title dials ───────────────────────────────────────
+
+
+def tone_taste(positive: list, profiles: dict) -> dict:
+    """Each dial's weighted mean over what they like, its spread, and how
+    much it matters: a lot when they're consistent and away from the middle
+    (always dark; always light), little when they range. Estimated profiles
+    count half."""
+    rows = [(profiles[k], w * (0.5 if getattr(profiles[k], "estimated", False) else 1.0))
+            for k, w in positive if k in profiles]
+    if len(rows) < 2:
+        return {}
+    total = sum(w for _, w in rows) or 1.0
+    out = {}
+    for name in next(iter(rows))[0].dials:
+        mean = sum(p.dials[name] * w for p, w in rows) / total
+        spread = math.sqrt(sum(w * (p.dials[name] - mean) ** 2 for p, w in rows) / total)
+        out[name] = {"mean": round(mean, 2), "spread": round(spread, 2),
+                     "weight": round((0.3 + abs(mean - 3) / 2) / (0.6 + spread), 3)}
+    return out
+
+
+def limits_from(signals: list[Signal], profiles: dict, now: float) -> dict:
+    """Limits on dials from why they turned titles down, this last year."""
+    out: dict = {}
+    for s in signals:
+        if s.reason not in REASONS or s.key not in profiles or now - s.at > 365 * DAY:
+            continue
+        dial, side = REASONS[s.reason]
+        value = profiles[s.key].dials.get(dial, 3.0)
+        if side == "max":
+            out.setdefault(dial, {})["max"] = round(min(out.get(dial, {}).get("max", 9.0), max(1.5, value - 0.5)), 2)
+        else:
+            out.setdefault(dial, {})["min"] = round(max(out.get(dial, {}).get("min", 0.0), min(4.5, value + 0.5)), 2)
+    return out
+
+
+def tone_fit(profile, taste: "Taste") -> float:
+    """How well a title's dials sit with their taste (0..1); 0.5 when
+    either side is unknown."""
+    if profile is None or not taste.tone:
+        return 0.5
+    num = den = 0.0
+    for name, d in taste.tone.items():
+        gap = abs(profile.dials.get(name, 3.0) - d["mean"])
+        fit = max(0.0, 1 - gap / (2.2 * (0.8 + d["spread"])))
+        num += d["weight"] * fit
+        den += d["weight"]
+    return num / den if den else 0.5
+
+
+def over_limits(profile, taste: "Taste") -> float:
+    """How far past their stated limits a title goes (0 within them)."""
+    if profile is None or not taste.limits:
+        return 0.0
+    out = 0.0
+    for dial, limit in taste.limits.items():
+        value = profile.dials.get(dial, 3.0)
+        if "max" in limit:
+            out += max(0.0, value - limit["max"])
+        if "min" in limit:
+            out += max(0.0, limit["min"] - value)
+    return out
+
+
+def feel_likeness(a, b) -> float:
+    """How alike two titles feel on their dials and subjects (0..1)."""
+    if a is None or b is None:
+        return 0.0
+    gaps = [abs(a.dials[n] - b.dials.get(n, 3.0)) for n in a.dials]
+    dial = 1 - (sum(gaps) / len(gaps)) / 4 if gaps else 0.0
+    sa, sb = set(a.subjects), set(b.subjects)
+    shared = len(sa & sb) / len(sa | sb) if sa and sb else 0.0
+    return 0.75 * dial + 0.25 * shared
 
 
 def strands(positive: list, titles: dict[str, Title], join: float = 0.22) -> list[dict]:
@@ -462,6 +553,7 @@ class Scored:
     sources: list = field(default_factory=list)  # how it was found
     famous: bool = False  # among the most-seen titles of their taste: probably seen
     follows: str = ""  # a film series they've watched part of
+    profile: object = None  # its title_profiles.Profile, when known
 
     @property
     def key(self) -> str:
@@ -489,7 +581,7 @@ def quality(t: Title) -> float:
 
 
 def score(t: Title, taste: Taste, support: float = 0.0, because: Optional[list] = None,
-          now: Optional[float] = None, in_library: bool = False) -> Scored:
+          now: Optional[float] = None, in_library: bool = False, profile=None) -> Scored:
     """One candidate against the taste. ``support`` is how strongly the
     person's favourites point at it (0..1, from the catalogue's
     "more like this" lists)."""
@@ -519,13 +611,21 @@ def score(t: Title, taste: Taste, support: float = 0.0, because: Optional[list] 
     bayes = (t.votes * t.rating + 150 * 6.3) / (t.votes + 150)
     rating_cost = 0.08 * max(0.0, taste.rating - 0.8 - bayes)
     follow_cost = 0.06 if t.collection_id and t.collection_id in taste.watched_series else 0.0
-    total = (0.58 * similarity + 0.16 * min(1.0, support) + 0.18 * quality(t) + new_bonus
-             - fame_cost - kids_cost - rating_cost - follow_cost - 0.4 * avoid)
+    if taste.tone and profile is not None:
+        # Tone counts beside genres, themes and people: how dark, how fast,
+        # how demanding, how it ends, matched to what they choose.
+        fit["tone"] = tone_fit(profile, taste)
+        match = 0.44 * similarity + 0.22 * fit["tone"]
+    else:
+        match = 0.58 * similarity
+    limit_cost = 0.12 * over_limits(profile, taste)
+    total = (match + 0.16 * min(1.0, support) + 0.18 * quality(t) + new_bonus
+             - fame_cost - kids_cost - rating_cost - follow_cost - limit_cost - 0.4 * avoid)
     lane = "here" if in_library else "new" if fresh else "match"
     if lane == "match" and fit["genres"] < 0.35 and (fit["people"] > 0.3 or fit["keywords"] > 0.35):
         lane = "stretch"
     return Scored(t, round(total, 4), {k: round(v, 3) for k, v in fit.items()}, because or [],
-                  {k: v for k, v in matched.items() if v}, lane, in_library)
+                  {k: v for k, v in matched.items() if v}, lane, in_library, profile=profile)
 
 
 def famous(t: Title) -> bool:
