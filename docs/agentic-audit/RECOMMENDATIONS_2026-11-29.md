@@ -252,61 +252,95 @@ The owner's two concerns after the second pass: a new set after every watch
 spends money on too little signal, and the page over-fits ("I download one
 thing and never get recommended anything else").
 
-**Two rows of Sparrow's own on every page**, third and sixth, kept to the
-hard rules only (the limits a person set, nothing for children unless they
-watch it or for grown-ups in a family, nothing they turned down), never to
-their habits:
+**Two rows of Sparrow's own on every page**, third and sixth:
 
-- *New releases*: the newest well-liked titles of every genre (released in
-  the last 150 days, this week's popular among them), the closest to their
-  taste first, at most three of one genre in any ten. A family's are rated
-  for children; an English-only series viewer's new series are in English.
-  It replaces New this year, which kept to their genres.
+- *New releases*: the last eight months, films and series whatever the
+  person's mix, in a genre they watch or their mood and within their habits,
+  the best fit first and at most three of one genre in any ten (anything
+  else only fills a short row). A family's are rated for children; someone
+  who never watches adult ratings gets films rated PG-13 at most; an
+  English-only series viewer's new series are in English. It replaces New
+  this year, which kept to their genres.
 - *Wildcards*: the best rated of the well known in three genres they barely
   watch, a language and a decade they don't (a classic-film viewer's is
-  something recent), chosen afresh each day a set or its rows are made; live
-  action unless the wildcard is animation; within each, the closest to their
-  mood first and the ones nearly everyone has seen last; the axes take turns
-  so ten titles span them. Each says where it's from ("Wildcard · Westerns").
+  something recent), chosen afresh each day a set or its rows are made, from
+  genres whose usual feel they could take; live action unless the wildcard is
+  animation; never far darker, more violent or scarier than what they choose,
+  nor a genre they've turned down at all; award winners first, the ones
+  nearly everyone has seen last, six at most from one axis; the axes take
+  turns so ten titles span them. Each says where it's from ("Wildcard ·
+  Westerns").
 
-Each is a pool (30 and 40 titles) from which the page shows ten a day,
-turned a few places daily, leaving out what's already on the page. Every
-three days that someone has looked, the pools are refound with the catalogue
-and code alone, no model call, without remaking the set.
+Neither ever goes past the limits a person set or offers children's titles to
+grown-ups (or grown-up ones to a family). Each is a pool (30 and 40 titles)
+from which the page shows ten a day, turned a few places daily, leaving out
+what's already on the page. Every three days that someone has looked, the
+pools are refound with the catalogue and code alone, no model call, without
+remaking the set.
 
 **One download can't close the page in.** A format or rating habit (always
 documentaries, never anything rated R) binds only once five titles show it.
-With little to go on (under four titles liked), no genre fills more than
-half the set, both films and series are searched, and about a quarter of the
-picks are the other kind from the first four on.
+With little to go on (under four titles liked), no more than half the set is
+in either of their genres, both films and series are searched, and about a
+quarter of the picks are the other kind from the first four on; the
+Recommender is held to the same.
 
-**What a set costs, and when.** A scheduled set now waits for three new
-things since the last (watched, rated, turned down, requested or followed; a
-series counts once), or two weeks if anything changed, four regardless, and
-still only once they've looked at the last set. Schedules: Daily, Every 3
-days, Weekly (the default), Every 2 weeks, When I ask, Off; New picks now is
-always there. Their own words and a typed shelf still make a set straight
-away. The household's For you allowance (household limits, $5 a month by
-default) covers the Recommender and the Cataloguer together; once the month's
-ledger reaches it, sets are made in code and profiles estimated until the
-month turns, and the page says so. 0 keeps For you to code.
+**What a set costs, and when.** A scheduled set waits for three new things
+since the last (watched, rated, turned down, requested or followed; a series
+counts once), or two weeks if anything changed, four regardless, and still
+only once they've looked at the last set. Schedules: Daily, Every 3 days,
+Weekly (the default), Every 2 weeks, When I ask, Off; New picks now is always
+there. Their own words and a typed shelf still make a set straight away. The
+household's For you allowance (household limits, $5 a month by default)
+covers the Recommender and the Cataloguer together; once the month's ledger
+reaches it, sets are made in code and profiles estimated until the month
+turns, and the page says so. 0 keeps For you to code.
 
-At about 10¢ a set, a person on Weekly who looks every week costs about
-43¢ a month; Every 3 days about $1; Daily at most about $3 (and only on days
+**The Recommender is put right in code rather than asked again.** The first
+judged run had five of twenty sets stop at the spending guard after several
+refused finishes, each another full call. What code can repair now isn't
+refused: a reason a little over 110 characters is cut at a clause; a shelf
+left too short is dropped and, without one that broadens, the closest
+broadening shelf it was shown is added; picks over a limit (a director, ones
+they've probably seen, and with little to go on half in one genre or three
+quarters of one kind) give way to the scored set's next best; three rows
+that come up short end the row tool. Naming a title they haven't watched is
+still refused. The row tool takes every profile dial (violence was refused,
+a bug) and awards given as a flag. A set now costs **6.5¢** on average (9.5¢
+at most), down from 11¢: on Weekly someone who looks every week costs about
+28¢ a month, Every 3 days about 65¢, Daily at most about $2 (and only on days
 with three new things). The allowance caps the household whatever the mix.
 
 ### Results
 
-Code-only checks on the real catalogue (20 viewers: the eighteen plus two who
-have watched one thing, a nature documentary and all of Breaking Bad; every
-run must now show New releases and Wildcards, with at most a fifth of the
-wildcards in their two main genres): the first run passed 233 of 236; the
-family had no New releases (too few new titles rated for children), the
-British-mystery viewer lost theirs to New this year and this week's series
-in other languages, and after one series every pick was a series. After the
-fixes: **236 of 236, 20 of 20**, pages read in 2 ms.
+Twenty viewers: the eighteen plus two who have watched one thing (a nature
+documentary; all of Breaking Bad). Every run must now show New releases and
+Wildcards, with at most a fifth of the wildcards in their two main genres.
 
-{AGENT_RESULTS}
+| Run (1 December) | What changed | Checks | Agent sets saved | Per set | Picks fit | New releases | Wildcards |
+|---|---|---|---|---|---|---|---|
+| 10, code only | first version | 233/236 | – | – | – | – | – |
+| 11, code only | family, English series, both kinds after one series, wildcards less famous | 236/236 | – | – | – | – | – |
+| 12, agent, judged | as run 11 | 247/255 | 15 of 20 | 11.0¢ | 3.92 | 2.40 | 2.80 |
+| 13, agent | finish repaired in code | 250/255 | 20 of 20 | 7.1¢ | – | – | – |
+| 18, code only | final | 236/236 | – | – | – | – | – |
+| 19, agent, judged | final | 253/255 | 20 of 20 | 6.5¢ | 3.95 | 2.60 | 2.95 |
+
+The judge rates New releases and Wildcards as a change of pace (it was told
+they reach past the viewer on purpose); taste shelves average 3.60. Its notes
+moved from "a reach should still land" and grim wildcards for a comedy fan
+(run 12) to "exactly the kind of gentle, beloved stretch a sitcom viewer could
+fall into" (Cosmos, Prehistoric Planet) and, for the crime fan, Saving Private
+Ryan, The Great Escape and Interstellar. New releases is still the weaker
+row by its lights: what's new this season only partly suits any one viewer.
+After one nature documentary, half the picks are documentaries (8 of 12
+before); after Breaking Bad, half are crime and five are films (11 of 12
+were series). The two checks that failed in run 19 are the agent's: the teen
+viewer got five adult-rated titles of twelve (42%, against a 25% check), and
+the world-cinema viewer four in other languages (33%, against 50%); the
+code-only set passes both. The household demo (a typed shelf, rows for two,
+a reason) made the agent's set for 6.1¢ in 91 seconds. 599 unit tests and
+the browser suite pass.
 
 ## What each viewer got
 

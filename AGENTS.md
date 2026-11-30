@@ -100,12 +100,14 @@ Everything new lives in `backend/agents/`:
   ratings, register, calibre and limits they have; a format or rating habit
   binds only after five titles show it, and with little to go on no genre
   fills more than half the set). Two rows are Sparrow's own on every page,
-  third and sixth: New releases (the newest well-liked titles of every genre,
-  in order of fit) and Wildcards (the best loved of three genres, a language
-  and a decade they never watch, chosen afresh each set, closest to their
-  mood first); they keep only the hard rules (limits, children's titles, what
-  they turned down), show ten of a pool a day, and are refound in code (no
-  model) every three days someone looks. The household's For you allowance
+  third and sixth: New releases (the last eight months, films and series
+  whatever their mix, in a genre they watch or their mood, within their
+  habits, best fit first, at most three of a genre in ten) and Wildcards (the
+  best rated of the well known in three genres, a language and a decade they
+  never watch, chosen afresh each set; never far darker, more violent or
+  scarier than they choose; award winners first; six at most from one).
+  Neither is ever more than their limits allow; each shows ten of a pool a
+  day and is refound in code (no model) every three days someone looks. The household's For you allowance
   (household limits, $5 a month by default, Recommender and Cataloguer
   together) turns the model off until the next month once used; 0 keeps For
   you to code. The **Recommender** agent
@@ -230,9 +232,14 @@ Everything new lives in `backend/agents/`:
   reads the person's taste (moods, limits, their own words) and the scored
   shortlist, names titles it knows once (recall: the catalogue checks them),
   explores the catalogue at most twice, makes up to five rows from
-  descriptions (three catalogue searches at most), and saves a set of about
-  twelve with reasons, the shelves under it, next interests and rows for the
-  shelves they typed: about 10¢ a set. Sessions never wake themselves; the
+  descriptions (three catalogue searches at most; three that come up short
+  end it), and saves a set of about twelve with reasons, the shelves under
+  it, next interests and rows for the shelves they typed: about 7¢ a set.
+  What code can put right isn't refused (each refusal is another call): a
+  long reason is cut at a clause, a shelf left too short is dropped and one
+  that broadens added, and picks over a limit (a director, ones they've
+  probably seen, with little to go on half in one genre or three quarters
+  of one kind) give way to the scored set's next best. Sessions never wake themselves; the
   allowance is per person per day ($0.50 ceiling). The benchmark that chose the smart model is
   `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
 - **Cataloguer** (cheap tier, structured calls, no session): scores twenty

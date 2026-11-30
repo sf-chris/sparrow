@@ -161,11 +161,12 @@ title shows once on the page; every row with a theme opens a theme page
 (made with the set, read instantly) of top picks and rows by subject, kind,
 mood, acclaim, era, length, language and maker. Two people who choose each
 other get a row for watching together. Two rows on every page are Sparrow's
-own and reach past the person on purpose: New releases from every genre, and
-Wildcards, the best loved of genres, languages and decades they never watch,
-chosen afresh each set; both keep only the hard rules (their limits, nothing
-for children unless they watch it, nothing they turned down) and move on
-daily without a model call, so one download never closes the page in. New
+own and reach past the person on purpose: New releases from every genre that
+they could well like, and Wildcards, the best loved of genres, languages and
+decades they never watch, chosen afresh each set and never far darker or
+more violent than what they choose; both move on daily without a model call,
+and a habit binds only once five titles show it, so one download never
+closes the page in. New
 sets arrive on the person's schedule (daily to every two weeks, or only when
 they ask), once enough has changed (three new things, or two weeks), only
 once they've looked at the last one, and within the household's monthly For
