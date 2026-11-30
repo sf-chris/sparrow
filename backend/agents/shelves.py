@@ -523,6 +523,20 @@ def wild_label(axis: Axis, t: T.Title) -> str:
     return axis.label[:1].upper() + axis.label[1:]
 
 
+def too_heavy(s: T.Scored, taste: T.Taste) -> bool:
+    """Much darker, more violent or scarier than anything they choose: a
+    comedy fan's change of pace isn't a grim western, nor a family's an
+    arthouse tragedy. (Their own limits, from why they turned titles down,
+    are a hard rule already.)"""
+    if s.profile is None or not taste.tone:
+        return False
+    for name in ("dark", "violence", "scary"):
+        d = taste.tone.get(name)
+        if d and s.profile.dials.get(name, 3.0) > d["mean"] + max(1.5, 2 * d["spread"]):
+            return True
+    return False
+
+
 def _spread(items: list, key, most: int, window: int = SHOW) -> list:
     """The same titles, reordered so no ``window`` in a row holds more than
     ``most`` that share ``key``: a row of new releases isn't all action."""
@@ -560,11 +574,18 @@ def fresh(scored: list[T.Scored], taste: T.Taste, kinds: str, today: date, ways:
                 continue
             if not ways.foreign_series and t.media_type == "tv" and t.language not in ("en", ""):
                 continue  # series in other languages only for people who watch them
-        mood = T.tone_fit(s.profile, taste) if taste.tone and s.profile is not None else 0.0
-        if s.fit.get("genres", 0) <= 0 and mood < FRESH_TONE:
-            continue  # nothing of theirs: neither a genre they watch nor their mood
+        if too_heavy(s, taste):
+            continue
         out.append(s)
     out.sort(key=lambda s: -(s.score + 0.1 * T.quality(s.title)))
+
+    def theirs(s):  # a genre they watch, or their mood
+        mood = T.tone_fit(s.profile, taste) if taste.tone and s.profile is not None else 0.0
+        return s.fit.get("genres", 0) >= 0.25 or mood >= FRESH_TONE
+
+    # Those with something of theirs first; the rest only fill a short row.
+    likely = [s for s in out if theirs(s)]
+    out = likely + [s for s in out if not theirs(s)] if len(likely) < 2 * SHOW else likely
     return _spread(out, lambda s: (s.title.genres or [""])[0], 3)[:limit]
 
 
@@ -587,7 +608,7 @@ def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
             continue
         if bayes(t) < WILD_BAR[t.media_type] or set(t.genres[:1]) & main or not acceptable(s, taste):
             continue
-        if taste.tone and s.profile is not None and T.tone_fit(s.profile, taste) < WILD_TONE:
+        if too_heavy(s, taste) or (taste.tone and s.profile is not None and T.tone_fit(s.profile, taste) < WILD_TONE):
             continue
         lanes.setdefault(found[0], []).append(s)
 

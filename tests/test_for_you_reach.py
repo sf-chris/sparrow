@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 from backend.agents import ledger
 from backend.agents import shelves as S
 from backend.agents import taste as T
+from backend.agents import title_profiles as P
 from backend.agents.recommendations import DAY, Feedback
 import tests.test_recommendations as R
 from tests.test_for_you_profiles import fake_model
@@ -92,6 +93,26 @@ class ReachTests(unittest.TestCase):
         won = {"movie:905": {"wins": ["Academy Award for Best Picture"], "nominations": []}}
         self.assertEqual(S.wild(pool, taste, "both", axes[:1], awards=won)[0][0].key, "movie:905")
 
+    def test_a_comedy_fans_change_of_pace_isnt_grim(self):
+        taste, _ = self.crime()
+        light = {n: {"mean": 3.0, "spread": 0.8, "weight": 0.3} for n in P.NAMES}
+        light.update(dark={"mean": 1.6, "spread": 0.4, "weight": 1.2}, violence={"mean": 1.3, "spread": 0.3,
+                                                                                   "weight": 1.2})
+        taste.tone = light
+        old = (TODAY - timedelta(days=3000)).isoformat()
+        axes = [S.Axis("genre:Western", "westerns", genre="Western")]
+
+        def western(number, dark, violence):
+            s = scored(made(f"movie:{number}", ["Western"], old), taste, ["wild:genre:Western"])
+            s.profile = P.Profile(s.key, {**{n: 3 for n in P.NAMES}, "dark": dark, "violence": violence,
+                                          "funny": 3, "comfort": 3})
+            return s
+
+        grim, gentle = western(970, 4.5, 4.5), western(971, 2.0, 2.0)
+        self.assertTrue(S.too_heavy(grim, taste))
+        self.assertFalse(S.too_heavy(gentle, taste))
+        self.assertEqual([s.key for s, _ in S.wild([grim, gentle], taste, "both", axes)], ["movie:971"])
+
     def test_new_releases_span_every_genre_within_the_hard_rules(self):
         taste, titles = self.crime()
         recent = (TODAY - timedelta(days=40)).isoformat()
@@ -110,7 +131,12 @@ class ReachTests(unittest.TestCase):
         row = S.fresh(pool, taste, "both", TODAY)
         keys = [s.key for s in row]
         self.assertIn("movie:843", keys)  # this week's popular, when it's new
-        self.assertFalse({"movie:840", "movie:841", "movie:842", "movie:844", "movie:845"} & set(keys))
+        self.assertFalse({"movie:840", "movie:841", "movie:842", "movie:844"} & set(keys))
+        # One with nothing of theirs only fills a short row.
+        self.assertIn("movie:845", keys)
+        more = [scored(made(f"movie:{860 + n}", [g, "Crime"], recent), taste, ["fresh"], 0.4)
+                for n, g in enumerate(["Comedy", "Horror", "Romance", "Documentary", "Music", "Western"] * 2)]
+        self.assertNotIn("movie:845", [s.key for s in S.fresh(pool + more, taste, "both", TODAY)])
         first = [s.title.genres[0] for s in row[:10]]
         self.assertLessEqual(first.count("Action"), 3)  # not all action
         self.assertGreaterEqual(len(set(first)), 4)
