@@ -262,12 +262,14 @@ class TasteTests(unittest.TestCase):
     def test_shelves_keep_to_the_register_and_calibre_they_watch(self):
         titles = self.titles()
         cable = {k: T.Title.from_dict({**t.to_dict(), "networks": ["HBO"]}) for k, t in titles.items()}
-        procedural = T.Title.from_dict({**cable["tv:22"].to_dict(), "networks": ["CBS"]})
+        procedural = T.Title.from_dict({**cable["tv:22"].to_dict(), "networks": ["CBS"], "genres": ["Crime", "Drama"]})
+        sitcom = T.Title.from_dict({**cable["tv:22"].to_dict(), "networks": ["NBC"], "genres": ["Comedy"]})
         cable["tv:22"] = procedural
         taste = T.build_taste([T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21, 23)], cable, NOW)
         ways = S.habits(taste, cable)
-        self.assertFalse(ways.broadcast)  # all cable: no broadcast-network series on their shelves
+        self.assertFalse(ways.broadcast)  # all cable: no broadcast-network procedurals on their shelves
         self.assertFalse(S.suitable(T.score(procedural, taste, 0.2, [], NOW), taste, ways))
+        self.assertTrue(S.suitable(T.score(sitcom, taste, 0.2, [], NOW), taste, S.Habits(broadcast=False)))  # a sitcom: another register
         # Well below what they usually watch: off the shelves; films are held
         # to a higher bar than series, whose ratings sit nearer the middle.
         taste.rating = 8.4

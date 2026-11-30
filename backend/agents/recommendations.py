@@ -518,12 +518,18 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
                                         "with_original_language": WORLD, "sort_by": "vote_average.desc",
                                         "vote_count.gte": max(40, votes // 2), **skip}, "world", 0.04))
         # Their mood in a genre they don't watch: the same feel, new ground.
+        # The genre's best known, well rated titles (its best rated by average
+        # are niche titles with a few devoted votes), in their own language
+        # unless they watch others.
         main = set(list(taste.facets.get("genres", {}))[:2])
+        english_only = not any(v >= 0.3 for k, v in taste.facets.get("language", {}).items() if k != "en")
+        same_language = {"with_original_language": "en"} if english_only or (kind == "tv" and not ways.foreign_series) else {}
         for word in P.tone_words(taste)[:2]:
             other = next((g for g in MOOD_GENRES.get(word, []) if g not in main and g in table), "")
             if other:
-                jobs.append(discover(kind, {"with_genres": str(table[other]), "sort_by": "vote_average.desc",
-                                            "vote_count.gte": votes, f"{date_field}.lte": today.isoformat(),
+                jobs.append(discover(kind, {"with_genres": str(table[other]), "sort_by": "vote_count.desc",
+                                            "vote_average.gte": 7.0 if kind == "movie" else 7.4,
+                                            f"{date_field}.lte": today.isoformat(), **same_language,
                                             **({"without_genres": ",".join(never)} if never else {})},
                                      "tone", 0.04))
         # What everyone's watching this week.

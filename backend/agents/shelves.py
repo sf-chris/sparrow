@@ -67,6 +67,7 @@ MATURE = {"R", "NC-17", "TV-MA"}
 # different register from cable and streaming drama.
 BROADCAST = {"CBS", "NBC", "ABC", "FOX", "The CW", "UPN", "The WB"}
 FORMATS = ("Animation", "Documentary")  # genres that are really a kind of title
+PROCEDURAL = {"Crime", "Drama", "Mystery"}  # what a network series is held back for
 
 
 @dataclass
@@ -125,8 +126,9 @@ def suitable(s: T.Scored, taste: T.Taste, ways: Optional[Habits] = None) -> bool
             return False
         if not ways.mature and t.certification in MATURE:
             return False
-        if not ways.broadcast and t.media_type == "tv" and set(t.networks) & BROADCAST:
-            return False
+        if not ways.broadcast and t.media_type == "tv" and set(t.networks) & BROADCAST \
+                and set(t.genres) & PROCEDURAL and "Comedy" not in t.genres:
+            return False  # network procedurals for cable and streaming drama viewers; sitcoms are another matter
     if set(t.genres) & T.FAMILY_GENRES and taste.kids_share < 0.1:
         return False
     if taste.kids_share >= 0.3 and t.certification not in KID_SAFE \
