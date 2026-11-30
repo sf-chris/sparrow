@@ -362,9 +362,8 @@ def build(scored: list[T.Scored], taste: T.Taste, titles: dict[str, T.Title], si
             f"a next interest proposed for them: {interest.get('why', '')}".strip(),
             TH.run(q, pool, awards, {s.key: s for s in pool}), query=q)
 
-    add("new", "New this year", "new", "released in the last year or so, close to their taste",
-        [s for s in ranked if s.title.year.isdigit() and int(s.title.year) >= today.year - 1 and fits(s)
-         and alike(s)])
+    # (New this year, the new releases in their genres, gave way to New
+    # releases on every page: the same titles lead it, by fit.)
     add("here", "Ready to watch in Sparrow", "here", "already in Sparrow and not watched by them",
         [s for s in ranked if s.in_library])
 
@@ -479,16 +478,19 @@ class Axis:
     years: tuple = ()
 
 
-def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str, genres: int = 3) -> list[Axis]:
+def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str, genres: int = 3,
+              allowed: Optional[set] = None) -> list[Axis]:
     """This set's wildcards: a few genres they barely watch, a language and a
     decade they don't, picked afresh each set (``seed``) so the row moves on.
-    Nothing they turned down, and nothing a family shouldn't get."""
+    Nothing they turned down, and nothing a family shouldn't get. ``allowed``:
+    the genres the catalogue has for the kinds they watch (series have no
+    horror or romance of their own)."""
     rng = random.Random(seed)
     liked = taste.facets.get("genres", {})
     avoided = taste.avoid.get("genres", {})
     family = taste.kids_share >= 0.3
     open_genres = [g for g in WILD_GENRES if liked.get(g, 0) < 0.08 and avoided.get(g, 0) < 0.2
-                   and not (family and g in FAMILY_SAFE_OFF)]
+                   and not (family and g in FAMILY_SAFE_OFF) and (allowed is None or g in allowed)]
     out = [Axis(f"genre:{g}", WILD_GENRES[g], genre=g) for g in rng.sample(open_genres, min(genres, len(open_genres)))]
     languages = taste.facets.get("language", {})
     other = [code for code in WILD_LANGUAGES if languages.get(code, 0) < 0.1]
@@ -505,6 +507,18 @@ def wild_axes(taste: T.Taste, titles: dict[str, T.Title], today: date, seed: str
     else:  # a classic-film viewer's wildcard is something recent
         out.append(Axis(f"era:{today.year - 3}", "something recent", years=(today.year - 3, today.year)))
     return out
+
+
+# Series genres the catalogue keeps together: a wildcard's reason names both.
+SERIES_LABELS = {"Science Fiction": "Sci-fi & fantasy", "Fantasy": "Sci-fi & fantasy", "War": "War & politics",
+                 "Action": "Action & adventure", "Adventure": "Action & adventure"}
+
+
+def wild_label(axis: Axis, t: T.Title) -> str:
+    """How a wildcard's reason names where it's from ("Westerns", "Korean")."""
+    if t.media_type == "tv" and axis.genre in SERIES_LABELS:
+        return SERIES_LABELS[axis.genre]
+    return axis.label[:1].upper() + axis.label[1:]
 
 
 def _spread(items: list, key, most: int, window: int = SHOW) -> list:
@@ -528,7 +542,7 @@ def fresh(scored: list[T.Scored], taste: T.Taste, kinds: str, today: date, ways:
     out = []
     for s in scored:
         t = s.title
-        if not ({"fresh", "popular"} & set(s.sources)) or (kinds != "both" and t.media_type != kinds):
+        if not ({"fresh", "popular", "new"} & set(s.sources)) or (kinds != "both" and t.media_type != kinds):
             continue
         try:
             released = date.fromisoformat(t.released[:10]).toordinal()
@@ -562,8 +576,9 @@ def wild(scored: list[T.Scored], taste: T.Taste, kinds: str, axes: list[Axis],
         lanes.setdefault(found[0], []).append(s)
 
     def value(s):
+        # Loved, close to their mood, and not one nearly everyone has seen.
         tone = T.tone_fit(s.profile, taste) if taste.tone and s.profile is not None else 0.5
-        return T.quality(s.title) + 0.3 * tone
+        return T.quality(s.title) + 0.3 * tone - (0.5 if T.famous(s.title) else 0.0)
 
     for items in lanes.values():
         items.sort(key=lambda s: -value(s))

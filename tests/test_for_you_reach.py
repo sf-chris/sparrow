@@ -79,6 +79,15 @@ class ReachTests(unittest.TestCase):
         self.assertFalse({"movie:950", "movie:951", "movie:952", "movie:953"} & set(keys))
         self.assertEqual([a.id for _, a in row[:4]],
                          ["genre:Western", "language:ko", "genre:Western", "language:ko"])  # turns
+        # A reason names where it's from; series keep sci-fi and fantasy together.
+        self.assertEqual(S.wild_label(axes[0], row[0][0].title), "Westerns")
+        fantasy = S.Axis("genre:Fantasy", "fantasy", genre="Fantasy")
+        self.assertEqual(S.wild_label(fantasy, made("tv:5", ["Fantasy"], old)), "Sci-fi & fantasy")
+        # One nearly everyone has seen goes to the back of its turn.
+        famous = scored(made("movie:960", ["Western"], (TODAY - timedelta(days=9000)).isoformat(), votes=40000,
+                             rating=8.6), taste, ["wild:genre:Western"])
+        row = S.wild([famous, *pool], taste, "both", axes[:1])
+        self.assertNotEqual(row[0][0].key, "movie:960")
 
     def test_new_releases_span_every_genre_within_the_hard_rules(self):
         taste, titles = self.crime()
@@ -121,6 +130,9 @@ class ReachTests(unittest.TestCase):
         docs = sum("Documentary" in s.title.genres for s in chosen)
         self.assertLessEqual(docs, 4)
         self.assertEqual(len(chosen), 8)
+        # One series watched isn't a rule against films: about a quarter, from the start.
+        self.assertGreaterEqual(sum(s.title.media_type == "movie" for s in chosen[:4]), 1)
+        self.assertGreaterEqual(sum(s.title.media_type == "movie" for s in chosen), 2)
         # With enough to go on, their genre may fill it.
         sure = T.build_taste([T.Signal("tv", n, "finished", NOW, 6) for n in (20, 21, 22, 23)], titles, NOW)
         sure.confidence = "medium"

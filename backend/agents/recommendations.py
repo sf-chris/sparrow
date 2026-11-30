@@ -486,8 +486,8 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
 
     for kind in want:
         share = taste.kinds.get(kind, 0.0)
-        if share < 0.15 and kinds == "both" and taste.kinds:
-            continue
+        if share < 0.15 and kinds == "both" and taste.kinds and taste.confidence != "low":
+            continue  # (one series watched isn't a rule against films)
         table = MOVIE_GENRES if kind == "movie" else TV_GENRES
         genre_ids = [str(table[g]) for g in genres if g in table]
         votes = int(floor if kind == "movie" else max(20, floor / 4))
@@ -557,22 +557,34 @@ async def gather(catalog: Catalog, taste: T.Taste, titles: dict[str, T.Title], e
         # children's titles for grown-ups; a wildcard leaves out their main
         # genre so it really is somewhere else.
         family = {"without_genres": FAMILY_IDS[kind]} if taste.kids_share < 0.1 else {}
+        # A family's: rated for children (films), or children's and animated series.
+        children = {} if taste.kids_share < 0.3 else \
+            {"certification_country": "US", "certification.lte": "PG"} if kind == "movie" else \
+            {"with_genres": "10751|10762|16"}
+        # New series in English for someone who watches series only in English
+        # (this week's most popular are often in other languages).
+        english = {"with_original_language": "en"} if kind == "tv" and not ways.foreign_series else {}
         jobs.append(discover(kind, {f"{date_field}.gte": (today - timedelta(days=S.FRESH_DAYS)).isoformat(),
                                     f"{date_field}.lte": today.isoformat(), "sort_by": "popularity.desc",
-                                    "vote_count.gte": 60 if kind == "movie" else 15, **family}, "fresh", 0.0))
+                                    "vote_count.gte": 60 if kind == "movie" else 15, **family, **children,
+                                    **english}, "fresh", 0.0))
         for axis in axes or []:
             if axis.genre and axis.genre not in table:
                 continue
-            params = {"sort_by": "vote_count.desc", "vote_average.gte": 7.0 if kind == "movie" else 7.4,
-                      "vote_count.gte": 300 if kind == "movie" else 80, f"{date_field}.lte": today.isoformat()}
+            # The best rated of those well known enough to trust (the most voted
+            # are the ones nearly everyone has seen).
+            params = {"sort_by": "vote_average.desc", "vote_count.gte": 1500 if kind == "movie" else 300,
+                      f"{date_field}.lte": today.isoformat(),
+                      **({} if kind == "tv" or "with_genres" in children else children)}
             if axis.genre:
                 params["with_genres"] = str(table[axis.genre])
             if axis.language:
-                params.update({"with_original_language": axis.language, "vote_count.gte": 150 if kind == "movie" else 40})
+                params.update({"with_original_language": axis.language, "vote_count.gte": 300 if kind == "movie" else 60})
             if axis.years:
                 params[f"{date_field}.gte"] = f"{axis.years[0]}-01-01"
                 params[f"{date_field}.lte"] = min(f"{axis.years[1]}-12-31", today.isoformat())
-            without = [*([FAMILY_IDS[kind]] if family else []),
+            # Live action unless the wildcard is animation (a western, not an anime).
+            without = [*([FAMILY_IDS[kind]] if family else []), *([] if axis.genre == "Animation" else ["16"]),
                        *([genre_ids[0]] if genre_ids and axis.genre != genres[0] else [])]
             if without:
                 params["without_genres"] = ",".join(without)
@@ -857,8 +869,13 @@ class Recommendations:
         extra = [{"source": f"interest:{TH.slug(i.get('name', ''))}", "query": i.get("query")}
                  for i in data.get("interests", [])]
         extra += [{"source": f"prompt:{p['id']}", "query": p["query"]} for p in data.get("prompts", []) if p.get("query")]
-        # Wildcards chosen afresh each day a set or its rows are made.
-        axes = S.wild_axes(taste, known, date.fromtimestamp(now), f"{user['id']}:{int(now // DAY)}")
+        # Wildcards chosen afresh each day a set or its rows are made, from
+        # genres the kinds they watch have (as gather asks for them).
+        watched = [k for k in ("movie", "tv") if settings["kinds"] in ("both", k)
+                   and not (settings["kinds"] == "both" and taste.kinds and taste.kinds.get(k, 0.0) < 0.15
+                            and taste.confidence != "low")]
+        allowed = set().union(*[MOVIE_GENRES if k == "movie" else TV_GENRES for k in watched]) or set(MOVIE_GENRES)
+        axes = S.wild_axes(taste, known, date.fromtimestamp(now), f"{user['id']}:{int(now // DAY)}", allowed=allowed)
         pool = await gather(self.catalog, taste, known, exclude, settings["kinds"], here,
                             date.fromtimestamp(now), extra=extra, axes=axes)
         keys = prerank(pool, taste)
@@ -1037,7 +1054,7 @@ class Recommendations:
         return {
             "rotating": {
                 "fresh": [self.card(s, T.reason(s, work["titles"]), work["library"]) for s in rot["fresh"]],
-                "wild": [{**self.card(s, f"Wildcard · {axis.label[:1].upper() + axis.label[1:]}", work["library"]),
+                "wild": [{**self.card(s, f"Wildcard · {S.wild_label(axis, s.title)}", work["library"]),
                           "axis": axis.id} for s, axis in rot["wild"]],
             },
             "rotating_at": now, "wild_seen": seen,

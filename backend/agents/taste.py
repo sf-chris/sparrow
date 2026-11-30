@@ -713,9 +713,12 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
     # With little to go on (a download or two), one reading of it mustn't
     # fill the set: more variety, and at most half in their main genre.
     main = ""
+    minority = ""  # and about a quarter the other kind: one series watched isn't a rule against films
     if taste and taste.confidence == "low":
         variety = max(variety, 0.45)
         main = next(iter(taste.facets.get("genres", {})), "")
+        if kinds == "both" and taste.kinds:
+            minority = min(("movie", "tv"), key=lambda k: taste.kinds.get(k, 0.0))
     # How many of each kind, from what they watch (a little room either way).
     # (Shares of the set so far, held at every length, so the top picks
     # follow their mix too, not only the whole slate with its reserves.)
@@ -744,6 +747,8 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
     while pool and len(chosen) < size:
         best, best_value = None, -9.0
         need_new = want_new and sum(1 for c in chosen if c.lane == "new") < want_new and len(chosen) >= size - want_new * 2
+        need_other = minority and sum(1 for c in chosen if c.title.media_type == minority) < \
+            math.floor((len(chosen) + 1) * 0.25)
         for s in pool:
             t = s.title
             if t.collection_id and t.collection_id in series:
@@ -757,6 +762,8 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
                     max(1, math.ceil((len(chosen) + 1) * english)):
                 continue  # at every length, so the top picks are calibrated too
             if need_new and s.lane != "new":
+                continue
+            if need_other and t.media_type != minority:
                 continue
             if main and main in t.genres and sum(1 for c in chosen if main in c.title.genres) + 1 > \
                     max(1, math.ceil((len(chosen) + 1) * 0.5)):
@@ -772,6 +779,9 @@ def slate(scored: list[Scored], size: int = 12, variety: float = 0.3, kinds: str
         if best is None:
             if need_new:
                 want_new = 0
+                continue
+            if need_other:
+                minority = ""  # none of the other kind left
                 continue
             if main:
                 main = ""  # too few outside it: fill the rest
