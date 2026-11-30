@@ -14,6 +14,7 @@ show under these default names.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
@@ -167,11 +168,23 @@ def fill(candidates: Iterable[T.Scored], kinds: str, per_maker: Optional[int] = 
     return out
 
 
+def _words(text: str) -> list:
+    return [w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
+            for w in re.findall(r"[a-z0-9']+", text.lower()) if w not in ("a", "an", "the", "and", "of")]
+
+
 def shared_subject(keys: Iterable[str], profiles: dict) -> str:
-    """A subject two or more of these titles are about, in the profiles' words."""
-    counts = Counter(x for k in keys if profiles.get(k) is not None and not profiles[k].estimated
-                     for x in profiles[k].subjects)
-    return next((x for x, n in counts.most_common(1) if n >= 2), "")
+    """A subject two or more of these titles are about, in the profiles'
+    words: the same subject, or failing that a telling word two share
+    ("football" in "football" and "football (soccer)")."""
+    subjects = [profiles[k].subjects for k in keys if profiles.get(k) is not None and not profiles[k].estimated]
+    whole = Counter(" ".join(_words(x)) for subs in subjects for x in set(subs))
+    named = {" ".join(_words(x)): x for subs in subjects for x in subs}
+    best = next((x for x, n in whole.most_common() if n >= 2 and x), "")
+    if best:
+        return named[best]
+    words = Counter(w for subs in subjects for w in {w for x in subs for w in _words(x) if len(w) > 3})
+    return next((w for w, n in words.most_common() if n >= 2), "")
 
 
 def plural(genre: str) -> str:
