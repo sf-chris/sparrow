@@ -77,8 +77,13 @@ Everything new lives in `backend/agents/`:
   or What did you think?; Not for me; and why: too slow, too dark, too violent,
   too scary, too silly) becomes their taste: weighted genres, themes, people,
   decades, languages, strands (true crime; nature; sport), moods (the dials
-  they keep to) and limits from their reasons; their own words about their
-  taste (Your taste) go to the agent as authoritative. A thumbs-down outweighs
+  they keep to) and limits from their reasons. Your taste (a modal on a
+  computer, its own screen on a phone) is guided: genres tapped for more of or
+  kept out, gore, frights and bleak endings kept out (limits on the dials), and
+  mood, pace and effort leaned from their usual; code applies these
+  (`taste.apply_stated`), so they hold without the model. Their own words go
+  to the agent as authoritative. Loved and To watch titles not downloaded are
+  in the guide's collection, flagged Saved. A thumbs-down outweighs
   watching; Not for me without watching counts for less. Every title has a
   profile (`title_profiles.py`): the **Cataloguer** (cheap model, twenty titles
   per structured call, about 9¢ per thousand titles) scores it once on thirteen
@@ -132,8 +137,9 @@ Everything new lives in `backend/agents/`:
   weeknight) or a series for the weekend by the viewer's clock. Each title
   shows once on the page. Every row with a theme gets a theme page, built after
   the set and read instantly: top picks for the theme, then rows by subject,
-  kind, mood, acclaim, era, length, language and maker, with two sliders the
-  browser re-sorts by. Rows seen and opened are counted per person and kind
+  kind, mood, acclaim, era, length, language and maker. Mood and Effort start
+  at the person's usual (shown beside them); leaning lighter, darker, easier or
+  more demanding re-picks the top row from the whole page in the browser. Rows seen and opened are counted per person and kind
   and order the rows (sampled, so new kinds get a chance). No model key: the
   scored slate and the closest shelves (always one that broadens) show with
   plain names. Nothing watched yet: popular this week, with shelves of the best
@@ -272,7 +278,8 @@ Everything new lives in `backend/agents/`:
   both|movie|tv, `together` household ids), `POST …/refresh`, `POST …/feedback`
   (`dismiss` | `seen` | `liked` | `disliked` | `clear`, with `reason` slow |
   dark | violent | scary | silly), `GET …/verdict/{kind}/{id}`, `PUT …/taste`
-  (their own words), `POST …/prompts` and `DELETE …/prompts/{id}` (typed
+  (`note`, `more`, `out`, `lean`, and shelves to `add` or `remove`, in one save
+  with one new set), `POST …/prompts` and `DELETE …/prompts/{id}` (typed
   shelves), `GET …/people`, `GET …/theme/{id}`, `POST …/events` (rows seen and
   opened), `GET …/list` (their list) and `POST …/import` (`text`, `filename`,
   `verdict` for pasted lines); feedback also takes `want` (To watch); the page's

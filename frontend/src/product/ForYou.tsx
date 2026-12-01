@@ -14,7 +14,7 @@ import {
 import { api, post } from "./api";
 import { Tick } from "./Brand";
 import { KEYS } from "./Keys";
-import { Bar, Cover } from "./ui";
+import { Bar, Cover, Dialog } from "./ui";
 
 export type Pick = {
   key: string;
@@ -42,6 +42,8 @@ type Kinds = "both" | "movie" | "tv";
 export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "want" | "clear";
 export type Reason = "" | "slow" | "dark" | "violent" | "scary" | "silly";
 type Settings = { cadence: Cadence; kinds: Kinds; together: string[] };
+export type Lean = "dark" | "pace" | "challenge";
+type Stated = { more?: string[]; out?: string[]; lean?: Partial<Record<Lean, number>> };
 type Typed = { id: string; text: string; name: string; ready: boolean };
 type Person = { id: string; name: string; together: boolean; mutual: boolean };
 type Picks = {
@@ -52,6 +54,9 @@ type Picks = {
   persona: string;
   tone: string[];
   note: string;
+  stated?: Stated;
+  usual?: { tone?: Partial<Record<Lean, number>>; genres?: string[] };
+  genres?: string[];
   prompts: Typed[];
   settings: Settings;
   state: "new" | "running" | "ready";
@@ -300,7 +305,7 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
               <button
                 type="button"
                 className="taste-edit"
-                aria-expanded={editing}
+                aria-haspopup="dialog"
                 onClick={() => setEditing(!editing)}
               >
                 <Pencil size={13} strokeWidth={2.5} />
@@ -310,8 +315,8 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
           )}
         </div>
       )}
-      {on && editing && !data.cold && (
-        <TastePanel data={data} act={act} settle={settle} />
+      {editing && (
+        <TasteSheet data={data} act={act} settle={settle} onClose={() => setEditing(false)} />
       )}
       {on && data.setup && !data.setup.model && <ModelNote admin={data.setup.admin} />}
       {note && <p className="muted for-you-note">{note}</p>}
@@ -471,117 +476,315 @@ function forNow(context: Picks["context"]) {
   return null;
 }
 
-/** Your taste: in your own words, shelves you make by saying what you're
- *  after, and rows for watching with someone (when you both choose it). */
-function TastePanel({
+/** Mood, pace and effort: lighter or darker than what you usually watch. */
+export const LEANS: {
+  dial: Lean;
+  label: string;
+  low: string;
+  high: string;
+  words: string[];
+}[] = [
+  { dial: "dark", label: "Mood", low: "Lighter", high: "Darker",
+    words: ["light", "fairly light", "in between", "fairly dark", "dark"] },
+  { dial: "pace", label: "Pace", low: "Slower", high: "Faster",
+    words: ["slow", "fairly slow", "in between", "fairly fast", "fast"] },
+  { dial: "challenge", label: "Effort", low: "Easier", high: "Demanding",
+    words: ["easy", "fairly easy", "in between", "fairly demanding", "demanding"] },
+];
+const usualWord = (mean: number | undefined, words: string[]) =>
+  mean === undefined
+    ? ""
+    : words[mean < 2 ? 0 : mean < 2.6 ? 1 : mean < 3.4 ? 2 : mean < 4 ? 3 : 4];
+
+/** One dial: lighter, usual or darker. Usual is what you watch; the line
+ *  under the name says what that is. */
+export function LeanChoice({
+  lean,
+  usual,
+  value,
+  onChange,
+  name,
+}: {
+  lean: (typeof LEANS)[number];
+  usual?: number;
+  value: number;
+  onChange: (value: number) => void;
+  name: string;
+}) {
+  const word = usualWord(usual, lean.words);
+  return (
+    <div className="lean" role="radiogroup" aria-labelledby={`${name}-label`}>
+      <span className="lean-label" id={`${name}-label`}>
+        {lean.label}
+        {word && <span className="lean-usual"> · you: {word}</span>}
+      </span>
+      <div className="segmented">
+        {([
+          [-1, lean.low],
+          [0, "Usual"],
+          [1, lean.high],
+        ] as [number, string][]).map(([step, text]) => (
+          <label key={step}>
+            <input
+              type="radio"
+              name={name}
+              checked={value === step}
+              onChange={() => onChange(step)}
+            />
+            <span>{text}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const KEEP_OUT: [string, string][] = [
+  ["gore", "Gore"],
+  ["scary", "Anything scary"],
+  ["bleak", "Bleak endings"],
+];
+
+/** Your taste, guided: genres to see more of or keep out, mood, pace and
+ *  effort against what you usually watch, then your own words, shelves of
+ *  your own and rows for watching with someone. One Save; a modal on a
+ *  computer, a screen of its own on a phone. */
+function TasteSheet({
   data,
   act,
   settle,
+  onClose,
 }: {
   data: Picks;
   act: (promise: Promise<Picks>) => void;
   settle: (change: Partial<Settings>) => void;
+  onClose: () => void;
 }) {
+  const stated = data.stated || {};
+  const [more, setMore] = useState<string[]>(stated.more || []);
+  const [out, setOut] = useState<string[]>(stated.out || []);
+  const [lean, setLean] = useState<Partial<Record<Lean, number>>>(stated.lean || {});
   const [note, setNote] = useState(data.note || "");
   const [shelf, setShelf] = useState("");
+  const [adding, setAdding] = useState<string[]>([]);
+  const [removing, setRemoving] = useState<string[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
+  const [together, setTogether] = useState<string[]>(data.settings.together || []);
   useEffect(() => {
     api<{ people: Person[] }>("/recommendations/people")
       .then((answer) => setPeople(answer.people))
       .catch(() => setPeople([]));
-  }, [data.settings.together]);
-  const together = new Set(data.settings.together || []);
+  }, []);
+  const usual = data.usual?.genres || [];
+  const genres = [...usual, ...(data.genres || []).filter((g) => !usual.includes(g))];
+  const kept = data.prompts.filter((p) => !removing.includes(p.id));
+  const room = 5 - kept.length - adding.length;
+  function addShelf() {
+    const text = shelf.trim();
+    if (text.length < 3 || room <= 0) return;
+    setAdding([...adding, text]);
+    setShelf("");
+  }
+  function save() {
+    act(
+      put<Picks>("/recommendations/taste", {
+        note,
+        more,
+        out,
+        lean,
+        add: [...adding, ...(shelf.trim().length >= 3 && room > 0 ? [shelf.trim()] : [])],
+        remove: removing,
+      }),
+    );
+    const before = data.settings.together || [];
+    if (together.length !== before.length || together.some((id) => !before.includes(id)))
+      settle({ together });
+    onClose();
+  }
   return (
-    <div className="taste-panel">
-      <form
-        className="taste-field"
-        onSubmit={(event) => {
-          event.preventDefault();
-          act(put<Picks>("/recommendations/taste", { note }));
-        }}
-      >
-        <label htmlFor="taste-note">In your words</label>
-        <textarea
-          id="taste-note"
-          rows={2}
-          maxLength={400}
-          placeholder="More heists, fewer cop shows. Nothing too gory."
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-        />
-        <button type="submit" className="btn" disabled={note === (data.note || "")}>
-          Save
-        </button>
-      </form>
-      <form
-        className="taste-field"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (shelf.trim().length < 3) return;
-          act(post<Picks>("/recommendations/prompts", { text: shelf }));
-          setShelf("");
-        }}
-      >
-        <label htmlFor="taste-shelf">Make a shelf</label>
-        <input
-          id="taste-shelf"
-          maxLength={120}
-          placeholder="Something for a rainy Sunday"
-          value={shelf}
-          onChange={(event) => setShelf(event.target.value)}
-          disabled={data.prompts.length >= 5}
-        />
-        <button type="submit" className="btn" disabled={shelf.trim().length < 3}>
-          Add
-        </button>
-      </form>
-      {data.prompts.length > 0 && (
-        <ul className="taste-shelves" aria-label="Your shelves">
-          {data.prompts.map((typed) => (
-            <li key={typed.id}>
-              <span>{typed.name || typed.text}</span>
-              {!typed.ready && <span className="muted"> · making it</span>}
+    <Dialog
+      title="Your taste"
+      full
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" onClick={save}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <div className="taste-sheet">
+        <div role="group" aria-labelledby="taste-genres">
+          <h3 id="taste-genres">Genres</h3>
+          <p className="muted taste-hint">
+            {usual.length > 0 && <>You watch most: {usual.slice(0, 3).join(", ")}. </>}
+            Tap for more, again to keep out.
+          </p>
+          <div className="taste-chips">
+            {genres.map((g) => {
+              const state = more.includes(g) ? "more" : out.includes(g) ? "out" : "";
+              return (
+                <button
+                  type="button"
+                  key={g}
+                  className="taste-chip"
+                  data-state={state || undefined}
+                  aria-label={state === "more" ? `${g}: more of` : state === "out" ? `${g}: keep out` : g}
+                  onClick={() => {
+                    // Neither → more of → keep out → neither.
+                    if (state === "more") {
+                      setMore(more.filter((v) => v !== g));
+                      setOut([...out, g]);
+                    } else if (state === "out") setOut(out.filter((v) => v !== g));
+                    else setMore([...more, g]);
+                  }}
+                >
+                  {state === "more" && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                  {state === "out" && <X size={13} strokeWidth={3} aria-hidden="true" />}
+                  {g}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div role="group" aria-labelledby="taste-out">
+          <h3 id="taste-out">Keep out</h3>
+          <div className="taste-chips">
+            {KEEP_OUT.map(([value, label]) => (
               <button
                 type="button"
-                aria-label={`Remove ${typed.name || typed.text}`}
+                key={value}
+                className="taste-chip"
+                data-state={out.includes(value) ? "out" : undefined}
+                aria-pressed={out.includes(value)}
                 onClick={() =>
-                  act(
-                    api<Picks>(`/recommendations/prompts/${typed.id}`, {
-                      method: "DELETE",
-                    }),
-                  )
+                  setOut(out.includes(value) ? out.filter((v) => v !== value) : [...out, value])
                 }
               >
-                <X size={13} strokeWidth={3} />
+                {out.includes(value) && <X size={13} strokeWidth={3} aria-hidden="true" />}
+                {label}
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {people.length > 0 && (
-        <fieldset className="taste-people">
-          <legend>Rows for watching with</legend>
-          {people.map((person) => (
-            <label key={person.id}>
-              <input
-                type="checkbox"
-                checked={together.has(person.id)}
-                onChange={(event) => {
-                  const next = new Set(together);
-                  if (event.target.checked) next.add(person.id);
-                  else next.delete(person.id);
-                  settle({ together: [...next] });
+            ))}
+          </div>
+        </div>
+        <div role="group" aria-labelledby="taste-mood">
+          <h3 id="taste-mood">Mood, pace and effort</h3>
+          <div className="taste-leans">
+            {LEANS.map((item) => (
+              <LeanChoice
+                key={item.dial}
+                name={`taste-${item.dial}`}
+                lean={item}
+                usual={data.usual?.tone?.[item.dial]}
+                value={lean[item.dial] || 0}
+                onChange={(step) => {
+                  const next = { ...lean };
+                  if (step) next[item.dial] = step;
+                  else delete next[item.dial];
+                  setLean(next);
                 }}
               />
-              {person.name}
-              {together.has(person.id) && !person.mutual && (
-                <span className="muted"> · when they choose you too</span>
-              )}
-            </label>
-          ))}
-        </fieldset>
-      )}
-    </div>
+            ))}
+          </div>
+        </div>
+        <div role="group" aria-labelledby="taste-words">
+          <h3 id="taste-words">
+            <label htmlFor="taste-note">In your words</label>
+          </h3>
+          <textarea
+            id="taste-note"
+            rows={2}
+            maxLength={400}
+            placeholder="More heists, fewer cop shows."
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </div>
+        <div role="group" aria-labelledby="taste-shelves">
+          <h3 id="taste-shelves">
+            <label htmlFor="taste-shelf">Shelves of your own</label>
+          </h3>
+          <div className="taste-add">
+            <input
+              id="taste-shelf"
+              maxLength={120}
+              placeholder={room > 0 ? "Something for a rainy Sunday" : "Five is the most"}
+              value={shelf}
+              disabled={room <= 0}
+              onChange={(event) => setShelf(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addShelf();
+                }
+              }}
+            />
+            <button type="button" className="btn" disabled={shelf.trim().length < 3 || room <= 0} onClick={addShelf}>
+              Add
+            </button>
+          </div>
+          {kept.length + adding.length > 0 && (
+            <ul className="taste-shelves" aria-label="Your shelves">
+              {kept.map((typed) => (
+                <li key={typed.id}>
+                  <span>{typed.name || typed.text}</span>
+                  {!typed.ready && <span className="muted"> · making it</span>}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${typed.name || typed.text}`}
+                    onClick={() => setRemoving([...removing, typed.id])}
+                  >
+                    <X size={13} strokeWidth={3} />
+                  </button>
+                </li>
+              ))}
+              {adding.map((text) => (
+                <li key={text}>
+                  <span>{text}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${text}`}
+                    onClick={() => setAdding(adding.filter((t) => t !== text))}
+                  >
+                    <X size={13} strokeWidth={3} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {people.length > 0 && (
+          <div role="group" aria-labelledby="taste-people">
+            <h3 id="taste-people">Rows for watching with</h3>
+            <div className="taste-people">
+              {people.map((person) => (
+                <label key={person.id}>
+                  <input
+                    type="checkbox"
+                    checked={together.includes(person.id)}
+                    onChange={(event) =>
+                      setTogether(
+                        event.target.checked
+                          ? [...together, person.id]
+                          : together.filter((id) => id !== person.id),
+                      )
+                    }
+                  />
+                  {person.name}
+                  {together.includes(person.id) && !person.mutual && (
+                    <span className="muted"> · when they choose you too</span>
+                  )}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </Dialog>
   );
 }
 

@@ -828,6 +828,10 @@ details > summary::-webkit-details-marker {
 .flag.coming {
   color: var(--blue);
 }
+.flag.saved {
+  border-style: dashed;
+  color: var(--ink-2);
+}
 .flag.done {
   background: var(--reverse);
   border-color: var(--reverse);
@@ -5527,46 +5531,8 @@ button.link:hover {
   color: var(--ink-2);
   font-size: var(--t-small);
 }
-.theme-sliders {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.4rem;
-}
-.theme-slider {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: var(--t-meta);
-  font-weight: 650;
-}
-.theme-slider-end {
-  min-width: 4.6rem;
-  color: var(--ink-2);
-}
-.theme-slider-end:first-of-type {
-  text-align: right;
-}
-.theme-slider input {
-  width: 7.5rem;
-  accent-color: var(--accent);
-}
 .theme-top .for-you-picks {
   padding-top: 1.4rem;
-}
-@media (max-width: 640px) {
-  .theme-sliders {
-    width: 100%;
-  }
-  .theme-slider {
-    flex: 1 1 100%;
-  }
-  .theme-slider input {
-    flex: 1;
-    width: auto;
-  }
-  .theme-slider-end {
-    min-width: 0;
-  }
 }
 
 /* For you before anything is connected, and the Z.ai note. */
@@ -5668,5 +5634,156 @@ button.link:hover {
 @media (max-width: 40rem) {
   .bring-list .taste-field {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A screen of its own on a phone (Your taste). */
+@media (max-width: 47.99rem) {
+  .sheet.full-sheet {
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .full-sheet .sheet-head {
+    padding-top: calc(0.3rem + env(safe-area-inset-top, 0px));
+  }
+  .full-sheet .sheet-body {
+    flex: 1;
+  }
+  .full-sheet .sheet-foot {
+    padding-bottom: calc(0.85rem + env(safe-area-inset-bottom, 0px));
+  }
+  .full-sheet .sheet-foot .btn {
+    flex: 1;
+  }
+}
+
+/* Your taste, guided: chips for genres, a choice per dial, your words. */
+.taste-sheet {
+  display: grid;
+  gap: 1.5rem;
+}
+.taste-sheet h3 {
+  margin: 0 0 0.55rem;
+  font-size: var(--t-small);
+  font-weight: 800;
+}
+.taste-hint {
+  margin: -0.3rem 0 0.6rem;
+  font-size: var(--t-meta);
+}
+.taste-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.taste-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 2.15rem;
+  padding: 0 0.8rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+  font-weight: 650;
+}
+.taste-chip svg {
+  flex: none;
+}
+.taste-chip:hover {
+  border-color: var(--ink);
+}
+.taste-chip[data-state="more"] {
+  border-color: var(--reverse);
+  background: var(--reverse);
+  color: var(--reverse-accent);
+}
+.taste-chip[data-state="out"] {
+  border-color: var(--ink);
+  background: var(--paper-sink);
+  color: var(--ink-2);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.taste-chip:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.taste-sheet textarea,
+.taste-add input {
+  width: 100%;
+  min-height: var(--control);
+  padding: 0.55rem 0.75rem;
+  border: 1.5px solid var(--rule);
+  border-radius: calc(var(--radius) * 0.75);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.taste-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+.taste-sheet .taste-shelves {
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.taste-leans {
+  display: grid;
+  gap: 0.6rem;
+}
+.lean {
+  display: grid;
+  gap: 0.35rem;
+}
+.lean-label {
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.lean-usual {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.lean .segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: 17rem;
+}
+.lean .segmented span {
+  padding: 0 0.7rem;
+  white-space: nowrap;
+}
+.taste-leans .lean {
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  align-items: center;
+  gap: 1rem;
+}
+.theme-leans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.4rem;
+}
+@media (max-width: 47.99rem) {
+  .taste-leans .lean {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+  .lean .segmented {
+    min-width: 0;
+  }
+  .theme-leans {
+    width: 100%;
+  }
+  .theme-leans .lean {
+    flex: 1 1 100%;
   }
 }

@@ -276,6 +276,8 @@ class Taste:
     limits: dict = field(default_factory=dict)  # dial -> {"max" or "min": value} from their reasons
     foreign_share: float = 0.0  # share of liked weight in titles not in English
     ratings: dict = field(default_factory=dict)  # typical rating of what they like, per kind (series rate higher)
+    never: list = field(default_factory=list)  # catalogue genres they keep out, said in Your taste
+    usual: dict = field(default_factory=dict)  # their own habits before anything they said: {"tone", "genres"}
 
     def rating_for(self, kind: str) -> float:
         return self.ratings.get(kind, self.rating)
@@ -384,6 +386,7 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
     # what they avoid counts only beyond how much they like it.
     avoided = {f: {v: round(a * certainty - liked_facets.get(f, {}).get(v, 0), 4) for v, a in values.items()
                    if a * certainty > liked_facets.get(f, {}).get(v, 0)} for f, values in avoided.items()}
+    tone = tone_taste(positive, profiles or {})
     return Taste(
         facets=liked_facets,
         avoid=avoided,
@@ -399,11 +402,92 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         strands=strands(positive, titles),
         watched_series=sorted({titles[k].collection_id for k, _ in positive if titles[k].collection_id}),
         confidence="low" if liked < 4 else "medium" if liked < 8 else "high",
-        tone=tone_taste(positive, profiles or {}),
+        tone=tone,
         foreign_share=round(foreign, 3),
         ratings=ratings,
         limits=limits_from(signals, profiles or {}, now),
+        usual={"tone": {d: tone[d]["mean"] for d in LEANS if d in tone},
+               "genres": list(dict.fromkeys(GENRE_OF[g] for g, v in sorted(liked_facets.get("genres", {}).items(),
+                                                                          key=lambda kv: -kv[1])
+                                            if v >= 0.3 and g in GENRE_OF))[:6]},
     )
+
+
+# ─── What they said in Your taste ─────────────────────────────────────────
+
+# Genres as a person names them, for films and series alike (the catalogue
+# names some differently for series).
+GENRES = {
+    "Action": ("Action", "Action & Adventure"), "Animation": ("Animation",), "Comedy": ("Comedy",),
+    "Crime": ("Crime",), "Documentary": ("Documentary",), "Drama": ("Drama",),
+    "Family": ("Family", "Kids"), "Fantasy": ("Fantasy", "Sci-Fi & Fantasy"), "History": ("History",),
+    "Horror": ("Horror",), "Music": ("Music",), "Mystery": ("Mystery",), "Reality": ("Reality",),
+    "Romance": ("Romance",), "Sci-fi": ("Science Fiction", "Sci-Fi & Fantasy"), "Thriller": ("Thriller",),
+    "War": ("War", "War & Politics"), "Western": ("Western",),
+}
+GENRE_OF = {name: friendly for friendly, names in GENRES.items() for name in names}
+# Keep out, on the dials: graphic violence, frights, bleak endings.
+KEEP_OUT = {"gore": ("violence", "max", 3.0), "scary": ("scary", "max", 2.5), "bleak": ("ending", "min", 2.5)}
+LEANS = ("dark", "pace", "challenge")  # Mood, Pace, Effort: lighter or darker than usual, and so on
+
+
+def apply_stated(taste: Taste, stated: Optional[dict]) -> Taste:
+    """What they said in Your taste, over what their watching shows: more of
+    some genres, some kept out (genres, or gore, frights and bleak endings as
+    limits on the dials), and a lean on mood, pace or effort from their usual."""
+    if not stated:
+        return taste
+    genres = taste.facets.setdefault("genres", {})
+    for friendly in stated.get("more", []):
+        for name in GENRES.get(friendly, ()):
+            genres[name] = max(genres.get(name, 0.0), 0.9)
+            taste.avoid.get("genres", {}).pop(name, None)
+    never = set()
+    for key in stated.get("out", []):
+        if key in KEEP_OUT:
+            dial, side, value = KEEP_OUT[key]
+            limit = taste.limits.setdefault(dial, {})
+            limit[side] = min(limit.get(side, 9.0), value) if side == "max" else max(limit.get(side, 0.0), value)
+        for name in GENRES.get(key, ()):
+            # A shared series genre is kept out only when both its halves are.
+            if name == "Sci-Fi & Fantasy" and not {"Sci-fi", "Fantasy"} <= set(stated.get("out", [])):
+                continue
+            never.add(name)
+    for name in never:
+        genres.pop(name, None)
+    taste.facets["genres"] = dict(sorted(genres.items(), key=lambda kv: -kv[1]))  # searched best first
+    taste.never = sorted(never)
+    for dial, step in (stated.get("lean") or {}).items():
+        if dial not in LEANS or step not in (-1, 1):
+            continue
+        d = dict(taste.tone.get(dial) or {"mean": 3.0, "spread": 1.0, "weight": 0.3})
+        d["mean"] = round(min(5.0, max(1.0, d["mean"] + step)), 2)
+        d["spread"] = min(d["spread"], 0.8)
+        d["weight"] = max(d["weight"], 1.0)
+        taste.tone[dial] = d
+    return taste
+
+
+def kept_out(t: Title, taste: Taste) -> bool:
+    """A genre they said to keep out."""
+    return bool(taste.never) and bool(set(t.genres) & set(taste.never))
+
+
+def stated_words(stated: Optional[dict]) -> str:
+    """What they said in Your taste, in a line for the Recommender."""
+    if not stated:
+        return ""
+    parts = []
+    if stated.get("more"):
+        parts.append("more " + ", ".join(stated["more"]))
+    if stated.get("out"):
+        words = {"gore": "gore", "scary": "anything scary", "bleak": "bleak endings"}
+        parts.append("keep out " + ", ".join(words.get(k, k) for k in stated["out"]))
+    names = {"dark": ("lighter", "darker"), "pace": ("slower", "faster"), "challenge": ("easier", "more demanding")}
+    for dial, step in (stated.get("lean") or {}).items():
+        if dial in names and step in (-1, 1):
+            parts.append(names[dial][step > 0] + " than usual")
+    return "; ".join(parts)
 
 
 # ─── Tone: taste on the title dials ───────────────────────────────────────

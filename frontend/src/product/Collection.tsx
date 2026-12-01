@@ -152,12 +152,46 @@ function Choice({
   );
 }
 
+type Saved = {
+  key: string;
+  media_type: "movie" | "tv";
+  tmdb_id: number;
+  title: string;
+  year: string;
+  poster_url?: string | null;
+  verdict: "liked" | "seen" | "want";
+};
+
+/** Titles you saved or loved that aren't downloaded, as guide entries:
+ *  listed with the collection, flagged Saved, opening their title page. */
+const asItems = (saved: Saved[]): Item[] =>
+  saved
+    .filter((title) => title.verdict !== "seen")
+    .map((title) => ({
+      id: `saved:${title.key}`,
+      title: title.title || "Untitled",
+      media_type: title.media_type,
+      tmdb_id: title.tmdb_id,
+      year: Number(title.year) || undefined,
+      overview: "",
+      poster_url: title.poster_url || undefined,
+      library_id: "",
+      state: "saved",
+      ready_count: 0,
+      assets: [],
+      size_bytes: 0,
+    }));
+
 export default function Collection({ user }: { user: User }) {
   const resource = useResource(() => api<Item[]>("/catalogue"));
   const requests = useResource(() => api<Job[]>("/jobs"));
+  const saved = useResource(() =>
+    api<{ titles: Saved[] }>("/recommendations/list").catch(() => ({ titles: [] as Saved[] })),
+  );
   useWebSocket(() => {
     void resource.refresh();
     void requests.refresh();
+    void saved.refresh();
   });
   useEffect(() => {
     const timer = window.setInterval(resource.refresh, 15000);
@@ -187,7 +221,11 @@ export default function Collection({ user }: { user: User }) {
     else next.delete(key);
     setParams(next, { replace: true });
   }
-  const all = resource.data || [];
+  const library = resource.data || [];
+  const all = useMemo(
+    () => [...library, ...asItems(saved.data?.titles || [])],
+    [library, saved.data],
+  );
   const items = useMemo(() => {
     const result = all.filter(
       (item) =>
@@ -478,6 +516,7 @@ export default function Collection({ user }: { user: User }) {
                 <option value="subtitles_pending">Needs subtitles</option>
                 <option value="unavailable">Offline</option>
                 <option value="verifying">Checking</option>
+                <option value="saved">Saved</option>
               </select>
             </div>
             {!items.length ? (

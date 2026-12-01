@@ -3,7 +3,17 @@ import { Link, useParams } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { api, post, type Item } from "./api";
 import { useResource } from "./ui";
-import { PickCard, Row, track, type Pick, type Reason, type Verdict } from "./ForYou";
+import {
+  LEANS,
+  LeanChoice,
+  PickCard,
+  Row,
+  track,
+  type Lean,
+  type Pick,
+  type Reason,
+  type Verdict,
+} from "./ForYou";
 
 type Theme = {
   id: string;
@@ -12,12 +22,15 @@ type Theme = {
   title: string;
   about: string;
   rows: { id: string; title: string; titles: Pick[] }[];
+  usual?: Partial<Record<Lean, number>>;
 };
 
 /** A theme page: everything behind one of For you's rows. Your top picks
  *  for the theme, then the theme in rows (by subject, kind, mood, acclaim,
  *  era, length, language, maker). Made with each new set, so it opens at
- *  once; the sliders re-sort it here, in the browser. */
+ *  once. Mood and Effort start at what you usually watch; leaning either
+ *  way re-picks the top row from the whole page and re-sorts the rest, here
+ *  in the browser. */
 export default function ThemePage() {
   const { themeId = "" } = useParams();
   const [theme, setTheme] = useState<Theme>();
@@ -41,21 +54,30 @@ export default function ThemePage() {
     );
   }, [themeId]);
 
-  // Darker or lighter, easier or more demanding: a nudge to each title's
-  // own score, by its dials, so a row keeps its best and leans the way asked.
+  // Lighter or darker, easier or more demanding than usual: each title's
+  // score moves by how far its own dial sits from your usual, the way asked.
+  // Leaning re-picks the top row from everything on the page, so it shows.
   const sorted = useMemo(() => {
     if (!theme) return [];
+    const usual = theme.usual || {};
+    const leaning = dark !== 0 || hard !== 0;
     const lean = (pick: Pick) =>
       (pick.score ?? 0) +
       (pick.dials
-        ? 0.07 * dark * (pick.dials.dark - 3) + 0.07 * hard * (pick.dials.challenge - 3)
+        ? 0.12 * dark * (pick.dials.dark - (usual.dark ?? 3)) +
+          0.12 * hard * (pick.dials.challenge - (usual.challenge ?? 3))
         : 0);
-    return theme.rows.map((row) => ({
-      ...row,
-      titles: [...row.titles]
-        .filter((pick) => !hidden.has(pick.key))
-        .sort((a, b) => lean(b) - lean(a)),
-    }));
+    const order = (titles: Pick[]) =>
+      titles.filter((pick) => !hidden.has(pick.key)).sort((a, b) => lean(b) - lean(a));
+    if (!leaning || !theme.rows.length)
+      return theme.rows.map((row) => ({ ...row, titles: order(row.titles) }));
+    const [first, ...rest] = theme.rows;
+    const top = order(theme.rows.flatMap((row) => row.titles)).slice(0, first.titles.length);
+    const taken = new Set(top.map((pick) => pick.key));
+    return [
+      { ...first, titles: top },
+      ...rest.map((row) => ({ ...row, titles: order(row.titles.filter((pick) => !taken.has(pick.key))) })),
+    ];
   }, [theme, dark, hard, hidden]);
 
   function say(pick: Pick, verdict: Verdict, reason: Reason) {
@@ -83,9 +105,17 @@ export default function ThemePage() {
       <Back />
       <header className="theme-head">
         <h1>{theme.title}</h1>
-        <div className="theme-sliders">
-          <Slider label="Mood" low="Lighter" high="Darker" value={dark} onChange={setDark} />
-          <Slider label="Effort" low="Easier" high="Demanding" value={hard} onChange={setHard} />
+        <div className="theme-leans">
+          {LEANS.filter((item) => item.dial !== "pace").map((item) => (
+            <LeanChoice
+              key={item.dial}
+              name={`theme-${item.dial}`}
+              lean={item}
+              usual={theme.usual?.[item.dial]}
+              value={item.dial === "dark" ? dark : hard}
+              onChange={item.dial === "dark" ? setDark : setHard}
+            />
+          ))}
         </div>
       </header>
       {theme.about && <p className="theme-about">{theme.about}</p>}
@@ -133,41 +163,5 @@ function Back() {
       <ChevronLeft size={16} strokeWidth={2.75} aria-hidden="true" />
       For you
     </Link>
-  );
-}
-
-function Slider({
-  label,
-  low,
-  high,
-  value,
-  onChange,
-}: {
-  label: string;
-  low: string;
-  high: string;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <label className="theme-slider">
-      <span className="sr-only">{label}</span>
-      <span className="theme-slider-end" aria-hidden="true">
-        {low}
-      </span>
-      <input
-        type="range"
-        min={-2}
-        max={2}
-        step={1}
-        value={value}
-        aria-label={`${label}: ${low} to ${high}`}
-        aria-valuetext={value === 0 ? "Either" : value < 0 ? low : high}
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-      <span className="theme-slider-end" aria-hidden="true">
-        {high}
-      </span>
-    </label>
   );
 }

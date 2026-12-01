@@ -1,6 +1,6 @@
 /* For you on Find: picks, shelves, Seen it → Liked it?, Not for me → why,
-   your taste in words, a shelf's theme page with its sliders, and thumbs on
-   a title. Use the isolated fixture server after check.cjs. */
+   Your taste (guided), a shelf's theme page with Mood and Effort, thumbs on
+   a title, Your list and saved titles in the guide. Use the isolated fixture server after check.cjs. */
 const { chromium } = require(
   process.env.SPARROW_PLAYWRIGHT ||
     require.resolve("playwright", { paths: [process.cwd() + "/frontend"] }),
@@ -93,17 +93,52 @@ const headers = { "X-Sparrow-Request": "1" };
   await gone(nextHref);
   assert.deepEqual(await verdictOf(nextHref), { verdict: "dismiss", reason: "dark" });
 
-  // Your taste: in your own words, kept.
+  // Your taste, guided: a modal with genres to see more of or keep out, a
+  // lean on mood against their usual, their own words; one Save keeps it.
+  await context.request.put(`${base}/api/v1/recommendations/taste`, {
+    headers, data: { more: [], out: [], lean: {} }, // from scratch on a reused state
+  });
+  await page.reload();
   await page.getByRole("button", { name: "Your taste" }).click();
-  const words = `More lighthouses, fewer storms (${Date.now() % 1000}).`; // fresh, so Save is live on a reused state
-  await page.getByLabel("In your words").fill(words);
-  await page.locator(".taste-panel").getByRole("button", { name: "Save" }).click();
-  await page.waitForFunction(() =>
-    document.querySelector(".taste-panel .btn[type=submit]")?.disabled === true);
+  const sheet = page.getByRole("dialog", { name: "Your taste" });
+  await sheet.waitFor();
+  const words = `More lighthouses, fewer storms (${Date.now() % 1000}).`;
+  const genres = sheet.getByRole("group", { name: "Genres" });
+  const keepOut = sheet.getByRole("group", { name: "Keep out" });
+  // A genre: tap once for more of it, again to keep it out, again for neither.
+  await genres.getByRole("button", { name: "Mystery", exact: true }).click();
+  await genres.getByRole("button", { name: "Western", exact: true }).click();
+  await genres.getByRole("button", { name: "Western: more of" }).click();
+  await genres.getByRole("button", { name: "Drama", exact: true }).click();
+  await genres.getByRole("button", { name: "Drama: more of" }).click();
+  await genres.getByRole("button", { name: "Drama: keep out" }).click();
+  await genres.getByRole("button", { name: "Drama", exact: true }).waitFor();
+  await keepOut.getByRole("button", { name: "Gore" }).click();
+  const mood = sheet.getByRole("radiogroup", { name: /Mood/ });
+  assert.equal(await mood.getByRole("radio", { name: "Usual" }).isChecked(), true, "Mood starts at usual");
+  await mood.getByRole("radio", { name: "Lighter" }).check();
+  await sheet.getByRole("textbox", { name: "In your words" }).fill(words);
   await page.screenshot({ path: `${out}/taste.png` });
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await sheet.waitFor({ state: "hidden" });
   const view = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
   assert.equal(view.note, words);
+  assert.deepEqual(view.stated, { more: ["Mystery"], out: ["Western", "gore"], lean: { dark: -1 } });
+  // Opened again, it shows what was kept.
   await page.getByRole("button", { name: "Your taste" }).click();
+  await sheet.waitFor();
+  await genres.getByRole("button", { name: "Mystery: more of" }).waitFor();
+  await genres.getByRole("button", { name: "Western: keep out" }).waitFor();
+  assert.equal(await sheet.getByRole("radiogroup", { name: /Mood/ }).getByRole("radio", { name: "Lighter" }).isChecked(), true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => {
+    const box = document.querySelector("dialog[open]").getBoundingClientRect();
+    return box.width >= innerWidth - 1 && box.height >= innerHeight - 1;
+  }, null, { timeout: 5000 }); // a screen of its own on a phone
+  await page.screenshot({ path: `${out}/taste-390.png` });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await sheet.waitFor({ state: "hidden" });
 
   // A shelf with a theme page: See all opens it, read not made, fast.
   await page.reload();
@@ -121,14 +156,21 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(themeKeys.length, new Set(themeKeys).size, "a title once on a theme page");
   assert.ok(themeKeys.length >= 6, `${themeKeys.length} titles on the theme page`); // a row of top picks at least
   await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
-  // Darker re-sorts the top picks in the browser.
+  // Mood starts at their usual; Darker re-picks the top row from the page.
   const before = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-  const slider = page.getByRole("slider", { name: /Mood/ });
-  await slider.focus();
-  await page.keyboard.press("End");
+  const themeMood = page.getByRole("radiogroup", { name: /Mood/ });
+  assert.equal(await themeMood.getByRole("radio", { name: "Usual" }).isChecked(), true);
+  await themeMood.getByRole("radio", { name: "Darker" }).check();
   const after = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-  assert.notDeepEqual(after, before, "the mood slider re-sorts the picks");
-  assert.deepEqual([...after].sort(), [...before].sort());
+  assert.notDeepEqual(after, before, "Darker changes the top picks");
+  const onPage = await page.$$eval(".theme-page .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
+  assert.equal(onPage.length, new Set(onPage).size, "still a title once on the page");
+  await themeMood.getByRole("radio", { name: "Usual" }).check();
+  assert.deepEqual(
+    await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href"))),
+    before,
+    "Usual puts it back",
+  );
   assert.equal(await wide(), false);
   const themeUrl = page.url();
   for (const [width, height] of [[1024, 768], [768, 1024], [390, 844]]) {
@@ -200,6 +242,17 @@ const headers = { "X-Sparrow-Request": "1" };
   }
   await page.setViewportSize({ width: 1440, height: 710 });
 
+  // Saved and loved titles are in the guide, flagged Saved, before they download.
+  await page.goto(base + "/?view=covers");
+  const savedCard = page.locator(".guide-main .cover-card[href='/title/movie/202']");
+  await savedCard.waitFor();
+  assert.match(await savedCard.innerText(), /saved/i);
+  assert.match(await page.locator(".guide-main").innerText(), /Salt and Iron/);
+  await page.locator("select[aria-label='Availability']").selectOption("saved");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".guide-main .cover-card")].every((card) => /Saved/.test(card.textContent)));
+  await page.screenshot({ path: `${out}/guide-saved.png` });
+
   // Before keys: no catalogue shows the steps to connect it; no model, a note.
   const setup = async (catalogue, model) => {
     await page.route("**/api/v1/recommendations", async (route) => {
@@ -229,7 +282,7 @@ const headers = { "X-Sparrow-Request": "1" };
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, theme: true, list: true, setup: true, opened_ms: opened }));
+  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, theme: true, list: true, guide: true, setup: true, opened_ms: opened }));
 })().catch((error) => {
   console.error(error);
   process.exit(1);
