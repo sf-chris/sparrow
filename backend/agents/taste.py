@@ -276,6 +276,8 @@ class Taste:
     limits: dict = field(default_factory=dict)  # dial -> {"max" or "min": value} from their reasons
     foreign_share: float = 0.0  # share of liked weight in titles not in English
     ratings: dict = field(default_factory=dict)  # typical rating of what they like, per kind (series rate higher)
+    never: list = field(default_factory=list)  # catalogue genres they keep out, said in Your taste
+    usual: dict = field(default_factory=dict)  # their own habits before anything they said: {"tone", "genres"}
 
     def rating_for(self, kind: str) -> float:
         return self.ratings.get(kind, self.rating)
@@ -384,6 +386,7 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
     # what they avoid counts only beyond how much they like it.
     avoided = {f: {v: round(a * certainty - liked_facets.get(f, {}).get(v, 0), 4) for v, a in values.items()
                    if a * certainty > liked_facets.get(f, {}).get(v, 0)} for f, values in avoided.items()}
+    tone = tone_taste(positive, profiles or {})
     return Taste(
         facets=liked_facets,
         avoid=avoided,
@@ -399,11 +402,120 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         strands=strands(positive, titles),
         watched_series=sorted({titles[k].collection_id for k, _ in positive if titles[k].collection_id}),
         confidence="low" if liked < 4 else "medium" if liked < 8 else "high",
-        tone=tone_taste(positive, profiles or {}),
+        tone=tone,
         foreign_share=round(foreign, 3),
         ratings=ratings,
         limits=limits_from(signals, profiles or {}, now),
+        usual={"tone": {d: tone[d]["mean"] for d in MOOD_DIALS if d in tone}, "moods": usual_moods(tone),
+               "genres": list(dict.fromkeys(GENRE_OF[g] for g, v in sorted(liked_facets.get("genres", {}).items(),
+                                                                          key=lambda kv: -kv[1])
+                                            if v >= 0.3 and g in GENRE_OF))[:6]},
     )
+
+
+# ─── What they said in Your taste ─────────────────────────────────────────
+
+# Genres as a person names them, for films and series alike (the catalogue
+# names some differently for series).
+GENRES = {
+    "Action": ("Action", "Action & Adventure"), "Animation": ("Animation",), "Comedy": ("Comedy",),
+    "Crime": ("Crime",), "Documentary": ("Documentary",), "Drama": ("Drama",),
+    "Family": ("Family", "Kids"), "Fantasy": ("Fantasy", "Sci-Fi & Fantasy"), "History": ("History",),
+    "Horror": ("Horror",), "Music": ("Music",), "Mystery": ("Mystery",), "Reality": ("Reality",),
+    "Romance": ("Romance",), "Sci-fi": ("Science Fiction", "Sci-Fi & Fantasy"), "Thriller": ("Thriller",),
+    "War": ("War", "War & Politics"), "Western": ("Western",),
+}
+GENRE_OF = {name: friendly for friendly, names in GENRES.items() for name in names}
+# Keep out, on the dials: graphic violence, frights, bleak endings.
+KEEP_OUT = {"gore": ("violence", "max", 3.0), "scary": ("scary", "max", 2.5), "bleak": ("ending", "min", 2.5)}
+# Moods in the words people choose by, each one way along a title dial.
+# Opposites share a dial (Dark, Light-hearted), so only one of them holds.
+MOODS = {
+    "Feel-good": ("comfort", 1), "Funny": ("funny", 1), "Light-hearted": ("dark", -1), "Dark": ("dark", 1),
+    "Gripping": ("tension", 1), "Mind-bending": ("twisty", 1), "Moving": ("emotion", 1),
+    "Romantic": ("romance", 1), "Scary": ("scary", 1), "Epic": ("spectacle", 1), "Fast-paced": ("pace", 1),
+    "Slow-burn": ("pace", -1), "Thought-provoking": ("challenge", 1), "Easy watch": ("challenge", -1),
+}
+MOOD_DIALS = tuple(dict.fromkeys(dial for dial, _ in MOODS.values()))
+
+
+def usual_moods(tone: dict, most: int = 3) -> list:
+    """The moods someone keeps to: a dial they're well along, one way."""
+    found = []
+    for mood, (dial, step) in MOODS.items():
+        d = tone.get(dial)
+        if d and d["spread"] <= 1.1 and (d["mean"] - 3) * step >= 0.6:
+            found.append((-(d["mean"] - 3) * step, mood))
+    return [mood for _, mood in sorted(found)[:most]]
+
+
+def chosen_moods(moods, out=()) -> list:
+    """Moods as chosen: known ones, one per dial (the first), Scary not
+    when frights are kept out."""
+    kept, dials = [], set()
+    for mood in dict.fromkeys(moods):
+        if mood not in MOODS or (mood == "Scary" and "scary" in out) or MOODS[mood][0] in dials:
+            continue
+        kept.append(mood)
+        dials.add(MOODS[mood][0])
+    return kept
+
+
+def apply_stated(taste: Taste, stated: Optional[dict]) -> Taste:
+    """What they said in Your taste, over what their watching shows: more of
+    some genres, some kept out (genres, or gore, frights and bleak endings as
+    limits on the dials), and moods to lean toward from their usual."""
+    if not stated:
+        return taste
+    genres = taste.facets.setdefault("genres", {})
+    for friendly in stated.get("more", []):
+        for name in GENRES.get(friendly, ()):
+            genres[name] = max(genres.get(name, 0.0), 0.9)
+            taste.avoid.get("genres", {}).pop(name, None)
+    never = set()
+    for key in stated.get("out", []):
+        if key in KEEP_OUT:
+            dial, side, value = KEEP_OUT[key]
+            limit = taste.limits.setdefault(dial, {})
+            limit[side] = min(limit.get(side, 9.0), value) if side == "max" else max(limit.get(side, 0.0), value)
+        for name in GENRES.get(key, ()):
+            # A shared series genre is kept out only when both its halves are.
+            if name == "Sci-Fi & Fantasy" and not {"Sci-fi", "Fantasy"} <= set(stated.get("out", [])):
+                continue
+            never.add(name)
+    for name in never:
+        genres.pop(name, None)
+    taste.facets["genres"] = dict(sorted(genres.items(), key=lambda kv: -kv[1]))  # searched best first
+    taste.never = sorted(never)
+    for mood in chosen_moods(stated.get("moods") or [], stated.get("out") or []):
+        dial, step = MOODS[mood]
+        d = dict(taste.tone.get(dial) or {"mean": 3.0, "spread": 1.0, "weight": 0.3})
+        d["mean"] = round(min(5.0, max(1.0, d["mean"] + step)), 2)
+        d["spread"] = min(d["spread"], 0.8)
+        d["weight"] = max(d["weight"], 1.0)
+        taste.tone[dial] = d
+    return taste
+
+
+def kept_out(t: Title, taste: Taste) -> bool:
+    """A genre they said to keep out."""
+    return bool(taste.never) and bool(set(t.genres) & set(taste.never))
+
+
+def stated_words(stated: Optional[dict]) -> str:
+    """What they said in Your taste, in a line for the Recommender."""
+    if not stated:
+        return ""
+    parts = []
+    if stated.get("more"):
+        parts.append("more " + ", ".join(stated["more"]))
+    if stated.get("out"):
+        words = {"gore": "gore", "scary": "anything scary", "bleak": "bleak endings"}
+        parts.append("keep out " + ", ".join(words.get(k, k) for k in stated["out"]))
+    moods = chosen_moods(stated.get("moods") or [], stated.get("out") or [])
+    if moods:
+        parts.append("in the mood for " + ", ".join(m.lower() for m in moods))
+    return "; ".join(parts)
 
 
 # ─── Tone: taste on the title dials ───────────────────────────────────────

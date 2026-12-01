@@ -265,6 +265,67 @@ async def fixture_profiles(system, prompt, schema):
 m.recommendations.cataloguer = lambda: P.Cataloguer(m.recommendations.profiles, fixture_profiles, "fixture",
                                                     allowance=1.0)
 m.meta_svc.tmdb_quick_suggest = suggest
+
+
+# The Taste guide without a model: its replies scripted from what the person
+# said, through its real tools (taste, find, ask, propose), so Your taste can
+# be talked through offline. No other agent calls a model here.
+import uuid  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+
+class _Use:
+    type = "tool_use"
+
+    def __init__(self, name, args):
+        self.name, self.input, self.id = name, args, uuid.uuid4().hex
+
+    def to_dict(self):
+        return {"type": self.type, "id": self.id, "name": self.name, "input": self.input}
+
+
+def _words(message):
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def _named(numbers):
+    return [{"title": PICKS[n][0], "kind": "series" if PICKS[n][1] == "tv" else "film"} for n in numbers]
+
+
+def _keys(numbers):
+    return [f"{PICKS[n][1]}:{n}" for n in numbers]
+
+
+async def fixture_guide(session, system, tools):
+    if session.agent.value != "taste":
+        raise RuntimeError("No model in the browser fixture.")
+    wakes = [i for i, m in enumerate(session.messages) if m["role"] == "user" and "[wake]" in _words(m)]
+    said = _words(session.messages[wakes[-1]])
+    called = [b["name"] for m in session.messages[wakes[-1] + 1:] if m["role"] == "assistant"
+              for b in m["content"] if b.get("type") == "tool_use"]
+
+    def use(name, args):
+        return SimpleNamespace(content=[_Use(name, args)], usage=None)
+
+    if len(wakes) == 1 and "taste" not in called:
+        return use("taste", {})
+    if "None of these" in said:
+        if "find" not in called:
+            return use("find", {"named": _named([205, 220, 214])})
+        return use("ask", {"message": "Lighter, then? Any of these?", "titles": _keys([205, 220, 214])})
+    if "picked these" in said:
+        return use("ask", {"message": "Films, series, or both?", "choices": ["Films", "Series", "Both"]})
+    if "They said: Films" in said or "They said: Series" in said or "They said: Both" in said:
+        return use("propose", {"message": "Here’s what I’d change. Leave out anything that’s not right.",
+                               "shelves": ["Island mysteries with a slow burn"], "more": ["Mystery"],
+                               "moods": ["Gripping"], "keep_out": ["gore"], "save": _keys([229, 217])})
+    if "find" not in called:
+        return use("find", {"named": _named([229, 217, 213, 234])})
+    return use("ask", {"message": "Which of these appeal? Each is a different side of it.",
+                       "titles": _keys([229, 217, 213, 234])})
 # Find searches the title index; the fixture's titles are the whole catalogue,
 # with their covers served locally and no live catalogue search.
 from backend.agents import title_index
@@ -289,6 +350,8 @@ async def lifespan(app):
     m.agent_service = AgentService(m.storage, str(STATE), m.broadcast)
     m.agent_service.toolbox.tmdb_get = tmdb
     m.agent_service.emit = AsyncMock()
+    m.agent_service.runtime._call_api = fixture_guide
+    m.recommendations.guide.ready = lambda: (True, "")
     m.subtitles.attach(m.agent_service)
     m.discovery.register()
     found_task = asyncio.create_task(m.found.loop())

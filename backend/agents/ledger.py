@@ -80,6 +80,7 @@ PHASES = {
     "discovery": "Discovery finding titles",
     "librarian": "the Librarian keeping followed titles current",
     "recommender": "the Recommender choosing a person's For you set",
+    "taste": "the Taste guide talking through someone's taste",
     "cataloguer": "the Cataloguer profiling titles (dials and tags) for For you",
 }
 FETCH_PHASES = ("fetch", "scout_pick", "escalated_search", "stall")

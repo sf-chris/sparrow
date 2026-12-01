@@ -287,6 +287,7 @@ const flags: Record<string, [string, string]> = {
   abandoned: ["Stopped", "problem"],
   failed: ["Failed", "problem"],
   attention: ["Stuck", "problem"],
+  saved: ["Saved", "saved"],
 };
 export function Flag({ value }: { value: string }) {
   if (!flags[value]) return null;
@@ -510,12 +511,15 @@ export function Dialog({
   footer,
   onClose,
   coupon = false,
+  full = false,
 }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
   coupon?: boolean;
+  /** A screen of its own on a phone, rather than a sheet from the bottom. */
+  full?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
@@ -559,7 +563,7 @@ export function Dialog({
   });
   return (
     <dialog
-      className={`sheet ${coupon ? "coupon-sheet" : ""}`}
+      className={`sheet ${coupon ? "coupon-sheet" : ""} ${full ? "full-sheet" : ""}`}
       ref={ref}
       aria-label={title}
       onCancel={onClose}

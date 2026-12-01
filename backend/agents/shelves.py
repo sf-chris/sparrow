@@ -124,11 +124,11 @@ def habits(taste: T.Taste, titles: dict[str, T.Title]) -> Habits:
 
 def acceptable(s: T.Scored, taste: T.Taste) -> bool:
     """The hard rules, on every row including the ones that reach furthest:
-    not a follow-up to a film series they've watched, inside the limits they
-    set (too dark, too slow, too violent), no children's titles for grown-ups
+    not a follow-up to a film series they've watched, nothing they keep out,
+    inside the limits they set (too dark, too slow, too violent), no children's titles for grown-ups
     or grown-up ones for a family, nothing in what they turned down."""
     t = s.title
-    if s.follows:
+    if s.follows or T.kept_out(t, taste):
         return False
     if T.over_limits(s.profile, taste) >= 1.0:
         return False

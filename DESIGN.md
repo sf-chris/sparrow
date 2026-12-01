@@ -138,7 +138,14 @@ dark, too violent, too scary, too silly), newer counting more, grouped into
 strands so one interest never fills the set, and read in moods: every title
 has a profile written once by the cheap model (thirteen dials such as how
 dark, fast, demanding and funny it is, with subject and vibe tags), so taste
-is also the dials someone keeps to. Their own words about their taste are
+is also the dials someone keeps to. Your taste is a conversation rather than
+a blank box: the Taste guide (an agent) answers "I want to get into Hong Kong
+films" with a few real titles to tap, one per strand, goes deeper into the
+ones picked, and proposes shelves and changes the person saves. By hand, it
+is genres to see more of or keep out, gore, frights and bleak endings kept
+out, and moods in the words people choose by (Feel-good, Funny, Gripping,
+Mind-bending…), not one dark-to-light line; code holds to these with or
+without the model. Their own words about their taste are
 followed over what their history suggests. What someone says beats what
 watching suggests: a thumbs-down outweighs having watched it all. Plumbing
 gathers and scores candidates and builds candidate shelves (more like a
@@ -175,7 +182,8 @@ authorise nothing: the title page is where a person asks for something.
 Your list keeps titles a person loves, has seen or wants to watch without
 downloading them (from a title page, pasted, or a Letterboxd or IMDb export),
 so someone can bring their history over before they have the disk space for
-it; it all shapes For you, and nothing downloads until they ask. Before the
+it; it all shapes For you, loved and saved titles are in their guide marked
+Saved, and nothing downloads until they ask. Before the
 catalogue is connected For you shows the steps; without the model it works in
 code and says how to add one.
 

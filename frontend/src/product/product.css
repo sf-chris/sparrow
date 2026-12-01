@@ -828,6 +828,10 @@ details > summary::-webkit-details-marker {
 .flag.coming {
   color: var(--blue);
 }
+.flag.saved {
+  border-style: dashed;
+  color: var(--ink-2);
+}
 .flag.done {
   background: var(--reverse);
   border-color: var(--reverse);
@@ -5527,46 +5531,8 @@ button.link:hover {
   color: var(--ink-2);
   font-size: var(--t-small);
 }
-.theme-sliders {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.4rem;
-}
-.theme-slider {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: var(--t-meta);
-  font-weight: 650;
-}
-.theme-slider-end {
-  min-width: 4.6rem;
-  color: var(--ink-2);
-}
-.theme-slider-end:first-of-type {
-  text-align: right;
-}
-.theme-slider input {
-  width: 7.5rem;
-  accent-color: var(--accent);
-}
 .theme-top .for-you-picks {
   padding-top: 1.4rem;
-}
-@media (max-width: 640px) {
-  .theme-sliders {
-    width: 100%;
-  }
-  .theme-slider {
-    flex: 1 1 100%;
-  }
-  .theme-slider input {
-    flex: 1;
-    width: auto;
-  }
-  .theme-slider-end {
-    min-width: 0;
-  }
 }
 
 /* For you before anything is connected, and the Z.ai note. */
@@ -5668,5 +5634,446 @@ button.link:hover {
 @media (max-width: 40rem) {
   .bring-list .taste-field {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A screen of its own on a phone (Your taste). */
+@media (max-width: 47.99rem) {
+  .sheet.full-sheet {
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .full-sheet .sheet-head {
+    padding-top: calc(0.3rem + env(safe-area-inset-top, 0px));
+  }
+  .full-sheet .sheet-body {
+    flex: 1;
+  }
+  .full-sheet .sheet-foot {
+    padding-bottom: calc(0.85rem + env(safe-area-inset-bottom, 0px));
+  }
+  .full-sheet .sheet-foot .btn {
+    flex: 1;
+  }
+}
+
+/* Your taste, guided: chips for genres, a choice per dial, your words. */
+.taste-sheet {
+  display: grid;
+  gap: 1.5rem;
+}
+.taste-sheet h3 {
+  margin: 0 0 0.55rem;
+  font-size: var(--t-small);
+  font-weight: 800;
+}
+.taste-hint {
+  margin: -0.3rem 0 0.6rem;
+  font-size: var(--t-meta);
+}
+.taste-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.taste-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 2.15rem;
+  padding: 0 0.8rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+  font-weight: 650;
+}
+.taste-chip svg {
+  flex: none;
+}
+.taste-chip:hover {
+  border-color: var(--ink);
+}
+.taste-chip[data-state="more"] {
+  border-color: var(--reverse);
+  background: var(--reverse);
+  color: var(--reverse-accent);
+}
+.taste-chip[data-state="out"] {
+  border-color: var(--ink);
+  background: var(--paper-sink);
+  color: var(--ink-2);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.taste-chip:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.taste-sheet textarea,
+.taste-add input {
+  width: 100%;
+  min-height: var(--control);
+  padding: 0.55rem 0.75rem;
+  border: 1.5px solid var(--rule);
+  border-radius: calc(var(--radius) * 0.75);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.taste-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+.taste-sheet .taste-shelves {
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* Your taste, talked through: Sparrow's lines on the left, yours on the
+   right, titles to tap, the changes to save, and words at the foot. */
+@media (min-width: 48rem) {
+  .sheet.full-sheet {
+    height: min(88vh, 46rem);
+  }
+  .full-sheet .sheet-body {
+    flex: 1;
+  }
+}
+.taste-tabs {
+  position: sticky;
+  top: -1.35rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin: -1.35rem -1.25rem 1.2rem;
+  padding: 0.85rem 1.25rem;
+  border-bottom: 1.5px solid var(--rule);
+  background: var(--paper);
+}
+.taste-tabs [role="tablist"] {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+.taste-tabs [role="tab"] {
+  min-height: 2.25rem;
+  padding: 0 0.95rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+  font-weight: 750;
+}
+.taste-tabs [role="tab"][aria-selected="true"] {
+  background: var(--reverse);
+  color: var(--reverse-accent);
+}
+.taste-restart {
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--t-meta);
+}
+.talk {
+  display: grid;
+  gap: 1.1rem;
+}
+.talk-turn {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+}
+.talk-turn.you {
+  justify-items: end;
+}
+.talk-says {
+  max-width: 34rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+.talk-turn.you .talk-says {
+  padding: 0.45rem 0.85rem;
+  border-radius: 1.1rem 1.1rem 0.3rem 1.1rem;
+  background: var(--reverse);
+  color: var(--on-reverse);
+  font-size: var(--t-small);
+}
+.talk-turn.failed .talk-says {
+  color: var(--ink-2);
+}
+.talk-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.talk-none {
+  border-style: dashed;
+  color: var(--ink-2);
+}
+.talk-titles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.4rem, 1fr));
+  gap: 0.8rem 0.7rem;
+  width: 100%;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.talk-title {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.talk-cover {
+  position: relative;
+  display: block;
+  border: 2px solid transparent;
+  border-radius: 5px;
+  transition: border-color 0.15s var(--ease), transform 0.15s var(--ease);
+}
+.talk-cover .cover {
+  display: block;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.talk-title:hover .talk-cover {
+  transform: translateY(-2px);
+}
+.talk-title[aria-pressed="true"] .talk-cover {
+  border-color: var(--ink);
+}
+.talk-titles:has([aria-pressed="true"]) .talk-title[aria-pressed="false"] .talk-cover {
+  opacity: 0.55;
+}
+.talk-title:focus-visible {
+  outline: none;
+}
+.talk-title:focus-visible .talk-cover {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.talk-check {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--reverse);
+  color: var(--reverse-accent);
+}
+.talk-name {
+  font-size: var(--t-meta);
+  font-weight: 750;
+  line-height: 1.2;
+}
+.talk-year {
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+}
+.talk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.talk-thumbs {
+  display: flex;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.talk-thumbs li {
+  width: 2.4rem;
+}
+.talk-thumbs .cover {
+  display: block;
+  aspect-ratio: 2 / 3;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.talk-proposal {
+  display: grid;
+  gap: 0.8rem;
+  width: 100%;
+  padding: 0.9rem 1rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper-lift);
+}
+.talk-proposal ul {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.talk-proposal label {
+  display: grid;
+  grid-template-columns: auto 7rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.3rem 0;
+}
+.talk-proposal input {
+  align-self: center;
+}
+.talk-kind {
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-weight: 700;
+}
+.talk-label {
+  font-weight: 650;
+}
+.talk-proposal .left-out .talk-label {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.talk-typing {
+  display: inline-flex;
+  gap: 0.3rem;
+  padding: 0.3rem 0;
+}
+.talk-typing span[aria-hidden] {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--ink-2);
+  animation: talk-dot 1.2s var(--ease) infinite;
+}
+.talk-typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.talk-typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes talk-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-typing span[aria-hidden] {
+    animation: none;
+    opacity: 0.6;
+  }
+  .talk-cover {
+    transition: none;
+  }
+}
+.talk-error {
+  color: var(--red, var(--ink));
+  font-size: var(--t-small);
+  font-weight: 650;
+}
+.talk-off {
+  font-size: var(--t-small);
+}
+.talk-composer {
+  display: flex;
+  flex: 1;
+  gap: 0.5rem;
+}
+.talk-composer input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control);
+  padding: 0 0.9rem;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--pill);
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+.talk-send {
+  flex: none;
+  width: var(--control);
+  padding: 0;
+  border-radius: 50%;
+}
+.full-sheet .sheet-foot .talk-send {
+  flex: none;
+}
+
+/* A theme page's moods: Any, then the ones its titles differ on. */
+.theme-moods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.9rem;
+}
+.mood-usual {
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-left: 0.1rem;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+@media (max-width: 47.99rem) {
+  .taste-tabs {
+    padding-block: 0.7rem;
+  }
+  .taste-tabs [role="tab"] {
+    padding: 0 0.7rem;
+    font-size: var(--t-meta);
+    white-space: nowrap;
+  }
+  .taste-restart {
+    white-space: nowrap;
+  }
+  .talk-titles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .talk-proposal label {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .talk-proposal .talk-kind {
+    grid-column: 2;
+  }
+  .talk-proposal .talk-label {
+    grid-column: 2;
+    margin-top: -0.55rem;
+  }
+  .theme-moods {
+    flex-wrap: nowrap;
+    margin-inline: calc(var(--gutter) * -1);
+    padding-inline: var(--gutter);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .theme-moods .taste-chip {
+    flex: none;
   }
 }
