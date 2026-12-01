@@ -15,6 +15,7 @@ import { api, post } from "./api";
 import { Tick } from "./Brand";
 import { KEYS } from "./Keys";
 import { Bar, Cover, Dialog } from "./ui";
+import { TalkComposer, TalkView, useGuide } from "./TasteTalk";
 
 export type Pick = {
   key: string;
@@ -27,7 +28,7 @@ export type Pick = {
   in_library: boolean;
   score?: number;
   feel?: string;
-  dials?: { dark: number; challenge: number; pace: number };
+  dials?: Record<string, number>;
 };
 type Shelf = {
   id: string;
@@ -42,8 +43,7 @@ type Kinds = "both" | "movie" | "tv";
 export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "want" | "clear";
 export type Reason = "" | "slow" | "dark" | "violent" | "scary" | "silly";
 type Settings = { cadence: Cadence; kinds: Kinds; together: string[] };
-export type Lean = "dark" | "pace" | "challenge";
-type Stated = { more?: string[]; out?: string[]; lean?: Partial<Record<Lean, number>> };
+type Stated = { more?: string[]; out?: string[]; moods?: string[] };
 type Typed = { id: string; text: string; name: string; ready: boolean };
 type Person = { id: string; name: string; together: boolean; mutual: boolean };
 type Picks = {
@@ -55,7 +55,7 @@ type Picks = {
   tone: string[];
   note: string;
   stated?: Stated;
-  usual?: { tone?: Partial<Record<Lean, number>>; genres?: string[] };
+  usual?: { moods?: string[]; genres?: string[] };
   genres?: string[];
   prompts: Typed[];
   settings: Settings;
@@ -476,68 +476,25 @@ function forNow(context: Picks["context"]) {
   return null;
 }
 
-/** Mood, pace and effort: lighter or darker than what you usually watch. */
-export const LEANS: {
-  dial: Lean;
-  label: string;
-  low: string;
-  high: string;
-  words: string[];
-}[] = [
-  { dial: "dark", label: "Mood", low: "Lighter", high: "Darker",
-    words: ["light", "fairly light", "in between", "fairly dark", "dark"] },
-  { dial: "pace", label: "Pace", low: "Slower", high: "Faster",
-    words: ["slow", "fairly slow", "in between", "fairly fast", "fast"] },
-  { dial: "challenge", label: "Effort", low: "Easier", high: "Demanding",
-    words: ["easy", "fairly easy", "in between", "fairly demanding", "demanding"] },
+/** Moods in the words people choose by, each one way along a title's dial.
+ *  Opposites share a dial (Dark, Light-hearted): choosing one drops the other. */
+export const MOODS: [string, string, number][] = [
+  ["Feel-good", "comfort", 1],
+  ["Funny", "funny", 1],
+  ["Light-hearted", "dark", -1],
+  ["Dark", "dark", 1],
+  ["Gripping", "tension", 1],
+  ["Mind-bending", "twisty", 1],
+  ["Moving", "emotion", 1],
+  ["Romantic", "romance", 1],
+  ["Scary", "scary", 1],
+  ["Epic", "spectacle", 1],
+  ["Fast-paced", "pace", 1],
+  ["Slow-burn", "pace", -1],
+  ["Thought-provoking", "challenge", 1],
+  ["Easy watch", "challenge", -1],
 ];
-const usualWord = (mean: number | undefined, words: string[]) =>
-  mean === undefined
-    ? ""
-    : words[mean < 2 ? 0 : mean < 2.6 ? 1 : mean < 3.4 ? 2 : mean < 4 ? 3 : 4];
-
-/** One dial: lighter, usual or darker. Usual is what you watch; the line
- *  under the name says what that is. */
-export function LeanChoice({
-  lean,
-  usual,
-  value,
-  onChange,
-  name,
-}: {
-  lean: (typeof LEANS)[number];
-  usual?: number;
-  value: number;
-  onChange: (value: number) => void;
-  name: string;
-}) {
-  const word = usualWord(usual, lean.words);
-  return (
-    <div className="lean" role="radiogroup" aria-labelledby={`${name}-label`}>
-      <span className="lean-label" id={`${name}-label`}>
-        {lean.label}
-        {word && <span className="lean-usual"> · you: {word}</span>}
-      </span>
-      <div className="segmented">
-        {([
-          [-1, lean.low],
-          [0, "Usual"],
-          [1, lean.high],
-        ] as [number, string][]).map(([step, text]) => (
-          <label key={step}>
-            <input
-              type="radio"
-              name={name}
-              checked={value === step}
-              onChange={() => onChange(step)}
-            />
-            <span>{text}</span>
-          </label>
-        ))}
-      </div>
-    </div>
-  );
-}
+const dialOf = (mood: string) => MOODS.find(([name]) => name === mood)?.[1];
 
 const KEEP_OUT: [string, string][] = [
   ["gore", "Gore"],
@@ -545,10 +502,10 @@ const KEEP_OUT: [string, string][] = [
   ["bleak", "Bleak endings"],
 ];
 
-/** Your taste, guided: genres to see more of or keep out, mood, pace and
- *  effort against what you usually watch, then your own words, shelves of
- *  your own and rows for watching with someone. One Save; a modal on a
- *  computer, a screen of its own on a phone. */
+/** Your taste: talked through with Sparrow (titles to choose from, then
+ *  changes to save), or set by hand (genres more of or kept out, moods,
+ *  your own words, shelves of your own, rows for watching with someone).
+ *  A modal on a computer, a screen of its own on a phone. */
 function TasteSheet({
   data,
   act,
@@ -563,8 +520,22 @@ function TasteSheet({
   const stated = data.stated || {};
   const [more, setMore] = useState<string[]>(stated.more || []);
   const [out, setOut] = useState<string[]>(stated.out || []);
-  const [lean, setLean] = useState<Partial<Record<Lean, number>>>(stated.lean || {});
+  const [moods, setMoods] = useState<string[]>(stated.moods || []);
   const [note, setNote] = useState(data.note || "");
+  const [mode, setMode] = useState<"talk" | "set">("talk");
+  const composer = useRef<HTMLInputElement>(null);
+  // What the conversation saves shows in the page, and here.
+  const talk = useGuide<Picks>((picks) => {
+    act(Promise.resolve(picks));
+    setMore(picks.stated?.more || []);
+    setOut(picks.stated?.out || []);
+    setMoods(picks.stated?.moods || []);
+    setNote(picks.note || "");
+  });
+  const guide = talk.guide;
+  useEffect(() => {
+    if (guide && !guide.ready && !guide.turns.length) setMode("set");
+  }, [guide?.ready]);
   const [shelf, setShelf] = useState("");
   const [adding, setAdding] = useState<string[]>([]);
   const [removing, setRemoving] = useState<string[]>([]);
@@ -576,6 +547,7 @@ function TasteSheet({
       .catch(() => setPeople([]));
   }, []);
   const usual = data.usual?.genres || [];
+  const usualMoods = data.usual?.moods || [];
   const genres = [...usual, ...(data.genres || []).filter((g) => !usual.includes(g))];
   const kept = data.prompts.filter((p) => !removing.includes(p.id));
   const room = 5 - kept.length - adding.length;
@@ -591,7 +563,7 @@ function TasteSheet({
         note,
         more,
         out,
-        lean,
+        moods,
         add: [...adding, ...(shelf.trim().length >= 3 && room > 0 ? [shelf.trim()] : [])],
         remove: removing,
       }),
@@ -607,17 +579,53 @@ function TasteSheet({
       full
       onClose={onClose}
       footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="button" className="btn primary" onClick={save}>
-            Save
-          </button>
-        </>
+        mode === "talk" ? (
+          <TalkComposer talk={talk} input={composer} onClose={onClose} />
+        ) : (
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn primary" onClick={save}>
+              Save
+            </button>
+          </>
+        )
       }
     >
-      <div className="taste-sheet">
+      <div className="taste-tabs">
+        <div role="tablist" aria-label="Your taste">
+          {(
+            [
+              ["talk", "Talk it through"],
+              ["set", "Set it yourself"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              id={`taste-tab-${value}`}
+              aria-selected={mode === value}
+              aria-controls={`taste-panel-${value}`}
+              onClick={() => setMode(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {mode === "talk" && guide && guide.turns.length > 0 && guide.state !== "running" && (
+          <button type="button" className="link taste-restart" onClick={talk.restart}>
+            Start over
+          </button>
+        )}
+      </div>
+      {mode === "talk" ? (
+        <div role="tabpanel" id="taste-panel-talk" aria-labelledby="taste-tab-talk">
+          <TalkView talk={talk} composer={composer} />
+        </div>
+      ) : (
+      <div className="taste-sheet" role="tabpanel" id="taste-panel-set" aria-labelledby="taste-tab-set">
         <div role="group" aria-labelledby="taste-genres">
           <h3 id="taste-genres">Genres</h3>
           <p className="muted taste-hint">
@@ -672,23 +680,31 @@ function TasteSheet({
           </div>
         </div>
         <div role="group" aria-labelledby="taste-mood">
-          <h3 id="taste-mood">Mood, pace and effort</h3>
-          <div className="taste-leans">
-            {LEANS.map((item) => (
-              <LeanChoice
-                key={item.dial}
-                name={`taste-${item.dial}`}
-                lean={item}
-                usual={data.usual?.tone?.[item.dial]}
-                value={lean[item.dial] || 0}
-                onChange={(step) => {
-                  const next = { ...lean };
-                  if (step) next[item.dial] = step;
-                  else delete next[item.dial];
-                  setLean(next);
-                }}
-              />
-            ))}
+          <h3 id="taste-mood">Moods</h3>
+          <p className="muted taste-hint">
+            {usualMoods.length > 0 && <>You usually watch {usualMoods.join(", ").toLowerCase()}. </>}
+            Tap for more of it.
+          </p>
+          <div className="taste-chips">
+            {MOODS.filter(([mood]) => mood !== "Scary" || !out.includes("scary")).map(([mood, dial]) => {
+              const on = moods.includes(mood);
+              return (
+                <button
+                  type="button"
+                  key={mood}
+                  className="taste-chip"
+                  data-state={on ? "more" : undefined}
+                  aria-pressed={on}
+                  onClick={() =>
+                    // One mood per dial: Light-hearted replaces Dark.
+                    setMoods(on ? moods.filter((m) => m !== mood) : [...moods.filter((m) => dialOf(m) !== dial), mood])
+                  }
+                >
+                  {on && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                  {mood}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div role="group" aria-labelledby="taste-words">
@@ -784,6 +800,7 @@ function TasteSheet({
           </div>
         )}
       </div>
+      )}
     </Dialog>
   );
 }

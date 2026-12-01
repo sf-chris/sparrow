@@ -406,7 +406,7 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         foreign_share=round(foreign, 3),
         ratings=ratings,
         limits=limits_from(signals, profiles or {}, now),
-        usual={"tone": {d: tone[d]["mean"] for d in LEANS if d in tone},
+        usual={"tone": {d: tone[d]["mean"] for d in MOOD_DIALS if d in tone}, "moods": usual_moods(tone),
                "genres": list(dict.fromkeys(GENRE_OF[g] for g, v in sorted(liked_facets.get("genres", {}).items(),
                                                                           key=lambda kv: -kv[1])
                                             if v >= 0.3 and g in GENRE_OF))[:6]},
@@ -428,13 +428,43 @@ GENRES = {
 GENRE_OF = {name: friendly for friendly, names in GENRES.items() for name in names}
 # Keep out, on the dials: graphic violence, frights, bleak endings.
 KEEP_OUT = {"gore": ("violence", "max", 3.0), "scary": ("scary", "max", 2.5), "bleak": ("ending", "min", 2.5)}
-LEANS = ("dark", "pace", "challenge")  # Mood, Pace, Effort: lighter or darker than usual, and so on
+# Moods in the words people choose by, each one way along a title dial.
+# Opposites share a dial (Dark, Light-hearted), so only one of them holds.
+MOODS = {
+    "Feel-good": ("comfort", 1), "Funny": ("funny", 1), "Light-hearted": ("dark", -1), "Dark": ("dark", 1),
+    "Gripping": ("tension", 1), "Mind-bending": ("twisty", 1), "Moving": ("emotion", 1),
+    "Romantic": ("romance", 1), "Scary": ("scary", 1), "Epic": ("spectacle", 1), "Fast-paced": ("pace", 1),
+    "Slow-burn": ("pace", -1), "Thought-provoking": ("challenge", 1), "Easy watch": ("challenge", -1),
+}
+MOOD_DIALS = tuple(dict.fromkeys(dial for dial, _ in MOODS.values()))
+
+
+def usual_moods(tone: dict, most: int = 3) -> list:
+    """The moods someone keeps to: a dial they're well along, one way."""
+    found = []
+    for mood, (dial, step) in MOODS.items():
+        d = tone.get(dial)
+        if d and d["spread"] <= 1.1 and (d["mean"] - 3) * step >= 0.6:
+            found.append((-(d["mean"] - 3) * step, mood))
+    return [mood for _, mood in sorted(found)[:most]]
+
+
+def chosen_moods(moods, out=()) -> list:
+    """Moods as chosen: known ones, one per dial (the first), Scary not
+    when frights are kept out."""
+    kept, dials = [], set()
+    for mood in dict.fromkeys(moods):
+        if mood not in MOODS or (mood == "Scary" and "scary" in out) or MOODS[mood][0] in dials:
+            continue
+        kept.append(mood)
+        dials.add(MOODS[mood][0])
+    return kept
 
 
 def apply_stated(taste: Taste, stated: Optional[dict]) -> Taste:
     """What they said in Your taste, over what their watching shows: more of
     some genres, some kept out (genres, or gore, frights and bleak endings as
-    limits on the dials), and a lean on mood, pace or effort from their usual."""
+    limits on the dials), and moods to lean toward from their usual."""
     if not stated:
         return taste
     genres = taste.facets.setdefault("genres", {})
@@ -457,9 +487,8 @@ def apply_stated(taste: Taste, stated: Optional[dict]) -> Taste:
         genres.pop(name, None)
     taste.facets["genres"] = dict(sorted(genres.items(), key=lambda kv: -kv[1]))  # searched best first
     taste.never = sorted(never)
-    for dial, step in (stated.get("lean") or {}).items():
-        if dial not in LEANS or step not in (-1, 1):
-            continue
+    for mood in chosen_moods(stated.get("moods") or [], stated.get("out") or []):
+        dial, step = MOODS[mood]
         d = dict(taste.tone.get(dial) or {"mean": 3.0, "spread": 1.0, "weight": 0.3})
         d["mean"] = round(min(5.0, max(1.0, d["mean"] + step)), 2)
         d["spread"] = min(d["spread"], 0.8)
@@ -483,10 +512,9 @@ def stated_words(stated: Optional[dict]) -> str:
     if stated.get("out"):
         words = {"gore": "gore", "scary": "anything scary", "bleak": "bleak endings"}
         parts.append("keep out " + ", ".join(words.get(k, k) for k in stated["out"]))
-    names = {"dark": ("lighter", "darker"), "pace": ("slower", "faster"), "challenge": ("easier", "more demanding")}
-    for dial, step in (stated.get("lean") or {}).items():
-        if dial in names and step in (-1, 1):
-            parts.append(names[dial][step > 0] + " than usual")
+    moods = chosen_moods(stated.get("moods") or [], stated.get("out") or [])
+    if moods:
+        parts.append("in the mood for " + ", ".join(m.lower() for m in moods))
     return "; ".join(parts)
 
 

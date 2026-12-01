@@ -115,6 +115,15 @@ ROLES: dict[str, Role] = {
         effort="low", max_steps=12, max_tokens=5000, max_dollars=0.50, cache=True,
         prompt=("backend.agents.recommendations:Recommendations.SYSTEM",),
         tools=("backend.agents.recommendations:Recommendations.tools",)),
+    "taste": Role(
+        "taste", "smart", "Taste guide: talks through someone's taste, shows titles to choose from and proposes "
+        "changes they save; no acquisition authority",
+        # The smart model at low effort, like the Recommender: knowing which
+        # titles stand for a strand (Hong Kong action, Wong Kar-wai) is the
+        # job. A reply is a few calls (taste, find, ask): about 1-2¢. The
+        # allowance is per person per day (its budget scope carries the date).
+        effort="low", max_steps=6, max_tokens=1500, max_dollars=0.25, cache=True,
+        prompt=("backend.agents.taste_guide:SYSTEM",), tools=("backend.agents.taste_guide:TasteGuide.tools",)),
     "cataloguer": Role(
         "cataloguer", "cheap", "Cataloguer: scores each title once on thirteen dials with vibe, subject and setting "
         "tags, twenty titles per structured call; profiles are shared by the household",

@@ -138,10 +138,14 @@ dark, too violent, too scary, too silly), newer counting more, grouped into
 strands so one interest never fills the set, and read in moods: every title
 has a profile written once by the cheap model (thirteen dials such as how
 dark, fast, demanding and funny it is, with subject and vibe tags), so taste
-is also the dials someone keeps to. Your taste is guided rather than a blank
-box: genres to see more of or keep out, gore, frights and bleak endings kept
-out, and mood, pace and effort leaned from what they usually watch; code holds
-to these with or without the model. Their own words about their taste are
+is also the dials someone keeps to. Your taste is a conversation rather than
+a blank box: the Taste guide (an agent) answers "I want to get into Hong Kong
+films" with a few real titles to tap, one per strand, goes deeper into the
+ones picked, and proposes shelves and changes the person saves. By hand, it
+is genres to see more of or keep out, gore, frights and bleak endings kept
+out, and moods in the words people choose by (Feel-good, Funny, Gripping,
+Mind-bending…), not one dark-to-light line; code holds to these with or
+without the model. Their own words about their taste are
 followed over what their history suggests. What someone says beats what
 watching suggests: a thumbs-down outweighs having watched it all. Plumbing
 gathers and scores candidates and builds candidate shelves (more like a

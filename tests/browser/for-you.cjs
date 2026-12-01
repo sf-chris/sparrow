@@ -1,5 +1,5 @@
 /* For you on Find: picks, shelves, Seen it → Liked it?, Not for me → why,
-   Your taste (guided), a shelf's theme page with Mood and Effort, thumbs on
+   Your taste (set by hand, and talked through), a shelf's theme page with its moods, thumbs on
    a title, Your list and saved titles in the guide. Use the isolated fixture server after check.cjs. */
 const { chromium } = require(
   process.env.SPARROW_PLAYWRIGHT ||
@@ -93,18 +93,23 @@ const headers = { "X-Sparrow-Request": "1" };
   await gone(nextHref);
   assert.deepEqual(await verdictOf(nextHref), { verdict: "dismiss", reason: "dark" });
 
-  // Your taste, guided: a modal with genres to see more of or keep out, a
-  // lean on mood against their usual, their own words; one Save keeps it.
+  // Your taste, set by hand: genres to see more of or keep out, moods in
+  // plain words, their own words; one Save keeps it.
   await context.request.put(`${base}/api/v1/recommendations/taste`, {
-    headers, data: { more: [], out: [], lean: {} }, // from scratch on a reused state
+    headers, data: { more: [], out: [], moods: [] }, // from scratch on a reused state
   });
+  await context.request.delete(`${base}/api/v1/recommendations/guide`, { headers });
   await page.reload();
   await page.getByRole("button", { name: "Your taste" }).click();
   const sheet = page.getByRole("dialog", { name: "Your taste" });
   await sheet.waitFor();
+  // It opens on talking it through.
+  assert.equal(await sheet.getByRole("tab", { name: "Talk it through" }).getAttribute("aria-selected"), "true");
+  await sheet.getByRole("tab", { name: "Set it yourself" }).click();
   const words = `More lighthouses, fewer storms (${Date.now() % 1000}).`;
   const genres = sheet.getByRole("group", { name: "Genres" });
   const keepOut = sheet.getByRole("group", { name: "Keep out" });
+  const moods = sheet.getByRole("group", { name: "Moods" });
   // A genre: tap once for more of it, again to keep it out, again for neither.
   await genres.getByRole("button", { name: "Mystery", exact: true }).click();
   await genres.getByRole("button", { name: "Western", exact: true }).click();
@@ -114,27 +119,66 @@ const headers = { "X-Sparrow-Request": "1" };
   await genres.getByRole("button", { name: "Drama: keep out" }).click();
   await genres.getByRole("button", { name: "Drama", exact: true }).waitFor();
   await keepOut.getByRole("button", { name: "Gore" }).click();
-  const mood = sheet.getByRole("radiogroup", { name: /Mood/ });
-  assert.equal(await mood.getByRole("radio", { name: "Usual" }).isChecked(), true, "Mood starts at usual");
-  await mood.getByRole("radio", { name: "Lighter" }).check();
+  // Moods: one per dial, so Light-hearted replaces Dark.
+  await moods.getByRole("button", { name: "Dark", exact: true }).click();
+  await moods.getByRole("button", { name: "Light-hearted" }).click();
+  assert.equal(await moods.getByRole("button", { name: "Dark", exact: true }).getAttribute("aria-pressed"), "false");
   await sheet.getByRole("textbox", { name: "In your words" }).fill(words);
   await page.screenshot({ path: `${out}/taste.png` });
   await sheet.getByRole("button", { name: "Save" }).click();
   await sheet.waitFor({ state: "hidden" });
-  const view = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
+  let view = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
   assert.equal(view.note, words);
-  assert.deepEqual(view.stated, { more: ["Mystery"], out: ["Western", "gore"], lean: { dark: -1 } });
+  assert.deepEqual(view.stated, { more: ["Mystery"], out: ["Western", "gore"], moods: ["Light-hearted"] });
   // Opened again, it shows what was kept.
   await page.getByRole("button", { name: "Your taste" }).click();
-  await sheet.waitFor();
+  await sheet.getByRole("tab", { name: "Set it yourself" }).click();
   await genres.getByRole("button", { name: "Mystery: more of" }).waitFor();
   await genres.getByRole("button", { name: "Western: keep out" }).waitFor();
-  assert.equal(await sheet.getByRole("radiogroup", { name: /Mood/ }).getByRole("radio", { name: "Lighter" }).isChecked(), true);
+  assert.equal(await moods.getByRole("button", { name: "Light-hearted" }).getAttribute("aria-pressed"), "true");
+
+  // Talked through: titles to tap, a choice, then the changes to save.
+  await sheet.getByRole("tab", { name: "Talk it through" }).click();
+  const talk = sheet.getByRole("log", { name: "Talking it through" });
+  await talk.getByText("What are you after lately?").waitFor();
+  await page.screenshot({ path: `${out}/talk-start.png` });
+  await sheet.getByRole("textbox", { name: "Tell Sparrow" }).fill("I want to get into island mysteries");
+  await sheet.getByRole("button", { name: "Send" }).click();
+  await talk.getByText("I want to get into island mysteries").waitFor();
+  const fog = talk.getByRole("button", { name: /Fogbound/ });
+  await fog.waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${out}/talk-titles.png` });
+  await fog.click();
+  await talk.getByRole("button", { name: /Saltmarsh/ }).click();
+  assert.equal(await fog.getAttribute("aria-pressed"), "true");
+  await page.screenshot({ path: `${out}/talk-picked.png` });
+  await talk.getByRole("button", { name: "These 2" }).click();
+  await talk.getByRole("button", { name: "Films", exact: true }).click({ timeout: 15000 });
+  const proposal = talk.locator(".talk-proposal");
+  await proposal.waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${out}/talk-proposal.png` });
+  // What they already have isn't proposed again (Mystery, gore); leave one out.
+  assert.equal(await proposal.getByRole("checkbox").count(), 4);
+  await proposal.getByRole("checkbox", { name: /To your list\s*Saltmarsh/ }).uncheck();
+  await proposal.getByRole("button", { name: "Save" }).click();
+  await talk.getByText("Saved. Your next picks will follow.").waitFor();
+  view = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
+  assert.deepEqual(view.stated.moods, ["Light-hearted", "Gripping"]);
+  assert.ok(view.prompts.some((p) => p.text === "Island mysteries with a slow burn"), "the shelf it proposed");
+  const saved = await (await context.request.get(`${base}/api/v1/recommendations/list`, { headers })).json();
+  assert.ok(JSON.stringify(saved).includes("Fogbound"), "titles picked go to their list");
+  assert.ok(!JSON.stringify(saved).includes("Saltmarsh"), "one left out stays off it");
+  // The settings show what the conversation saved.
+  await sheet.getByRole("tab", { name: "Set it yourself" }).click();
+  assert.equal(await moods.getByRole("button", { name: "Gripping" }).getAttribute("aria-pressed"), "true");
+  await sheet.getByRole("tab", { name: "Talk it through" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => {
     const box = document.querySelector("dialog[open]").getBoundingClientRect();
     return box.width >= innerWidth - 1 && box.height >= innerHeight - 1;
   }, null, { timeout: 5000 }); // a screen of its own on a phone
+  await page.screenshot({ path: `${out}/talk-390.png` });
+  await sheet.getByRole("tab", { name: "Set it yourself" }).click();
   await page.screenshot({ path: `${out}/taste-390.png` });
   await page.setViewportSize({ width: 1440, height: 900 });
   await sheet.getByRole("button", { name: "Cancel" }).click();
@@ -156,20 +200,29 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(themeKeys.length, new Set(themeKeys).size, "a title once on a theme page");
   assert.ok(themeKeys.length >= 6, `${themeKeys.length} titles on the theme page`); // a row of top picks at least
   await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
-  // Mood starts at their usual; Darker re-picks the top row from the page.
+  // Moods the page's titles differ on; one re-picks the top row from the page.
   const before = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-  const themeMood = page.getByRole("radiogroup", { name: /Mood/ });
-  assert.equal(await themeMood.getByRole("radio", { name: "Usual" }).isChecked(), true);
-  await themeMood.getByRole("radio", { name: "Darker" }).check();
-  const after = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-  assert.notDeepEqual(after, before, "Darker changes the top picks");
-  const onPage = await page.$$eval(".theme-page .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-  assert.equal(onPage.length, new Set(onPage).size, "still a title once on the page");
-  await themeMood.getByRole("radio", { name: "Usual" }).check();
+  const themeMoods = page.getByRole("radiogroup", { name: "In the mood for" });
+  assert.equal(await themeMoods.getByRole("radio", { name: "Any" }).getAttribute("aria-checked"), "true");
+  const offered = (await themeMoods.getByRole("radio").allTextContents()).map((t) => t.trim());
+  const moodRadio = (name) => themeMoods.getByRole("radio", { name: new RegExp(`^${name}(,|$)`) });
+  assert.ok(offered.length >= 2 && offered.length <= 6, `moods offered: ${offered}`);
+  let changed = false;
+  for (const name of offered.slice(1)) {
+    await moodRadio(name).click();
+    const after = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
+    changed ||= JSON.stringify(after) !== JSON.stringify(before);
+    const onPage = await page.$$eval(".theme-page .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
+    assert.equal(onPage.length, new Set(onPage).size, "still a title once on the page");
+  }
+  assert.ok(changed, "a mood changes the top picks");
+  await moodRadio(offered[1]).click();
+  await page.screenshot({ path: `${out}/theme-mood.png` });
+  await themeMoods.getByRole("radio", { name: "Any" }).click();
   assert.deepEqual(
     await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href"))),
     before,
-    "Usual puts it back",
+    "Any puts it back",
   );
   assert.equal(await wide(), false);
   const themeUrl = page.url();
@@ -282,7 +335,7 @@ const headers = { "X-Sparrow-Request": "1" };
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, theme: true, list: true, guide: true, setup: true, opened_ms: opened }));
+  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, talk: true, theme: true, list: true, guide: true, setup: true, opened_ms: opened }));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

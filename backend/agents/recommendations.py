@@ -708,12 +708,12 @@ class ListImport(BaseModel):
 
 class Note(BaseModel):
     """Your taste: their own words, and what they chose (more of some
-    genres, some kept out, a lean on mood, pace or effort)."""
+    genres, some kept out, moods to lean toward)."""
     model_config = ConfigDict(extra="forbid")
     note: Optional[str] = None
     more: Optional[list[str]] = Field(default=None, max_length=len(T.GENRES))
     out: Optional[list[str]] = Field(default=None, max_length=len(T.GENRES) + len(T.KEEP_OUT))
-    lean: Optional[dict[str, int]] = None
+    moods: Optional[list[str]] = Field(default=None, max_length=len(T.MOODS))
     add: list[str] = Field(default_factory=list, max_length=PROMPTS)  # shelves of their own, in a few words
     remove: list[str] = Field(default_factory=list, max_length=PROMPTS)  # shelves to take away, by id
 
@@ -1399,8 +1399,8 @@ class Recommendations:
         card = self.card(s, T.reason(s, work["titles"]), work["library"])
         card["score"] = round(s.score, 3)
         if s.profile is not None:
-            # What the page's sliders sort by, in the browser.
-            card["dials"] = {n: s.profile.dials[n] for n in ("dark", "challenge", "pace")}
+            # What the page's moods sort by, in the browser.
+            card["dials"] = {n: s.profile.dials[n] for n in T.MOOD_DIALS}
             if s.profile.feel:
                 card["feel"] = s.profile.feel
         return card
@@ -2351,7 +2351,8 @@ class Recommendations:
         return float(policy.get("for_you_dollars", MONTHLY))
 
     def month_spend(self, now: Optional[float] = None) -> float:
-        """For you's model spend this calendar month: the Recommender and the Cataloguer."""
+        """For you's model spend this calendar month: the Recommender, the
+        Cataloguer and the Taste guide."""
         service = self.get_service()
         if not service:
             return 0.0
@@ -2361,7 +2362,7 @@ class Recommendations:
         try:
             with ledger._db(service.store) as db:
                 row = db.execute("SELECT COALESCE(SUM(cost), 0) FROM ledger_calls WHERE ts>=? "
-                                 "AND agent IN ('recommender', 'cataloguer')", (start.timestamp(),)).fetchone()
+                                 "AND agent IN ('recommender', 'cataloguer', 'taste')", (start.timestamp(),)).fetchone()
         except sqlite3.Error:
             return 0.0
         return float(row[0] or 0)
@@ -2485,13 +2486,13 @@ class Recommendations:
         self.save(user_id, data)
         return True
 
-    def set_stated(self, user_id: str, more: list, out: list, lean: dict) -> bool:
+    def set_stated(self, user_id: str, more: list, out: list, moods: list) -> bool:
         """What they chose in Your taste; True when it changed. A genre is
-        more of or kept out, not both (kept out wins)."""
+        more of or kept out, not both (kept out wins); one mood per dial."""
         out = [k for k in dict.fromkeys(out) if k in T.GENRES or k in T.KEEP_OUT]
         more = [g for g in dict.fromkeys(more) if g in T.GENRES and g not in out]
-        lean = {d: v for d, v in lean.items() if d in T.LEANS and v in (-1, 1)}
-        stated = {k: v for k, v in (("more", more), ("out", out), ("lean", lean)) if v}
+        moods = T.chosen_moods(moods, out)
+        stated = {k: v for k, v in (("more", more), ("out", out), ("moods", moods)) if v}
         data = self.row(user_id)
         if data.get("stated", {}) == stated:
             return False
@@ -2658,6 +2659,7 @@ class Recommendations:
             "stated": data.get("stated", {}),
             "usual": data.get("usual", {}),
             "genres": list(T.GENRES),
+            "moods": list(T.MOODS),
             "prompts": [{"id": p["id"], "text": p["text"], "name": p.get("name", ""),
                          "ready": any(r["id"] == f"prompt:{p['id']}" for r in shelves)} for p in data.get("prompts", [])],
             "facts": data.get("facts", {}),
@@ -2676,6 +2678,9 @@ class Recommendations:
         }
 
 
+from .taste_guide import Answer, Keep, TasteGuide  # noqa: E402  (it reads this module's helpers)
+
+
 def install_recommendations(app, accounts, storage, get_service, catalog: Optional[Catalog] = None):
     recs = Recommendations(accounts, storage, get_service, catalog)
     router = APIRouter(prefix="/api/v1/recommendations")
@@ -2692,6 +2697,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         recs.launch(user_id, why)
 
     recs.soon = soon
+    guide = recs.guide = TasteGuide(recs)
 
     @router.get("")
     async def current(request: Request):
@@ -2729,14 +2735,31 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
             recs.add_prompt(user["id"], text)
         changed = bool(body.add)
         changed = (body.note is not None and recs.set_note(user["id"], body.note)) or changed
-        if body.more is not None or body.out is not None or body.lean is not None:
+        if body.more is not None or body.out is not None or body.moods is not None:
             before = recs.row(user["id"]).get("stated", {})
             changed = recs.set_stated(user["id"], before.get("more", []) if body.more is None else body.more,
                                       before.get("out", []) if body.out is None else body.out,
-                                      before.get("lean", {}) if body.lean is None else body.lean) or changed
+                                      before.get("moods", []) if body.moods is None else body.moods) or changed
         if changed:
             recs.soon(user["id"], "their taste")
         return recs.view(user)
+
+    # Your taste, talked through: one conversation per person (taste_guide.py).
+    @router.get("/guide")
+    async def guide_view(request: Request):
+        return guide.view(request.state.user["id"])
+
+    @router.post("/guide")
+    async def guide_reply(body: Answer, request: Request):
+        return await guide.reply(request.state.user, body)
+
+    @router.post("/guide/save")
+    async def guide_save(body: Keep, request: Request):
+        return guide.keep(request.state.user, body.keep)
+
+    @router.delete("/guide")
+    async def guide_restart(request: Request):
+        return guide.restart(request.state.user["id"])
 
     @router.post("/prompts")
     async def add_prompt(body: Prompt, request: Request):
@@ -2777,8 +2800,8 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         page = recs.theme(request.state.user["id"], theme_id)
         if not page:
             raise HTTPException(404, "This page isn't ready. It's made with each new set.")
-        # Where the page's Mood and Effort start: their usual.
-        return {**page, "usual": recs.row(request.state.user["id"]).get("usual", {}).get("tone", {})}
+        # The moods they usually keep to, marked among the page's moods.
+        return {**page, "usual": recs.row(request.state.user["id"]).get("usual", {}).get("moods", [])}
 
     @router.post("/events")
     async def events(body: RowEvents, request: Request):

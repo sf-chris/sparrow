@@ -1,9 +1,13 @@
 """For you, fifth part: Your taste, guided. Genres to see more of or keep
-out, gore, frights and bleak endings kept out, and a lean on mood, pace or
-effort from what someone usually watches; applied in code, so they hold
-without the model too."""
+out, gore, frights and bleak endings kept out, and moods in the words people
+choose by; applied in code, so they hold without the model too. And Your
+taste talked through with the Taste guide: titles to choose from, then
+changes to save."""
 
+import asyncio
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from backend.agents import taste as T
 import tests.test_recommendations as R
@@ -46,20 +50,26 @@ class StatedTests(unittest.TestCase):
         self.assertEqual(t.limits["ending"], {"min": 2.5})
         self.assertEqual(t.never, [])
 
-    def test_a_lean_moves_from_their_usual(self):
-        t = T.apply_stated(taste(), {"lean": {"dark": -1, "pace": 1, "challenge": 5}})
-        self.assertEqual(t.tone["dark"]["mean"], 2.8)
+    def test_a_mood_leans_from_their_usual(self):
+        t = T.apply_stated(taste(), {"moods": ["Light-hearted", "Fast-paced", "Dark", "Nonsense"]})
+        self.assertEqual(t.tone["dark"]["mean"], 2.8)  # lighter than their usual; Dark pulls against it
         self.assertLessEqual(t.tone["dark"]["spread"], 0.8)  # held to it
         self.assertGreaterEqual(t.tone["dark"]["weight"], 1.0)
         self.assertEqual(t.tone["pace"]["mean"], 4.0)  # no habit shown yet: from the middle
-        self.assertNotIn("challenge", t.tone)  # only one step either way
         self.assertEqual(t.usual["tone"]["dark"], 3.8)  # their usual is still theirs
-        top = T.apply_stated(taste(tone={"dark": {"mean": 4.6, "spread": 0.5, "weight": 1.2}}), {"lean": {"dark": 1}})
+        top = T.apply_stated(taste(tone={"dark": {"mean": 4.6, "spread": 0.5, "weight": 1.2}}), {"moods": ["Dark"]})
         self.assertEqual(top.tone["dark"]["mean"], 5.0)
+        # Frights kept out win over Scary.
+        self.assertEqual(T.chosen_moods(["Scary", "Funny"], ["scary"]), ["Funny"])
+
+    def test_the_moods_they_keep_to(self):
+        tone = {"dark": {"mean": 4.2, "spread": 0.6, "weight": 1}, "funny": {"mean": 1.6, "spread": 0.5, "weight": 1},
+                "pace": {"mean": 3.3, "spread": 0.4, "weight": 1}, "tension": {"mean": 4.5, "spread": 1.6, "weight": 1}}
+        self.assertEqual(T.usual_moods(tone), ["Dark"])  # serious isn't a mood to choose; they range on tension
 
     def test_in_a_line_for_the_recommender(self):
-        self.assertEqual(T.stated_words({"more": ["Comedy"], "out": ["gore", "Western"], "lean": {"dark": -1}}),
-                         "more Comedy; keep out gore, Western; lighter than usual")
+        self.assertEqual(T.stated_words({"more": ["Comedy"], "out": ["gore", "Western"], "moods": ["Light-hearted"]}),
+                         "more Comedy; keep out gore, Western; in the mood for light-hearted")
         self.assertEqual(T.stated_words({}), "")
 
 
@@ -72,10 +82,11 @@ class YourTasteTests(unittest.IsolatedAsyncioTestCase):
         launched = []
         self.recs.soon = lambda user_id, why: launched.append(why)
         body = {"note": "Fewer cop shows.", "more": ["Comedy", "Nonsense", "Western"],
-                "out": ["Western", "gore", "gore"], "lean": {"dark": -1, "pace": 2, "mood": 1}}
+                "out": ["Western", "gore", "gore"], "moods": ["Light-hearted", "Dark", "Calm"]}
         view = (await self.client.put("/api/v1/recommendations/taste", json=body)).json()
         # Unknown names and steps are dropped; kept out wins over more of.
-        self.assertEqual(view["stated"], {"more": ["Comedy"], "out": ["Western", "gore"], "lean": {"dark": -1}})
+        self.assertEqual(view["stated"], {"more": ["Comedy"], "out": ["Western", "gore"], "moods": ["Light-hearted"]})
+        self.assertIn("Feel-good", view["moods"])
         self.assertEqual(view["note"], "Fewer cop shows.")
         self.assertIn("Sci-fi", view["genres"])
         self.assertEqual(launched, ["their taste"])
@@ -84,7 +95,7 @@ class YourTasteTests(unittest.IsolatedAsyncioTestCase):
         # Words alone leave the choices; choices alone leave the words.
         view = (await self.client.put("/api/v1/recommendations/taste", json={"note": "More heists."})).json()
         self.assertEqual(view["stated"]["more"], ["Comedy"])
-        view = (await self.client.put("/api/v1/recommendations/taste", json={"lean": {}})).json()
+        view = (await self.client.put("/api/v1/recommendations/taste", json={"moods": []})).json()
         self.assertEqual(view["note"], "More heists.")
         self.assertEqual(view["stated"], {"more": ["Comedy"], "out": ["Western", "gore"]})
 
@@ -117,10 +128,112 @@ class YourTasteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(westerns & {c["key"] for c in cards})
         pools = self.recs.row(self.owner["id"]).get("rotating", {})
         self.assertFalse(westerns & {c["key"] for pool in pools.values() for c in pool})
-        # Their usual is kept beside it: where Mood and Effort start.
+        # Their usual is kept beside it.
         usual = self.recs.row(self.owner["id"])["usual"]
         self.assertIn("Crime", usual["genres"])
         self.assertEqual(view["usual"], usual)
+
+
+class Text:
+    type = "text"
+
+    def __init__(self, text):
+        self.text = text
+
+    def to_dict(self):
+        return {"type": "text", "text": self.text}
+
+
+class GuideTests(unittest.IsolatedAsyncioTestCase):
+    """Your taste, talked through: the agent's replies are scripted."""
+    asyncSetUp = R.RecommendationTests.asyncSetUp
+    watch = R.RecommendationTests.watch
+
+    async def asyncTearDown(self):
+        await asyncio.gather(*list(self.recs.guide.tasks), return_exceptions=True)
+        await R.RecommendationTests.asyncTearDown(self)
+
+    def script(self, *steps):
+        self.service.runtime._call_api = AsyncMock(side_effect=[*steps, AssertionError("unscripted model call")])
+
+    async def say(self, **body):
+        answer = await self.client.post("/api/v1/recommendations/guide", json=body)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json()["state"], "running")
+        await asyncio.gather(*list(self.recs.guide.tasks))
+        return (await self.client.get("/api/v1/recommendations/guide")).json()
+
+    async def test_titles_to_choose_from_then_the_changes_kept_are_saved(self):
+        launched = []
+        self.recs.soon = lambda user_id, why: launched.append(why)
+        await self.watch("movie", 1)
+        self.script(R.response("taste", {}),
+                    R.response("find", {"named": [{"title": "Pier Nine", "kind": "film"},
+                                                  {"title": "Blue Line", "year": 2011, "kind": "film"},
+                                                  {"title": "Harbour Heist", "kind": "film"},
+                                                  {"title": "Not A Real Film", "kind": "film"}]}),
+                    R.response("ask", {"message": "Which of these appeal?",
+                                       "titles": ["movie:9", "movie:10", "movie:1"]}))
+        guide = await self.say(text="I want to get into Hong Kong films")
+        you, asked = guide["turns"]
+        self.assertEqual(you, {"who": "you", "text": "I want to get into Hong Kong films"})
+        self.assertEqual(asked["text"], "Which of these appeal?")
+        self.assertEqual([c["title"] for c in asked["titles"]], ["Pier Nine", "Blue Line", "Harbour Heist"])
+        self.assertTrue(all(c["poster_url"] for c in asked["titles"]))
+        self.assertEqual(guide["state"], "waiting")
+        # What the agent read: what they did with a title it found.
+        found = self.service.store.get_session(self.recs.guide.row(self.owner["id"])["session_id"]).messages
+        self.assertIn("they_did", str(found))
+        self.assertFalse(launched)  # nothing changes from talking
+
+        self.script(R.response("propose", {
+            "message": "Here’s what I’d change.", "shelves": ["Hong Kong action, 80s and 90s"],
+            "moods": ["Gripping"], "keep_out": ["gore"], "more": ["Action"], "save": ["movie:9"]}))
+        guide = await self.say(picked=["movie:9", "movie:404"])
+        self.assertEqual([c["title"] for c in guide["turns"][2]["titles"]], ["Pier Nine"])  # only what was shown
+        items = guide["turns"][-1]["proposal"]["items"]
+        self.assertEqual([i["id"] for i in items],
+                         ["shelf:0", "more:Action", "out:gore", "mood:Gripping", "save:movie:9"])
+        self.assertEqual(items[2]["label"], "Gore")
+
+        # Gore left out.
+        saved = (await self.client.post("/api/v1/recommendations/guide/save",
+                                        json={"keep": ["shelf:0", "more:Action", "mood:Gripping", "save:movie:9"]})).json()
+        self.assertEqual(saved["picks"]["stated"], {"more": ["Action"], "moods": ["Gripping"]})
+        self.assertEqual([p["text"] for p in saved["picks"]["prompts"]], ["Hong Kong action, 80s and 90s"])
+        self.assertEqual(self.recs.verdict(self.owner["id"], "movie", 9)["verdict"], "want")
+        self.assertEqual(saved["guide"]["turns"][-1]["text"], "Saved. Your next picks will follow.")
+        self.assertEqual(launched, ["their taste"])
+        again = await self.client.post("/api/v1/recommendations/guide/save", json={"keep": ["shelf:0"]})
+        self.assertEqual(again.status_code, 409)
+
+    async def test_it_shows_only_what_it_found_and_says_plain_words_as_they_are(self):
+        self.script(R.response("taste", {}),
+                    R.response("ask", {"message": "Which?", "titles": ["movie:9", "movie:10"]}),
+                    R.response("ask", {"message": "Films or series?", "choices": ["Films", "Series", "Either"]}))
+        guide = await self.say(text="Something new")
+        self.assertEqual(guide["turns"][-1]["choices"], ["Films", "Series", "Either"])
+        messages = str(self.service.store.get_session(self.recs.guide.row(self.owner["id"])["session_id"]).messages)
+        self.assertIn("Show only titles find returned", messages)
+        self.script(SimpleNamespace(content=[Text("Tell me more about what you liked.")]))
+        guide = await self.say(text="Films")
+        self.assertEqual(guide["turns"][-1], {"who": "sparrow", "text": "Tell me more about what you liked."})
+        self.assertEqual(guide["state"], "waiting")
+        # Start over: a new conversation.
+        session_id = self.recs.guide.row(self.owner["id"])["session_id"]
+        fresh = (await self.client.delete("/api/v1/recommendations/guide")).json()
+        self.assertEqual(fresh["turns"], [])
+        self.assertEqual(self.service.store.get_session(session_id).status.value, "closed")
+
+    async def test_without_a_model_it_is_set_by_hand(self):
+        config = self.storage.get_config()
+        config.glm_api_key = ""
+        await self.storage.save_config(config)
+        guide = (await self.client.get("/api/v1/recommendations/guide")).json()
+        self.assertFalse(guide["ready"])
+        self.assertIn("Z.ai", guide["why"])
+        answer = await self.client.post("/api/v1/recommendations/guide", json={"text": "More comedy"})
+        self.assertEqual(answer.status_code, 503)
 
 
 if __name__ == "__main__":

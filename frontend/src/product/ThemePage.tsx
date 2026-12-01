@@ -3,17 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { api, post, type Item } from "./api";
 import { useResource } from "./ui";
-import {
-  LEANS,
-  LeanChoice,
-  PickCard,
-  Row,
-  track,
-  type Lean,
-  type Pick,
-  type Reason,
-  type Verdict,
-} from "./ForYou";
+import { MOODS, PickCard, Row, track, type Pick, type Reason, type Verdict } from "./ForYou";
 
 type Theme = {
   id: string;
@@ -22,21 +12,42 @@ type Theme = {
   title: string;
   about: string;
   rows: { id: string; title: string; titles: Pick[] }[];
-  usual?: Partial<Record<Lean, number>>;
+  usual?: string[];
 };
+
+/** The moods this page's titles really differ on: enough of them on that
+ *  side of the dial to fill the top row, and not nearly all (then it would
+ *  change nothing). The five that split the page most evenly, in order. */
+function moodsOf(theme: Theme) {
+  const titles = [...new Map(theme.rows.flatMap((row) => row.titles).map((p) => [p.key, p])).values()].filter(
+    (pick) => pick.dials,
+  );
+  const fill = Math.min(6, theme.rows[0]?.titles.length || 6);
+  const split = MOODS.map(([mood, dial, step]) => {
+    const rated = titles.filter((pick) => pick.dials?.[dial] !== undefined);
+    const side = rated.filter((pick) => (step > 0 ? pick.dials![dial] >= 3.5 : pick.dials![dial] <= 2.5)).length;
+    return { mood, side, share: rated.length ? side / rated.length : 0 };
+  }).filter(({ side, share }) => side >= fill && share <= 0.8);
+  const chosen = new Set(
+    split
+      .sort((a, b) => Math.abs(a.share - 0.5) - Math.abs(b.share - 0.5))
+      .slice(0, 5)
+      .map(({ mood }) => mood),
+  );
+  return MOODS.filter(([mood]) => chosen.has(mood));
+}
 
 /** A theme page: everything behind one of For you's rows. Your top picks
  *  for the theme, then the theme in rows (by subject, kind, mood, acclaim,
  *  era, length, language, maker). Made with each new set, so it opens at
- *  once. Mood and Effort start at what you usually watch; leaning either
- *  way re-picks the top row from the whole page and re-sorts the rest, here
- *  in the browser. */
+ *  once. A mood (Funny, Gripping, Feel-good: the ones this page's titles
+ *  differ on) re-picks the top row from the whole page and re-sorts the
+ *  rest, here in the browser. */
 export default function ThemePage() {
   const { themeId = "" } = useParams();
   const [theme, setTheme] = useState<Theme>();
   const [error, setError] = useState("");
-  const [dark, setDark] = useState(0);
-  const [hard, setHard] = useState(0);
+  const [mood, setMood] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const owned = useResource(() => api<Item[]>("/catalogue"));
   const inGuide = useMemo(
@@ -54,22 +65,17 @@ export default function ThemePage() {
     );
   }, [themeId]);
 
-  // Lighter or darker, easier or more demanding than usual: each title's
-  // score moves by how far its own dial sits from your usual, the way asked.
-  // Leaning re-picks the top row from everything on the page, so it shows.
+  const moods = useMemo(() => (theme ? moodsOf(theme) : []), [theme]);
+  // A mood moves each title's score by how far along that dial it sits, and
+  // re-picks the top row from everything on the page, so it shows.
   const sorted = useMemo(() => {
     if (!theme) return [];
-    const usual = theme.usual || {};
-    const leaning = dark !== 0 || hard !== 0;
+    const [, dial, step] = MOODS.find(([name]) => name === mood) || ["", "", 0];
     const lean = (pick: Pick) =>
-      (pick.score ?? 0) +
-      (pick.dials
-        ? 0.12 * dark * (pick.dials.dark - (usual.dark ?? 3)) +
-          0.12 * hard * (pick.dials.challenge - (usual.challenge ?? 3))
-        : 0);
+      (pick.score ?? 0) + (dial && pick.dials?.[dial] !== undefined ? 0.3 * step * (pick.dials[dial] - 3) : 0);
     const order = (titles: Pick[]) =>
       titles.filter((pick) => !hidden.has(pick.key)).sort((a, b) => lean(b) - lean(a));
-    if (!leaning || !theme.rows.length)
+    if (!dial || !theme.rows.length)
       return theme.rows.map((row) => ({ ...row, titles: order(row.titles) }));
     const [first, ...rest] = theme.rows;
     const top = order(theme.rows.flatMap((row) => row.titles)).slice(0, first.titles.length);
@@ -78,7 +84,7 @@ export default function ThemePage() {
       { ...first, titles: top },
       ...rest.map((row) => ({ ...row, titles: order(row.titles.filter((pick) => !taken.has(pick.key))) })),
     ];
-  }, [theme, dark, hard, hidden]);
+  }, [theme, mood, hidden]);
 
   function say(pick: Pick, verdict: Verdict, reason: Reason) {
     setHidden((was) => new Set(was).add(pick.key));
@@ -105,19 +111,28 @@ export default function ThemePage() {
       <Back />
       <header className="theme-head">
         <h1>{theme.title}</h1>
-        <div className="theme-leans">
-          {LEANS.filter((item) => item.dial !== "pace").map((item) => (
-            <LeanChoice
-              key={item.dial}
-              name={`theme-${item.dial}`}
-              lean={item}
-              usual={theme.usual?.[item.dial]}
-              value={item.dial === "dark" ? dark : hard}
-              onChange={item.dial === "dark" ? setDark : setHard}
-            />
+      </header>
+      {moods.length > 0 && (
+        <div className="theme-moods" role="radiogroup" aria-label="In the mood for">
+          {[["", "Any"] as const, ...moods.map(([name]) => [name, name] as const)].map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={mood === value}
+              aria-label={value && theme.usual?.includes(value) ? `${label}, what you usually watch` : undefined}
+              className="taste-chip"
+              data-state={mood === value ? "more" : undefined}
+              onClick={() => setMood(value)}
+            >
+              {label}
+              {value && theme.usual?.includes(value) && (
+                <span className="mood-usual" title="What you usually watch" aria-hidden="true" />
+              )}
+            </button>
           ))}
         </div>
-      </header>
+      )}
       {theme.about && <p className="theme-about">{theme.about}</p>}
       {top && (
         <section className="theme-top" aria-labelledby="theme-top">

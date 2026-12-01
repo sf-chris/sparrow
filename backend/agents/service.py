@@ -454,6 +454,10 @@ class AgentService:
                 # Its shortlist lived in memory; the schedule makes a new set.
                 self._close_unresumable(s, "Sparrow restarted before this set was chosen.")
                 continue
+            if s.agent == AgentKind.TASTE:
+                # A reply in a conversation: the person asks again.
+                self._close_unresumable(s, "Sparrow restarted before this reply.")
+                continue
             if s.agent == AgentKind.LIBRARIAN:
                 row = self.curation.row(s.download_id)
                 if row and row["data"].get("session_id") == s.id:
@@ -996,8 +1000,8 @@ class AgentService:
                 for event in self.store.unrouted_events():
                     await self.emit(event)
                 for s in self.store.due_sessions():
-                    if s.agent == AgentKind.RECOMMENDER:
-                        self._close_unresumable(s, "This set's run ended.")
+                    if s.agent in (AgentKind.RECOMMENDER, AgentKind.TASTE):
+                        self._close_unresumable(s, "This run ended.")
                         continue
                     if s.agent == AgentKind.LIBRARIAN:
                         await self.curation.check(s.download_id)

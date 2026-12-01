@@ -55,6 +55,7 @@ class AgentKind(str, Enum):
     LIBRARIAN = "librarian"
     DISCOVERY = "discovery"
     RECOMMENDER = "recommender"
+    TASTE = "taste"  # the Taste guide: Your taste, talked through
     SUBTITLE = "subtitle"
 
 
