@@ -67,8 +67,9 @@ Everything new lives in `backend/agents/`:
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
 - `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,
   `list_import.py` — For you on Find, per person. Your list (`/your-list`) keeps
-  titles without downloading: Loved (thumbs up), Seen and To watch (Save to your
-  list on a title page), or a list brought over (pasted lines, a Letterboxd or
+  titles without downloading: Loved (thumbs up), Seen and To watch (the bookmark
+  on a title page, a For you or theme-page cover, or a search result; a saved
+  pick stays where it is), or a list brought over (pasted lines, a Letterboxd or
   IMDb export, matched in the catalogue in the background: an IMDb id exactly,
   else title and year); each is a mark on their taste and nothing downloads
   until they request it. Without a TMDB key For you shows the steps to connect

@@ -4,7 +4,8 @@ import { Search } from "lucide-react";
 import { api, type Item } from "./api";
 import { Tick } from "./Brand";
 import { Bar, Cover, ErrorNote, useResource } from "./ui";
-import ForYou from "./ForYou";
+import ForYou, { SaveButton } from "./ForYou";
+import { useSaved } from "./saved";
 
 type Card = {
   tmdb_id: number;
@@ -32,6 +33,7 @@ export default function Discover() {
   const [searched, setSearched] = useState("");
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const { isSaved, toggle } = useSaved();
   const owned = useResource(() => api<Item[]>("/catalogue"));
   const inGuide = useMemo(
     () =>
@@ -203,6 +205,14 @@ export default function Discover() {
                     </span>
                   </span>
                 </Link>
+                {!inGuide.has(`${card.media_type}:${card.tmdb_id}`) && (
+                  <SaveButton
+                    className="entry-save"
+                    title={card.title}
+                    saved={isSaved(card)}
+                    onToggle={() => toggle(card)}
+                  />
+                )}
               </li>
             ))}
           </ul>

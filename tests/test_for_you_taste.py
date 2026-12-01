@@ -144,6 +144,29 @@ class Text:
         return {"type": "text", "text": self.text}
 
 
+class SaveTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = R.RecommendationTests.asyncSetUp
+    asyncTearDown = R.RecommendationTests.asyncTearDown
+    watch = R.RecommendationTests.watch
+
+    async def test_a_pick_saved_stays_on_the_page_and_on_their_list(self):
+        self.recs.soon = lambda *a: None
+        for n in (1, 2, 3):
+            await self.watch("movie", n)
+        await self.recs.generate(self.owner["id"], use_agent=False)
+        pick = (await self.client.get("/api/v1/recommendations")).json()["titles"][0]
+        title = {"media_type": pick["media_type"], "tmdb_id": pick["tmdb_id"]}
+        await self.client.post("/api/v1/recommendations/feedback", json={**title, "verdict": "want"})
+        view = (await self.client.get("/api/v1/recommendations")).json()
+        self.assertIn(pick["key"], [p["key"] for p in view["titles"]])  # unlike Seen it or Not for me
+        listed = (await self.client.get("/api/v1/recommendations/list")).json()["titles"]
+        self.assertIn({"key": pick["key"], "verdict": "want"}, [{"key": t["key"], "verdict": t["verdict"]} for t in listed])
+        # Tapped again: off the list.
+        await self.client.post("/api/v1/recommendations/feedback", json={**title, "verdict": "clear"})
+        listed = (await self.client.get("/api/v1/recommendations/list")).json()["titles"]
+        self.assertNotIn(pick["key"], [t["key"] for t in listed])
+
+
 class GuideTests(unittest.IsolatedAsyncioTestCase):
     """Your taste, talked through: the agent's replies are scripted."""
     asyncSetUp = R.RecommendationTests.asyncSetUp

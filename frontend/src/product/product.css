@@ -2055,6 +2055,37 @@ a.tonight-art:hover .still img {
 .results li + li {
   border-top: 1px solid var(--rule);
 }
+.results li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.results .entry {
+  flex: 1;
+  min-width: 0;
+}
+/* Save to your list, at the end of a search result. */
+.entry-save {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-right: 0.2rem;
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+}
+.entry-save:hover,
+.entry-save:focus-visible {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.entry-save[aria-pressed="true"] {
+  background: var(--reverse);
+  color: var(--reverse-accent);
+}
 .results {
   border-bottom: 2px solid var(--ink);
   padding: 0.25rem 0;
@@ -2166,6 +2197,22 @@ a.tonight-art:hover .still img {
 .pick-action:focus-visible {
   background: var(--accent);
   color: var(--on-accent);
+}
+/* Saved: the bookmark stays in the corner, filled; the rest on hover. */
+.pick-action.save-action[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.pick.saved .pick-actions {
+  opacity: 1;
+}
+.pick.saved:not(:hover, :focus-within) .pick-action:not(.save-action) {
+  display: none;
+}
+@media (pointer: coarse) {
+  .pick.saved .pick-action:not(.save-action) {
+    display: grid;
+  }
 }
 /* Seen it asks: liked it? Over the top of the cover until answered. */
 .pick-ask {

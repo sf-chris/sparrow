@@ -306,6 +306,47 @@ const headers = { "X-Sparrow-Request": "1" };
     [...document.querySelectorAll(".guide-main .cover-card")].every((card) => /Saved/.test(card.textContent)));
   await page.screenshot({ path: `${out}/guide-saved.png` });
 
+  // Save from anywhere: a For you cover and a search result, a bookmark
+  // each; saved stays put. Titles in the collection have none.
+  await page.goto(base + "/discover");
+  const firstPick = page.locator(".for-you-picks .pick").first();
+  await firstPick.waitFor({ timeout: 30000 });
+  const pickHref = await firstPick.locator("a.cover-card").getAttribute("href");
+  await firstPick.hover();
+  const pickSave = firstPick.getByRole("button", { name: /^Save .* to your list$/ });
+  assert.equal(await pickSave.getAttribute("aria-pressed"), "false");
+  await pickSave.click();
+  assert.equal(await pickSave.getAttribute("aria-pressed"), "true");
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: `${out}/save-pick.png` });
+  const listed = async () => (await (await context.request.get(`${base}/api/v1/recommendations/list`, { headers })).json())
+    .titles.filter((t) => t.verdict === "want").map((t) => `/title/${t.media_type}/${t.tmdb_id}`);
+  for (let i = 0; i < 20 && !(await listed()).includes(pickHref); i++) await page.waitForTimeout(150);
+  assert.ok((await listed()).includes(pickHref), "the pick is on their list");
+  await page.reload();
+  const again = page.locator(`.for-you-picks .pick:has(a.cover-card[href='${pickHref}'])`);
+  await again.waitFor({ timeout: 30000 }); // still on the page
+  assert.equal(await again.getByRole("button", { name: /^Save .* to your list$/ }).getAttribute("aria-pressed"), "true");
+  const finder = page.getByRole("searchbox", { name: "Find a film or series" });
+  await finder.fill("Dust");
+  const dust = page.locator(".results li", { hasText: "Dust and Lanterns" });
+  await dust.waitFor();
+  await dust.getByRole("button", { name: "Save Dust and Lanterns to your list" }).click();
+  assert.equal(await dust.getByRole("button", { name: /Save/ }).getAttribute("aria-pressed"), "true");
+  await page.screenshot({ path: `${out}/save-search.png` });
+  for (let i = 0; i < 20 && !(await listed()).includes("/title/movie/242"); i++) await page.waitForTimeout(150);
+  assert.ok((await listed()).includes("/title/movie/242"), "the search result is on their list");
+  await finder.fill("Harbour");
+  const owned = page.locator(".results li", { hasText: "Harbour Lights" });
+  await owned.waitFor();
+  assert.equal(await owned.getByRole("button", { name: /Save/ }).count(), 0, "in the collection: nothing to save");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await finder.fill("Dust");
+  await dust.waitFor();
+  assert.equal(await wide(), false, "search with save: no sideways page scroll at 390");
+  await page.screenshot({ path: `${out}/save-search-390.png` });
+  await page.setViewportSize({ width: 1440, height: 710 });
+
   // Before keys: no catalogue shows the steps to connect it; no model, a note.
   const setup = async (catalogue, model) => {
     await page.route("**/api/v1/recommendations", async (route) => {
@@ -335,7 +376,7 @@ const headers = { "X-Sparrow-Request": "1" };
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, talk: true, theme: true, list: true, guide: true, setup: true, opened_ms: opened }));
+  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, talk: true, theme: true, save: true, list: true, guide: true, setup: true, opened_ms: opened }));
 })().catch((error) => {
   console.error(error);
   process.exit(1);
