@@ -16,6 +16,7 @@ import { Tick } from "./Brand";
 import { KEYS } from "./Keys";
 import { Bar, Cover, Dialog } from "./ui";
 import { TalkComposer, TalkView, useGuide } from "./TasteTalk";
+import { useSaved } from "./saved";
 
 export type Pick = {
   key: string;
@@ -990,8 +991,9 @@ export function Row({
   );
 }
 
-/** One recommended title. Seen it asks whether they liked it; Not for me
- *  and a thumbs-down ask why, then take it away. */
+/** One recommended title. Save keeps it on your list (nothing downloads);
+ *  Seen it asks whether they liked it; Not for me and a thumbs-down ask why,
+ *  then take it away. */
 export function PickCard({
   pick,
   owned,
@@ -1007,10 +1009,12 @@ export function PickCard({
 }) {
   const location = useLocation();
   const [asking, setAsking] = useState<"" | "liked" | "why-not" | "why-disliked">("");
+  const { isSaved, toggle } = useSaved();
   const here =
     pick.in_library || owned.has(`${pick.media_type}:${pick.tmdb_id}`);
+  const saved = !here && isSaved(pick);
   return (
-    <li className={`pick ${asking ? "asking" : ""}`}>
+    <li className={`pick ${asking ? "asking" : ""} ${saved ? "saved" : ""}`}>
       <Link
         className="cover-card"
         data-nav
@@ -1097,9 +1101,36 @@ export function PickCard({
           >
             <X size={15} strokeWidth={3} />
           </button>
+          {!here && <SaveButton title={pick.title} saved={saved} onToggle={() => toggle(pick)} />}
         </span>
       )}
     </li>
+  );
+}
+
+/** Save to your list, or take it off: a bookmark, filled once saved. */
+export function SaveButton({
+  title,
+  saved,
+  onToggle,
+  className = "pick-action",
+}: {
+  title: string;
+  saved: boolean;
+  onToggle: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`${className} save-action`}
+      aria-pressed={saved}
+      aria-label={`Save ${title} to your list`}
+      title={saved ? "On your list. Tap to take it off" : "Save to your list (nothing downloads)"}
+      onClick={onToggle}
+    >
+      <Bookmark size={15} strokeWidth={2.5} fill={saved ? "currentColor" : "none"} />
+    </button>
   );
 }
 

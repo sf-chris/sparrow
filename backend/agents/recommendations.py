@@ -2445,8 +2445,8 @@ class Recommendations:
                            "reason) VALUES (?,?,?,?,?,?)",
                            (user_id, body.media_type, body.tmdb_id, body.verdict, _now(), reason))
         data = self.row(user_id)
-        if body.verdict == "clear":
-            return data
+        if body.verdict in ("clear", "want"):
+            return data  # saved from a pick: it stays where it is, bookmarked
         changed, gone = False, {key}
         if any(p["key"] == key for p in data["picks"]):
             picks = [p for p in data["picks"] if p["key"] != key]
