@@ -5,6 +5,8 @@ licences and notices continue to apply; Sparrow does not claim ownership of them
   executables. Exact source archives, licences and the build script are included
   under `sources` in the package; the release workflow keeps them with binaries.
   https://ffmpeg.org/ and https://code.videolan.org/videolan/x264
+- dav1d 1.5.5: BSD-2-Clause, built into FFmpeg to decode AV1 video.
+  https://code.videolan.org/videolan/dav1d
 - pysubs2: MIT. https://github.com/tkarabela/pysubs2
 - faster-whisper 1.2.1: MIT. https://github.com/SYSTRAN/faster-whisper
 - Whisper base speech model: MIT, converted by SYSTRAN from the original Whisper model.
@@ -21,12 +23,12 @@ licences and notices continue to apply; Sparrow does not claim ownership of them
   `/usr/share/doc/transmission-daemon/copyright`; Debian publishes the source.
   https://transmissionbt.com/
 - Sparrow Node media tools (`/opt/sparrow/node-tools`, one archive per Linux
-  architecture, downloaded by paired computers): FFmpeg and x264 as above,
+  architecture, downloaded by paired computers): FFmpeg, x264 and dav1d as above,
   built statically from the same pinned sources; Transmission 4 and the
   libraries it loads (musl, OpenSSL, curl, libevent and others, each under its
   own licence) unchanged from the signed Alpine Linux packages listed in each
-  archive's `transmission/packages.txt`. Each archive carries the FFmpeg, x264
-  and zlib licences under `licences`. Alpine publishes every package's source
+  archive's `transmission/packages.txt`. Each archive carries the FFmpeg, x264,
+  dav1d and zlib licences under `licences`. Alpine publishes every package's source
   and licence: https://gitlab.alpinelinux.org/alpine/aports and
   https://pkgs.alpinelinux.org
 

@@ -61,6 +61,16 @@ def main():
             "-c",
             "from pathlib import Path;Path('/data/library').mkdir(exist_ok=True);Path('/data/incoming').mkdir(exist_ok=True)",
         )
+        # AV1 needs dav1d: FFmpeg's own AV1 decoder only drives a graphics card.
+        for ffmpeg in ("/opt/sparrow/bin/ffmpeg",):
+            decoders = inside(ffmpeg, "-hide_banner", "-decoders")
+            assert "libdav1d" in decoders, f"{ffmpeg} cannot decode AV1"
+        for arch in ("x86_64", "aarch64"):
+            listed = inside(
+                "sh", "-c",
+                f"tar -xzOf /opt/sparrow/node-tools/tools-linux-{arch}.tar.gz ./licences/dav1d-COPYING | head -c 64",
+            )
+            assert listed, f"The {arch} node tools carry no dav1d licence"
         inside(
             "/opt/sparrow/bin/ffmpeg",
             "-v",

@@ -19,11 +19,12 @@ for arch in x86_64 aarch64; do
   if [ "$arch" = "$native" ]; then ffmpeg=$native_ffmpeg; else ffmpeg=$other_ffmpeg; fi
   cp "$ffmpeg/ffmpeg" "$ffmpeg/ffprobe" "$stage/bin/"
   chmod 755 "$stage/bin/"*
-  cp "$sources/FFmpeg-COPYING.GPLv2" "$sources/x264-COPYING" "$sources/zlib-LICENSE" "$stage/licences/"
+  cp "$sources/FFmpeg-COPYING.GPLv2" "$sources/x264-COPYING" "$sources/dav1d-COPYING" "$sources/zlib-LICENSE" "$stage/licences/"
   cat > "$stage/licences/README.txt" <<NOTE
-FFmpeg 8.0.1 with x264 and zlib, built by Sparrow from the pinned sources in
-sources.json (the sources ship in the Sparrow server image under
-/opt/sparrow/sources). Licensed under the GNU GPL version 2 or later.
+FFmpeg 8.0.1 with x264, dav1d and zlib, built by Sparrow from the pinned
+sources in sources.json (the sources ship in the Sparrow server image under
+/opt/sparrow/sources). Licensed under the GNU GPL version 2 or later; dav1d
+itself is BSD-2-Clause (licences/dav1d-COPYING).
 
 Transmission and the libraries beside it come unchanged from the Alpine Linux
 packages listed in transmission/packages.txt. Their sources and licences are at
