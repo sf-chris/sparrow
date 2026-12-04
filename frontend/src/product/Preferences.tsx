@@ -43,6 +43,8 @@ export function PreferenceFields({
   sources,
   onReset,
   destinations,
+  request = false,
+  policy,
 }: {
   values: Values;
   onChange: (key: keyof Values, value: unknown) => void;
@@ -50,7 +52,15 @@ export function PreferenceFields({
   onReset?: (key: keyof Values) => void;
   /** Shows where new titles go, when there is more than one place. */
   destinations?: Destinations | null;
+  /** One request: picture and size first, no series or storage defaults. */
+  request?: boolean;
+  /** The household's limits: no choice above them is offered. */
+  policy?: Policy;
 }) {
+  const rank = (value: string) => quality.findIndex(([key]) => key === value);
+  const allowed = policy
+    ? quality.filter(([key]) => rank(key) <= rank(policy.max_quality))
+    : quality;
   function field(
     key: keyof Values,
     label: string,
@@ -91,176 +101,198 @@ export function PreferenceFields({
       </select>
     );
   }
+  const sound = (
+    <fieldset className="preference-group">
+      <legend>Sound and subtitles</legend>
+      <div className="form-grid">
+        {field(
+          "subtitle_auto_prepare",
+          "Include subtitles",
+          <span className="check">
+            <input
+              type="checkbox"
+              checked={values.subtitle_auto_prepare ?? true}
+              onChange={(e) =>
+                onChange("subtitle_auto_prepare", e.target.checked)
+              }
+            />
+            Find subtitles automatically
+          </span>,
+        )}
+        {field(
+          "verify_subtitles",
+          "Subtitle agent",
+          <span className="check">
+            <input
+              type="checkbox"
+              checked={values.verify_subtitles ?? false}
+              onChange={(e) => onChange("verify_subtitles", e.target.checked)}
+            />
+            Check, fix or write every subtitle with AI
+          </span>,
+          "Needs a Z.ai key. Off: timing is still fixed automatically.",
+        )}
+        {field(
+          "audio_pref",
+          "Preferred audio",
+          select("audio_pref", [
+            ["original", "Original language"],
+            ["any", "Any audio"],
+            ["en", "English"],
+            ["es", "Spanish"],
+            ["fr", "French"],
+            ["de", "German"],
+            ["ja", "Japanese"],
+            ["ko", "Korean"],
+            ["zh", "Chinese"],
+            ["it", "Italian"],
+            ["pt", "Portuguese"],
+          ]),
+        )}
+        {field(
+          "subtitle_languages",
+          "Subtitle languages",
+          <input
+            key={values.subtitle_languages.join(",")}
+            defaultValue={values.subtitle_languages
+              .map(languageName)
+              .join(", ")}
+            autoCapitalize="words"
+            spellCheck={false}
+            onBlur={(e) =>
+              onChange("subtitle_languages", parseLanguages(e.target.value))
+            }
+          />,
+          "In order, like English, Spanish.",
+        )}
+        {field(
+          "subtitle_mode",
+          "Show subtitles",
+          select("subtitle_mode", [
+            ["auto", "In my languages"],
+            ["always", "Always"],
+            ["off", "Off"],
+          ]),
+        )}
+        {field(
+          "subtitle_kind",
+          "Subtitle style",
+          select("subtitle_kind", [
+            ["full", "Full dialogue"],
+            ["forced", "Foreign dialogue only"],
+            ["sdh", "Dialogue and sounds"],
+          ]),
+        )}
+        {field(
+          "require_subtitles",
+          "New arrivals",
+          <span className="check">
+            <input
+              type="checkbox"
+              checked={values.require_subtitles}
+              onChange={(e) =>
+                onChange("require_subtitles", e.target.checked)
+              }
+            />
+            Wait for subtitles
+          </span>,
+        )}
+      </div>
+    </fieldset>
+  );
+  const picture = (
+    <fieldset className="preference-group">
+      <legend>Picture and file size</legend>
+      <div className="form-grid">
+        {field(
+          "preferred_quality",
+          "Preferred quality",
+          select("preferred_quality", allowed),
+        )}
+        {field(
+          "min_quality",
+          "Lowest quality",
+          select("min_quality", [["any", "Any"], ...allowed]),
+        )}
+        {field(
+          "max_file_size_gb",
+          "File size limit (GB)",
+          <LimitInput
+            max={policy?.max_file_size_gb || 1000}
+            step={0.5}
+            value={values.max_file_size_gb}
+            onChange={(value) => onChange("max_file_size_gb", value)}
+          />,
+          "Per file.",
+        )}
+        {field(
+          "prefer_smaller_files",
+          "Smaller files",
+          <span className="check">
+            <input
+              type="checkbox"
+              checked={values.prefer_smaller_files}
+              onChange={(e) =>
+                onChange("prefer_smaller_files", e.target.checked)
+              }
+            />
+            Prefer them at the same quality
+          </span>,
+        )}
+      </div>
+    </fieldset>
+  );
+  const series = (
+    <fieldset className="preference-group">
+      <legend>Series</legend>
+      <div className="form-grid">
+        {field(
+          "monitoring",
+          "New episodes",
+          select("monitoring", [
+            ["exact", "Only what I request"],
+            ["keep_current", "Add them as they air"],
+          ]),
+          "You can change this on each request.",
+        )}
+      </div>
+    </fieldset>
+  );
+  const storage =
+    places(destinations).count > 1 ? (
+      <fieldset className="preference-group">
+        <legend>Storage</legend>
+        <div className="form-grid">
+          {field(
+            "storage",
+            "New titles go to",
+            <select
+              value={values.storage || "auto"}
+              onChange={(e) => onChange("storage", e.target.value)}
+            >
+              <StorageOptions destinations={destinations} ask />
+            </select>,
+            "Automatic keeps a show together, then picks by free space.",
+          )}
+        </div>
+      </fieldset>
+    ) : null;
+  // One request leads with what it's for: the picture and file size it wants.
+  // The sheet has its own episodes and storage choices.
   return (
     <div className="preference-groups">
-      <fieldset className="preference-group">
-        <legend>Sound and subtitles</legend>
-        <div className="form-grid">
-          {field(
-            "subtitle_auto_prepare",
-            "Include subtitles",
-            <span className="check">
-              <input
-                type="checkbox"
-                checked={values.subtitle_auto_prepare ?? true}
-                onChange={(e) =>
-                  onChange("subtitle_auto_prepare", e.target.checked)
-                }
-              />
-              Find subtitles automatically
-            </span>,
-          )}
-          {field(
-            "verify_subtitles",
-            "Subtitle agent",
-            <span className="check">
-              <input
-                type="checkbox"
-                checked={values.verify_subtitles ?? false}
-                onChange={(e) => onChange("verify_subtitles", e.target.checked)}
-              />
-              Check, fix or write every subtitle with AI
-            </span>,
-            "Needs a Z.ai key. Off: timing is still fixed automatically.",
-          )}
-          {field(
-            "audio_pref",
-            "Preferred audio",
-            select("audio_pref", [
-              ["original", "Original language"],
-              ["any", "Any audio"],
-              ["en", "English"],
-              ["es", "Spanish"],
-              ["fr", "French"],
-              ["de", "German"],
-              ["ja", "Japanese"],
-              ["ko", "Korean"],
-              ["zh", "Chinese"],
-              ["it", "Italian"],
-              ["pt", "Portuguese"],
-            ]),
-          )}
-          {field(
-            "subtitle_languages",
-            "Subtitle languages",
-            <input
-              key={values.subtitle_languages.join(",")}
-              defaultValue={values.subtitle_languages
-                .map(languageName)
-                .join(", ")}
-              autoCapitalize="words"
-              spellCheck={false}
-              onBlur={(e) =>
-                onChange("subtitle_languages", parseLanguages(e.target.value))
-              }
-            />,
-            "In order, like English, Spanish.",
-          )}
-          {field(
-            "subtitle_mode",
-            "Show subtitles",
-            select("subtitle_mode", [
-              ["auto", "In my languages"],
-              ["always", "Always"],
-              ["off", "Off"],
-            ]),
-          )}
-          {field(
-            "subtitle_kind",
-            "Subtitle style",
-            select("subtitle_kind", [
-              ["full", "Full dialogue"],
-              ["forced", "Foreign dialogue only"],
-              ["sdh", "Dialogue and sounds"],
-            ]),
-          )}
-          {field(
-            "require_subtitles",
-            "New arrivals",
-            <span className="check">
-              <input
-                type="checkbox"
-                checked={values.require_subtitles}
-                onChange={(e) =>
-                  onChange("require_subtitles", e.target.checked)
-                }
-              />
-              Wait for subtitles
-            </span>,
-          )}
-        </div>
-      </fieldset>
-      <fieldset className="preference-group">
-        <legend>Picture and file size</legend>
-        <div className="form-grid">
-          {field(
-            "preferred_quality",
-            "Preferred quality",
-            select("preferred_quality", quality),
-          )}
-          {field(
-            "min_quality",
-            "Lowest quality",
-            select("min_quality", [["any", "Any"], ...quality]),
-          )}
-          {field(
-            "max_file_size_gb",
-            "File size limit (GB)",
-            <LimitInput
-              max={1000}
-              step={0.5}
-              value={values.max_file_size_gb}
-              onChange={(value) => onChange("max_file_size_gb", value)}
-            />,
-            "Per file.",
-          )}
-          {field(
-            "prefer_smaller_files",
-            "Smaller files",
-            <span className="check">
-              <input
-                type="checkbox"
-                checked={values.prefer_smaller_files}
-                onChange={(e) =>
-                  onChange("prefer_smaller_files", e.target.checked)
-                }
-              />
-              Prefer them at the same quality
-            </span>,
-          )}
-        </div>
-      </fieldset>
-      <fieldset className="preference-group">
-        <legend>Series</legend>
-        <div className="form-grid">
-          {field(
-            "monitoring",
-            "New episodes",
-            select("monitoring", [
-              ["exact", "Only what I request"],
-              ["keep_current", "Add them as they air"],
-            ]),
-            "You can change this on each request.",
-          )}
-        </div>
-      </fieldset>
-      {places(destinations).count > 1 && (
-        <fieldset className="preference-group">
-          <legend>Storage</legend>
-          <div className="form-grid">
-            {field(
-              "storage",
-              "New titles go to",
-              <select
-                value={values.storage || "auto"}
-                onChange={(e) => onChange("storage", e.target.value)}
-              >
-                <StorageOptions destinations={destinations} ask />
-              </select>,
-              "Automatic keeps a show together, then picks by free space.",
-            )}
-          </div>
-        </fieldset>
+      {request ? (
+        <>
+          {picture}
+          {sound}
+        </>
+      ) : (
+        <>
+          {sound}
+          {picture}
+          {series}
+          {storage}
+        </>
       )}
     </div>
   );

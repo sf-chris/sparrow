@@ -751,18 +751,29 @@ function RequestSheet({
         {values && (
           <details className="disclosure order-prefs">
             <summary>
-              For this request: {values.preferred_quality} ·{" "}
-              {values.audio_pref === "original"
-                ? "original audio"
-                : values.audio_pref === "any"
-                  ? "any audio"
-                  : `${languageName(values.audio_pref)} audio`}{" "}
-              ·{" "}
-              {values.subtitle_languages.length
-                ? `${values.subtitle_languages.map(languageName).join(", ")} subtitles`
-                : "no subtitles"}
+              For this request:{" "}
+              {[
+                values.preferred_quality,
+                values.max_file_size_gb
+                  ? `up to ${values.max_file_size_gb} GB`
+                  : values.prefer_smaller_files
+                    ? "smaller files"
+                    : "",
+                values.audio_pref === "original"
+                  ? "original audio"
+                  : values.audio_pref === "any"
+                    ? "any audio"
+                    : `${languageName(values.audio_pref)} audio`,
+                values.subtitle_languages.length
+                  ? `${values.subtitle_languages.map(languageName).join(", ")} subtitles`
+                  : "no subtitles",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </summary>
             <PreferenceFields
+              request
+              policy={title.preferences?.policy}
               values={values}
               onChange={(key, value) =>
                 setOverrides({ ...overrides, [key]: value })
