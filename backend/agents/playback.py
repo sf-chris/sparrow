@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import math
 import mimetypes
 import os
@@ -28,6 +29,7 @@ from .hls_cache import COPY_CODECS, COPY_GROUP, bit_depth, convert_plan, copy_pl
 from .media_state import language_code
 from .node_executor import NodeError, READ_CHUNK, canonical
 
+log = logging.getLogger("sparrow.playback")
 TEXT_SUBTITLES = ("subrip", "ass", "ssa", "webvtt", "mov_text", "text")
 # Converted segments start 1.4 s into the MPEG-TS clock (ffmpeg's default mux
 # delay), so subtitles carried in the stream map cue time 0 to that point.
@@ -97,6 +99,21 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         """)
     router = APIRouter(prefix="/api/v1")
     key = link_key(storage.data_dir)
+    # What each session's browser has been given and the last preparation
+    # error, so a stalled player can ask why (and say so) instead of spinning.
+    traces = {}
+
+    def trace(session_id, *, served=0, error=None):
+        entry = traces.setdefault(session_id, {"served": 0, "error": None, "at": 0.0})
+        entry["served"] += served
+        entry["at"] = time.time()
+        if served:
+            entry["error"] = None
+        if error is not None:
+            entry["error"] = error
+        if len(traces) > 500:
+            for old in sorted(traces, key=lambda k: traces[k]["at"])[:100]:
+                traces.pop(old, None)
 
     def cast_token(session_id):
         mac = hmac.new(key, b"cast:" + session_id.encode(), hashlib.sha256)
@@ -352,6 +369,9 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         audio_index: int | None = Field(default=None, ge=0)
         position: float | None = Field(default=None, ge=0, allow_inf_nan=False)
         force_transcode: bool = False
+        # Forms this browser has failed to play, most efficient first: the
+        # player skips them after a stall (see Watch) and the next form is used.
+        avoid: list[Literal["direct", "copy"]] = Field(default_factory=list, max_length=2)
         supported_video: list[Literal["h264", "hevc", "vp9", "av1"]] = Field(
             default_factory=lambda: ["h264"]
         )
@@ -438,8 +458,9 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         compatible_container = suffix in (".mp4", ".m4v") or (
             suffix == ".webm" and facts["video_codec"] in ("vp9", "av1")
         )
+        avoid = set(body.avoid) | ({"direct", "copy"} if body.force_transcode else set())
         direct = bool(
-            not body.force_transcode
+            "direct" not in avoid
             and compatible_container
             and facts["video_codec"] in body.supported_video
             and (
@@ -452,11 +473,12 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         )
         mode = "direct" if direct else "hls"
         source = pieces = None
-        if not direct and not body.force_transcode and facts["video_codec"] in body.supported_video:
+        if not direct and avoid != {"direct", "copy"} and facts["video_codec"] in body.supported_video:
             # A browser-ready copy made beside the library plays directly.
             ready = asset.get("playable") or {}
             if (
-                (ready.get("source") or {}).get("version") == facts["version"]
+                "direct" not in avoid
+                and (ready.get("source") or {}).get("version") == facts["version"]
                 and chosen == ready.get("audio_source")
                 and browser_ready(ready.get("video_codec"), ready.get("pix_fmt"))
             ):
@@ -469,6 +491,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             # Otherwise the video is copied as it is, only the sound converted.
             if (
                 mode != "direct"
+                and "copy" not in avoid
                 and facts["video_codec"] in COPY_CODECS
                 and converts(asset["node_id"])
                 and streams(asset["node_id"]) >= 2
@@ -565,6 +588,21 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 (user["id"], asset["id"], position, facts["duration"], now, identity),
             )
         report(request, asset, "start", False)
+        log.info(
+            "Playback started",
+            extra={
+                "session": identity[:8],
+                "asset": asset["id"][:8],
+                "file": Path(asset["path"]).name,
+                "node": asset["node_id"],
+                "mode": mode,
+                "audio": chosen,
+                "video": facts["video_codec"],
+                "browser": ",".join(body.supported_video),
+                "avoid": ",".join(sorted(avoid)),
+                "position": round(position, 1),
+            },
+        )
         cast = f"{CAST_PREFIX}{cast_token(identity)}"
         by_id = {t["id"]: t for t in prepared_tracks}
         return {
@@ -691,6 +729,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         )
 
     async def prepared_piece(request, asset, allowed, content_type, args, data):
+        session_id = args["session_id"]
         try:
             prepared = await nodes.execute(
                 asset["node_id"],
@@ -705,6 +744,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 timeout=90,
             )
             report(request, asset, "preparation", False)
+            trace(session_id, served=1)
             return await read_response(
                 request,
                 asset,
@@ -716,7 +756,55 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             )
         except NodeError as exc:
             report(request, asset, "preparation", True)
+            trace(session_id, error=str(exc))
+            log.warning(
+                "Playback piece failed",
+                extra={
+                    "session": session_id[:8],
+                    "index": args.get("index"),
+                    "kind": args.get("kind", "convert"),
+                    "error": str(exc)[:300],
+                },
+            )
             raise HTTPException(503, str(exc)) from exc
+
+    async def prepare(session_id, data, asset):
+        """Make the piece where the session starts (and a copied stream's init
+        segment) before the browser is switched to it: a soundtrack or format
+        switch only happens once the new stream can actually play."""
+        position = data.get("position", 0)
+        common = {
+            "root_id": asset["root_id"],
+            "path": asset["path"],
+            "version": data["version"],
+            "audio_index": data["audio_index"],
+            "session_id": session_id,
+        }
+        if data["mode"] == "copy":
+            at = position * 1_000_000
+            start = max(0, sum(1 for us in data["pieces"] if us <= at) - 1)
+            wanted = [
+                {"index": -1, "kind": "copy", "group": COPY_GROUP, "start": start},
+                {"index": start, "kind": "copy", "group": COPY_GROUP, "start": start},
+            ]
+        else:
+            starts = plan(data)
+            index = max(0, sum(1 for at in starts if at <= position) - 1)
+            wanted = [
+                {"index": index, **({"plan": data["plan"]} if "plan" in data else {})}
+            ]
+        for args in wanted:
+            try:
+                await nodes.execute(
+                    asset["node_id"], "hls_segment", {**common, **args}, timeout=90
+                )
+            except NodeError as exc:
+                trace(session_id, error=str(exc))
+                log.warning(
+                    "Playback preparation failed",
+                    extra={"session": session_id[:8], "mode": data["mode"], "error": str(exc)[:300]},
+                )
+                raise HTTPException(503, str(exc)) from exc
 
     converted = {}  # (node, root, path, version, index) -> WebVTT, newest last
 
@@ -766,6 +854,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         row, data, asset = session(request, session_id)
         if data["mode"] != "direct":
             raise HTTPException(409, "Use the prepared playback stream.")
+        trace(session_id, served=1)
         return await read_response(request, asset, **data.get("source", {}))
 
     @router.get("/playback/{session_id}/hls/index.m3u8")
@@ -826,6 +915,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         _, data, asset, allowed = cast_session(request, token)
         if data["mode"] != "direct":
             raise HTTPException(409, "Use the cast stream for this video.")
+        trace(token[:32], served=1)
         return await read_response(request, asset, allowed=allowed, **data.get("source", {}))
 
     @router.api_route("/cast/{token}/hls/index.m3u8", methods=["GET", "HEAD"])
@@ -965,6 +1055,33 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 ),
             )
         return {"ok": True}
+
+    @router.post("/playback/{session_id}/prepare")
+    async def prepare_session(session_id: str, request: Request):
+        _, data, asset = session(request, session_id)
+        if data["mode"] in ("hls", "copy"):
+            await prepare(session_id, data, asset)
+        return {"ready": True, "mode": data["mode"]}
+
+    @router.get("/playback/{session_id}/status")
+    def status(session_id: str, request: Request):
+        """Whether the session is open, how many pieces (or file reads) its
+        browser has been given and the last error preparing one."""
+        user = request.state.user
+        with accounts.connect() as db:
+            row = db.execute(
+                "SELECT closed, expires, data FROM playback_sessions WHERE id=? AND user_id=?",
+                (session_id, user["id"]),
+            ).fetchone()
+        if not row:
+            raise HTTPException(404, "This playback session has ended. Start playback again.")
+        entry = traces.get(session_id) or {}
+        return {
+            "open": not row["closed"] and row["expires"] > time.time(),
+            "mode": json.loads(row["data"])["mode"],
+            "served": entry.get("served", 0),
+            "error": entry.get("error"),
+        }
 
     @router.delete("/playback/{session_id}")
     async def close(session_id: str, request: Request):

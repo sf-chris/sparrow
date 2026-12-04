@@ -3295,6 +3295,22 @@ a.tonight-art:hover .still img {
     max(1.25rem, env(safe-area-inset-left));
   background: linear-gradient(to top, oklch(0% 0 0 / 0.8), transparent);
 }
+/* Switching soundtrack or format: the picture plays on meanwhile. */
+.switching {
+  position: absolute;
+  top: max(4.5rem, calc(env(safe-area-inset-top) + 3.6rem));
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  background: oklch(0% 0 0 / 0.72);
+  color: var(--on-screen);
+  font-weight: 650;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .control {
   flex: none;
   display: grid;

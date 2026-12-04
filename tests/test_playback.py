@@ -1,9 +1,11 @@
 import base64
+import json
 import secrets
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
+from types import SimpleNamespace
 import httpx
 from fastapi import FastAPI
 from backend.storage import Storage
@@ -12,7 +14,7 @@ from backend.agents.account_api import install_accounts, COOKIE
 from backend.agents.nodes import Nodes
 from backend.agents.catalogue import Catalogue
 from backend.agents.playback import install_playback, byte_range
-from backend.agents.node_executor import executable, run_media, probe_file
+from backend.agents.node_executor import NodeError, executable, run_media, probe_file
 
 
 async def make_video(folder, seconds=24):
@@ -497,7 +499,109 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other["mode"], "copy")
 
 
+    async def audio_of(self, path):
+        stream = json.loads(
+            await run_media(
+                "ffprobe", "-v", "error", "-select_streams", "a",
+                "-show_entries", "stream=codec_name,profile,channels", "-of", "json", path,
+            )
+        )["streams"]
+        return [(a["codec_name"], a.get("profile"), a["channels"]) for a in stream]
+
+    async def test_a_soundtrack_switch_is_prepared_before_the_browser_moves_to_it(self):
+        # Dark S01E01 on an iPhone: its second soundtrack was 5.1 AAC, copied
+        # into the stream as it was; the phone took one piece and stalled.
+        mkv = self.library / "surround.mkv"
+        await run_media(
+            "ffmpeg", "-v", "error", "-i", self.source,
+            "-map", "0:v", "-map", "0:a:0", "-map", "0:a:1",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "48",
+            "-c:a:0", "aac", "-c:a:1", "aac", "-ac:a:1", "6", "-y", mkv,
+        )
+        facts = await probe_file(mkv)
+        asset = self.catalogue.save_asset("movie", "local", "library", "surround.mkv", facts)
+        second = facts["audio_tracks"][1]["index"]
+        first = await self.start(asset_id=asset, position=4)
+        session = await self.start(asset_id=asset, audio_index=second, position=9)
+        self.assertEqual(session["mode"], "copy")
+        status = await self.client.get(f'/api/v1/playback/{session["id"]}/status')
+        self.assertEqual(status.json(), {"open": True, "mode": "copy", "served": 0, "error": None})
+        ready = await self.client.post(f'/api/v1/playback/{session["id"]}/prepare')
+        self.assertEqual(ready.status_code, 200, ready.text)
+        folder = self.nodes.local().path("cache", f'hls/{session["id"]}-copy')
+        self.assertTrue((folder / "init.mp4").exists())
+        self.assertTrue((folder / "000004.mp4").exists())  # 2 s pieces: 9 s is in the fifth
+        prefix = session["url"].rsplit("/", 1)[0]
+        init = await self.client.get(f"{prefix}/init.mp4")
+        piece = await self.client.get(f"{prefix}/4.m4s")
+        self.assertEqual(piece.status_code, 200, piece.text[:200])
+        # Stereo AAC-LC, whatever the file carries: it plays everywhere.
+        joined = await self.joined("switched.mp4", init.content, piece.content)
+        self.assertEqual(await self.audio_of(joined), [("aac", "LC", 2)])
+        status = (await self.client.get(f'/api/v1/playback/{session["id"]}/status')).json()
+        self.assertEqual((status["served"], status["error"]), (2, None))
+        # The stream it replaces closes after the hand-over, and says so.
+        await self.client.delete(f'/api/v1/playback/{first["id"]}')
+        ended = (await self.client.get(f'/api/v1/playback/{first["id"]}/status')).json()
+        self.assertFalse(ended["open"])
+        stranger = self.accounts.create_user(
+            "guest", "fixture-password-456", "Guest", invitation=self.accounts.invite("viewer", [])
+        )
+        async with self.browser(stranger) as other:
+            hidden = await other.get(f'/api/v1/playback/{session["id"]}/status')
+            self.assertEqual(hidden.status_code, 404)
+
+    async def test_a_stream_that_cannot_be_prepared_says_why_before_any_switch(self):
+        mkv, facts, asset = await self.make_mkv()
+        session = await self.start(asset_id=asset, position=3)
+        self.assertEqual(session["mode"], "copy")
+        real = self.nodes.execute
+
+        async def busy(node_id, kind, args, timeout=30):
+            if kind == "hls_segment":
+                raise NodeError("This computer is already converting two other videos.")
+            return await real(node_id, kind, args, timeout=timeout)
+
+        with patch.object(self.nodes, "execute", side_effect=busy):
+            refused = await self.client.post(f'/api/v1/playback/{session["id"]}/prepare')
+        self.assertEqual(refused.status_code, 503)
+        self.assertIn("converting two other videos", refused.json()["detail"])
+        status = (await self.client.get(f'/api/v1/playback/{session["id"]}/status')).json()
+        self.assertIn("converting two other videos", status["error"])
+
+    async def test_forms_a_browser_failed_to_play_are_skipped(self):
+        mkv, facts, asset = await self.make_mkv()
+        self.assertEqual((await self.start(asset_id=asset))["mode"], "copy")
+        converted = await self.start(asset_id=asset, avoid=["copy"])
+        self.assertEqual(converted["mode"], "hls")
+        # The MP4 fixture plays directly, unless this browser couldn't.
+        self.assertEqual((await self.start())["mode"], "direct")
+        self.assertEqual((await self.start(avoid=["direct"]))["mode"], "copy")
+        self.assertEqual((await self.start(avoid=["direct", "copy"]))["mode"], "hls")
+        refused = await self.client.post(
+            "/api/v1/playback", json={"asset_id": self.asset, "avoid": ["hls"]}
+        )
+        self.assertEqual(refused.status_code, 422)
+
+
 class StreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_copied_streams_never_run_out_of_room_for_a_switch(self):
+        from backend.agents.hls_cache import HLSCache
+
+        running = SimpleNamespace(returncode=None)
+        with tempfile.TemporaryDirectory() as temp:
+            cache = HLSCache(temp)
+            folder = Path(temp)
+            cache.jobs = {f"c{i}": {"process": running, "pipe": True} for i in range(3)}
+            cache._room(folder)  # three copies: a conversion still fits
+            cache.jobs |= {f"v{i}": {"process": running} for i in range(2)}
+            with self.assertRaisesRegex(NodeError, "converting two other videos"):
+                cache._room(folder)
+            cache._room(folder, converting=False)  # but a copy does
+            cache.jobs |= {f"d{i}": {"process": running, "pipe": True} for i in range(3)}
+            with self.assertRaisesRegex(NodeError, "eight playback streams"):
+                cache._room(folder, converting=False)
+
     def test_piece_plans(self):
         from backend.agents.hls_cache import convert_plan, copy_plan
 

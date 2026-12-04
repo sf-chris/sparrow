@@ -12,9 +12,11 @@ for the shared interface contract. Stage 7 is excluded from the current work.
 The short version: an agent is an LLM in a tool-use loop — nothing else
 qualifies. Agents own uncertain discovery/acquisition/curation decisions and
 quality review. Predictable subtitle processing runs automatically under resolved
-policy; tools establish facts and enforce limits. Casting from the phone and
-opt-in Sparrow Connect are current work
-([issue #38](https://github.com/sf-chris/sparrow/issues/38)); the setup agent,
+policy; tools establish facts and enforce limits. Opt-in Sparrow Connect is
+current work ([issue #38](https://github.com/sf-chris/sparrow/issues/38)).
+Playing on a TV is AirPlay or the browser's own cast from the player (on an
+iPhone, its full-screen player); the Play on TV list with TVs paired by code
+(PR #61) was taken out on 5 December 2026 at the owner's request. The setup agent,
 Emby and native TV apps stay parked, so don't treat retained TV option notes as
 active implementation requirements. Follow the delivery sequence at the top of ROADMAP.md.
 
@@ -166,8 +168,20 @@ Everything new lives in `backend/agents/`:
   started it or the viewer's access. Its converted stream carries the chosen
   subtitle so AirPlay shows it. A browser that decodes the file's video
   (Watch reports H.264, HEVC, AV1) gets it copied as it is, cut at its own
-  keyframes into fragmented MP4 with only the sound made AAC (`hls_cache.py`,
-  mode `copy`); otherwise it converts, opening in 2-second pieces. Once a
+  keyframes into fragmented MP4 with only the sound made stereo AAC-LC
+  (`hls_cache.py`, mode `copy`); otherwise it converts, opening in 2-second
+  pieces. Every stream's sound is stereo AAC-LC, never copied (an iPhone
+  stalled on a copied 5.1 HE-AAC soundtrack). Changing soundtrack or format
+  opens a new session while the current one plays on: `POST
+  /playback/{id}/prepare` makes the piece where it starts, and only then does
+  Watch hand over at the place reached (subtitle choice kept by language); a
+  failure leaves the current stream playing and says why. Watch's watchdog
+  asks `GET /playback/{id}/status` (open, pieces served, last error) when no
+  picture arrives (12 s before the first, 20 s after) and starts again, says
+  the error, or asks for the next form with `avoid` (`direct`, then `copy`,
+  then converted); a form the browser was given and never showed is
+  remembered for that codec on that browser for two weeks. A computer
+  converts two videos at once and prepares eight streams of any kind. Once a
   file is in the library, the computer holding it makes a browser-ready MP4
   copy in its cache (`playable.py`: video copied, AAC stereo first, other
   soundtracks MP4 can carry, text subtitles, +faststart) for direct play; the
