@@ -1,7 +1,7 @@
 FROM debian:bookworm-slim AS media
 # This machine's FFmpeg, and a cross-compiled one for the other common Linux
 # architecture, so a Sparrow Node of either kind gets media tools from here.
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential nasm pkg-config python3 ca-certificates xz-utils \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential meson nasm ninja-build pkg-config python3 ca-certificates xz-utils \
     "crossbuild-essential-$(case "$(uname -m)" in aarch64) echo amd64 ;; *) echo arm64 ;; esac)" \
     && rm -rf /var/lib/apt/lists/*
 COPY packaging/sources.json packaging/fetch_sources.py /package/
