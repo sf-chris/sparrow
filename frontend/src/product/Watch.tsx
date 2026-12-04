@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
+  Airplay,
   ArrowLeft,
   Captions,
+  Cast,
   Maximize,
   Minimize,
   Minus,
@@ -19,7 +21,6 @@ import {
 import { api, patch, post, type Asset, type Effective, type Item } from "./api";
 import { type Caption } from "./SubtitleRepair";
 import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
-import { APPLE_DEVICE, PlayOnTv } from "./TvRemote";
 
 type Playback = {
   id: string;
@@ -51,11 +52,8 @@ type TvVideo = HTMLVideoElement & {
   webkitCurrentPlaybackTargetIsWireless?: boolean;
   webkitEnterFullscreen?: () => void;
 };
-const AIRPLAY_EVENTS =
+const AIRPLAY =
   typeof window !== "undefined" && "WebKitPlaybackTargetAvailabilityEvent" in window;
-// Chrome and other browsers on an iPhone are WebKit too and can AirPlay, but
-// may not announce it to the page: offer AirPlay on Apple devices regardless.
-const AIRPLAY = AIRPLAY_EVENTS || APPLE_DEVICE;
 const NATIVE_HLS =
   typeof document !== "undefined" &&
   !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
@@ -207,7 +205,6 @@ function Player({
     .sort((a, b) => order(a) - order(b))[0];
   const shown = chrome || !playing || panel || busy || tv !== "off";
   const navigate = useNavigate();
-  const location = useLocation();
   const back = () =>
     (window.history.state?.idx ?? 0) > 0
       ? navigate(-1)
@@ -443,7 +440,7 @@ function Player({
   useEffect(() => {
     const element = video.current as TvVideo | null;
     if (!element) return;
-    if (AIRPLAY_EVENTS) {
+    if (AIRPLAY) {
       const reach = (event: Event) =>
         setTvs(
           (event as Event & { availability?: string }).availability ===
@@ -477,7 +474,7 @@ function Player({
   }, []);
   useEffect(() => {
     const remote = (video.current as TvVideo | null)?.remote;
-    if (AIRPLAY_EVENTS || !remote) return;
+    if (AIRPLAY || !remote) return;
     // A converted stream played through hls.js can't be handed to a TV.
     let live = true,
       id: number | undefined;
@@ -493,16 +490,8 @@ function Player({
   }, [source]);
   function chooseTv() {
     const element = video.current as TvVideo | null;
-    if (!element) return;
-    if (element.webkitShowPlaybackTargetPicker)
-      element.webkitShowPlaybackTargetPicker();
-    // The standard API: Chrome's cast, and AirPlay where WebKit offers it.
-    else if (element.remote)
-      void element.remote.prompt().catch(() => {
-        if (APPLE_DEVICE) element.controls = true;
-      });
-    // No picker for the page: the player's own controls carry AirPlay.
-    else if (APPLE_DEVICE) element.controls = true;
+    if (AIRPLAY) element?.webkitShowPlaybackTargetPicker?.();
+    else void element?.remote?.prompt().catch(() => {});
   }
   useEffect(() => {
     const element = video.current;
@@ -628,20 +617,22 @@ function Player({
             <span className="num"> {episodeCode(asset)}</span>
           ) : null}
         </h1>
-        {/* Every way to a TV: paired TVs, TVs a Sparrow computer sees,
-            AirPlay and the browser's cast (see TvRemote). */}
-        <PlayOnTv
-          assetId={asset.id}
-          position={() => video.current?.currentTime ?? session?.position}
-          subtitle={subtitle}
-          audio={session?.audio_index ?? undefined}
-          airplay={AIRPLAY ? chooseTv : undefined}
-          browserCast={!AIRPLAY && tvs ? chooseTv : undefined}
-          active={tv !== "off"}
-          onActive={chooseTv}
-          onLeave={() => video.current?.pause()}
-          startOpen={!!(location.state as { pickTv?: boolean } | null)?.pickTv}
-        />
+        {(tvs || tv !== "off") && (
+          <button
+            className={`tv-button${tv === "on" ? " on-tv" : ""}`}
+            aria-label={
+              tv === "on" ? "On your TV. Choose where to play" : undefined
+            }
+            onClick={chooseTv}
+          >
+            {AIRPLAY ? (
+              <Airplay size={20} strokeWidth={2.25} aria-hidden="true" />
+            ) : (
+              <Cast size={20} strokeWidth={2.25} aria-hidden="true" />
+            )}
+            {tv === "on" ? "On your TV" : "Play on TV"}
+          </button>
+        )}
       </header>
       {ended && upNext && (
         <div className="up-next">

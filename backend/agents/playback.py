@@ -984,4 +984,4 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         return {"ok": True}
 
     app.include_router(router)
-    return {"session": session, "read_response": read_response, "cast_token": cast_token}
+    return {"session": session, "read_response": read_response}

@@ -1402,9 +1402,6 @@ from .agents.playable import PlayableCopies
 playable = PlayableCopies(accounts, nodes)
 from .agents.connect import install_connect
 connect = install_connect(app, DATA_DIR)
-from .agents.tvs import install_nearby
-from .agents.screens import install_screens
-install_screens(app, accounts, catalogue, playback, install_nearby(app, nodes, accounts, catalogue, playback))
 from .agents.discovery import install_discovery
 discovery = install_discovery(app, accounts, catalogue, lambda: agent_service)
 from .agents.ledger import install_ledger

@@ -337,11 +337,6 @@ async def run(config_path):
         on_folders=save_folders,
     )
     executor.jobs = dict(config.get("jobs") or {})
-    # Find TVs beside this computer and hand them this server's address.
-    from .tv_devices import enabled as tvs_enabled
-
-    executor.look_for_tvs = tvs_enabled()
-    executor.server_url = config["server"]
     async with httpx.AsyncClient(
         base_url=config["server"],
         headers={"Authorization": "Bearer " + config["credential"]},

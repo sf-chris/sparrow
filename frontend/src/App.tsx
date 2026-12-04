@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -27,7 +27,6 @@ import Discover from "./product/Discover";
 import ThemePage from "./product/ThemePage";
 import YourList from "./product/YourList";
 import Watch from "./product/Watch";
-import { Remote, TvLink } from "./product/TvRemote";
 import Onboarding from "./product/Onboarding";
 import "./product/product.css";
 import "./product/themes.css";
@@ -98,40 +97,17 @@ function Guest({
   if (location.pathname === "/" && !setupLink)
     return <Landing needsSetup={needsSetup} />;
   return (
-    <>
-      <Auth
-        needsSetup={needsSetup}
-        onSuccess={(auth) => {
-          if (
-            ["/login", "/setup", "/join"].includes(location.pathname) ||
-            setupLink
-          )
-            navigate("/", { replace: true });
-          onSuccess(auth);
-        }}
-      />
-      {location.pathname === "/login" && !needsSetup && <TvEntry />}
-    </>
-  );
-}
-
-/** A TV's own browser: Sparrow's TV page, where it shows a code for a phone. */
-const TvScreen = lazy(() => import("./product/TvScreen"));
-const TV_BROWSER =
-  /SmartTV|SMART-TV|Tizen|Web0S|webOS|NetCast|BRAVIA|HbbTV|AFT[A-Z]|Android TV|GoogleTV|CrKey|VIDAA|Viera|PhilipsTV|Large Screen/i;
-
-/** Arriving signed out on a TV (from the Sparrow Connect link, say): a TV
- *  doesn't sign in, it shows a code. Elsewhere, offer the TV page. */
-function TvEntry() {
-  const location = useLocation();
-  const stay = new URLSearchParams(location.search).has("here");
-  useEffect(() => {
-    if (!stay && TV_BROWSER.test(navigator.userAgent)) window.location.replace("/tv");
-  }, [stay]);
-  return (
-    <p className="tv-entry">
-      <a href="/tv">On a TV? Show a code to connect it to your phone</a>
-    </p>
+    <Auth
+      needsSetup={needsSetup}
+      onSuccess={(auth) => {
+        if (
+          ["/login", "/setup", "/join"].includes(location.pathname) ||
+          setupLink
+        )
+          navigate("/", { replace: true });
+        onSuccess(auth);
+      }}
+    />
   );
 }
 
@@ -142,16 +118,6 @@ function LibraryAddress() {
 }
 
 export default function App() {
-  if (window.location.pathname === "/tv")
-    return (
-      <Suspense fallback={null}>
-        <TvScreen />
-      </Suspense>
-    );
-  return <Main />;
-}
-
-function Main() {
   const auth = useResource(() => api<AuthState>("/auth/status"));
   const theme = auth.data?.user?.theme;
   useEffect(() => {
@@ -188,7 +154,6 @@ function Main() {
       <Routes>
         {/* Watching is full screen, outside the app's navigation. */}
         {user.welcomed && <Route path="/watch/:assetId" element={<Watch />} />}
-        {user.welcomed && <Route path="/remote/:kind/:id" element={<Remote />} />}
         <Route
           element={
             <Shell
@@ -241,7 +206,6 @@ function Main() {
               <Route path="/discover" element={<Discover />} />
               <Route path="/for-you/:themeId" element={<ThemePage />} />
               <Route path="/your-list" element={<YourList />} />
-              <Route path="/tv/link" element={<TvLink />} />
               <Route
                 path="/settings"
                 element={<Preferences user={user} onChanged={auth.refresh} />}
