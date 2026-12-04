@@ -201,10 +201,19 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_format_fallback_prepares_real_seekable_audio_selected_segments(self):
         second_audio = self.facts["audio_tracks"][1]["index"]
-        session = await self.start(audio_index=second_audio, position=18)
+        session = await self.start(
+            audio_index=second_audio, position=18, force_transcode=True
+        )
         self.assertEqual(session["mode"], "hls")
         playlist = await self.client.get(session["url"])
         self.assertIn("#EXT-X-ENDLIST", playlist.text)
+        # The opening comes in 2-second pieces, then 6-second ones.
+        lengths = [
+            float(line[8:].rstrip(","))
+            for line in playlist.text.splitlines()
+            if line.startswith("#EXTINF:")
+        ]
+        self.assertEqual(lengths, [2, 2, 2, 6, 6, 6])
         prefix = session["url"].rsplit("/", 1)[0]
         for index in (3, 0):
             segment = await self.client.get(f"{prefix}/{index}.ts")
@@ -378,6 +387,157 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.client.get("/api/v1/logs?category=playback")).json()["total"], 2
         )
+
+
+    async def make_mkv(self):
+        """The fixture as downloads usually come: MKV, AC-3 sound first, 2 s keyframes."""
+        mkv = self.library / "fixture.mkv"
+        await run_media(
+            "ffmpeg", "-v", "error", "-i", self.source,
+            "-map", "0:v", "-map", "0:a:0", "-map", "0:a:1", "-map", "0:s",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "48",
+            "-c:a:0", "ac3", "-c:a:1", "aac", "-c:s", "srt", "-y", mkv,
+        )
+        facts = await probe_file(mkv)
+        return mkv, facts, self.catalogue.save_asset(
+            "movie", "local", "library", "fixture.mkv", facts
+        )
+
+    async def joined(self, name, *parts):
+        path = self.root / name
+        path.write_bytes(b"".join(parts))
+        return path
+
+    async def first_keyframe(self, path):
+        packets = (
+            await run_media(
+                "ffprobe", "-select_streams", "v", "-show_entries", "packet=pts_time,flags",
+                "-of", "csv=p=0", path,
+            )
+        ).decode().splitlines()
+        return float(next(p for p in packets if "K" in p).split(",")[0])
+
+    async def test_a_browser_that_decodes_the_video_gets_it_copied_not_converted(self):
+        mkv, facts, asset = await self.make_mkv()
+        response = await self.client.post(
+            "/api/v1/playback", json={"asset_id": asset, "position": 9}
+        )
+        session = response.json()
+        self.assertEqual(session["mode"], "copy", response.text)
+        playlist = (await self.client.get(session["url"])).text
+        self.assertIn('#EXT-X-MAP:URI="init.mp4"', playlist)
+        lengths = [
+            float(line[8:].rstrip(","))
+            for line in playlist.splitlines()
+            if line.startswith("#EXTINF:")
+        ]
+        # One piece per keyframe 2 s apart, together the whole video.
+        self.assertEqual(len(lengths), 12)
+        self.assertAlmostEqual(sum(lengths), facts["duration"], delta=0.05)
+        prefix = session["url"].rsplit("/", 1)[0]
+        init = await self.client.get(f"{prefix}/init.mp4")
+        self.assertEqual(init.status_code, 200, init.text[:200])
+        pieces = {}
+        for index in (4, 0, 1):
+            piece = await self.client.get(f"{prefix}/{index}.m4s")
+            self.assertEqual(piece.status_code, 200, piece.text[:200])
+            pieces[index] = piece.content
+        opening = await probe_file(
+            await self.joined("opening.mp4", init.content, pieces[0], pieces[1])
+        )
+        self.assertEqual(opening["video_codec"], "h264")
+        self.assertEqual(opening["width"], facts["width"])
+        self.assertEqual([t["codec"] for t in opening["audio_tracks"]], ["aac"])
+        # Two 2-second pieces, on the file's clock 10 s on (see below).
+        self.assertAlmostEqual(opening["duration"] - 10, 4, delta=0.25)
+        # Pieces keep the file's own clock (10 s on), from whichever start.
+        later = await self.joined("later.mp4", init.content, pieces[4])
+        self.assertAlmostEqual(await self.first_keyframe(later), 8 + 10, delta=0.01)
+        # Safari and a TV play the same copied stream; the subtitle stream
+        # for a TV is still the converted one.
+        async with self.tv() as tv:
+            cast = session["cast"]
+            self.assertTrue(cast["url"].endswith("/hls/video.m3u8"))
+            self.assertIn("init.mp4", (await tv.get(cast["url"])).text)
+            base = cast["url"].rsplit("/", 1)[0]
+            self.assertEqual((await tv.get(f"{base}/2.m4s")).status_code, 200)
+            self.assertIn("converted.m3u8", (await tv.get(cast["stream"])).text)
+            self.assertIn("0.ts", (await tv.get(f"{base}/converted.m3u8")).text)
+        await self.client.delete(f'/api/v1/playback/{session["id"]}')
+        self.assertEqual((await self.client.get(f"{prefix}/2.m4s")).status_code, 404)
+
+    async def test_browser_ready_copy_plays_directly_and_the_library_file_is_kept(self):
+        from backend.agents.playable import PlayableCopies
+
+        mkv, facts, asset = await self.make_mkv()
+        copies = PlayableCopies(self.accounts, self.nodes)
+        # The MP4 fixture already plays as it is; only the MKV needs a copy.
+        self.assertEqual([p[0] for p in copies.pending()], [asset])
+        await copies.run_pending()
+        self.assertEqual(copies.pending(), [])
+        record = self.catalogue.asset(self.owner, asset)["playable"]
+        made = self.nodes.local().path("cache", record["path"])
+        copy = await probe_file(made)
+        self.assertIn("mp4", copy["format"])
+        self.assertEqual(copy["video_codec"], "h264")
+        # AAC stereo first, made from the AC-3; every soundtrack still there.
+        self.assertEqual([t["codec"] for t in copy["audio_tracks"]], ["aac", "ac3", "aac"])
+        self.assertTrue(copy["audio_tracks"][0]["default"])
+        self.assertEqual([t["codec"] for t in copy["subtitle_tracks"]], ["mov_text"])
+        head = made.read_bytes()[: 1024 * 1024]
+        self.assertLess(head.find(b"moov"), head.find(b"mdat"))  # +faststart
+        self.assertEqual((await probe_file(mkv))["version"], facts["version"])
+        session = await self.start(asset_id=asset)
+        self.assertEqual(session["mode"], "direct")
+        media = await self.client.get(session["url"], headers={"Range": "bytes=0-99"})
+        self.assertEqual(media.status_code, 206)
+        self.assertEqual(media.content, made.read_bytes()[:100])
+        # The other soundtrack is the library file's, copied live.
+        other = await self.start(asset_id=asset, audio_index=facts["audio_tracks"][1]["index"])
+        self.assertEqual(other["mode"], "copy")
+
+
+class StreamTests(unittest.IsolatedAsyncioTestCase):
+    def test_piece_plans(self):
+        from backend.agents.hls_cache import convert_plan, copy_plan
+
+        self.assertEqual(convert_plan(13), [0, 2, 4, 6, 12])
+        self.assertEqual(convert_plan(13, 1), [0, 6, 12])
+        self.assertEqual(convert_plan(3), [0, 2])
+        second = 1_000_000
+        keys = [0, 1 * second, 2.5 * second, 3 * second, 5 * second, 5.5 * second]
+        self.assertEqual(copy_plan(keys), [0, 2, 4])
+
+    async def test_undecodable_video_fails_in_seconds_not_after_ninety(self):
+        if not executable("ffmpeg") or not executable("ffprobe"):
+            self.skipTest("Packaged media tools required")
+        from backend.agents.hls_cache import HLSCache
+        from backend.agents.node_executor import NodeError
+        from backend.agents.media_state import file_version
+        import time
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = await make_video(root, seconds=4)
+            # A decoder that can't read a frame logs an error for each one.
+            broken = root / "ffmpeg"
+            broken.write_text(
+                "#!/bin/sh\nwhile true; do echo 'Error while decoding stream #0:0: "
+                "Function not implemented' >&2; sleep 0.002; done\n"
+            )
+            broken.chmod(0o755)
+            cache = HLSCache(root / "cache")
+            started = time.monotonic()
+            with patch("backend.agents.hls_cache.executable", return_value=str(broken)):
+                with self.assertRaises(NodeError) as caught:
+                    await cache.segment(
+                        source,
+                        {"session_id": "c" * 32, "index": 0, "version": file_version(source),
+                         "audio_index": None, "plan": 2},
+                    )
+            self.assertLess(time.monotonic() - started, 20)
+            self.assertIn("Function not implemented", str(caught.exception))
+            self.assertEqual(cache.jobs, {})
 
 
 class RangeTests(unittest.TestCase):

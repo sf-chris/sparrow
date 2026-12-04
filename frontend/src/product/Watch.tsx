@@ -24,7 +24,9 @@ import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
 
 type Playback = {
   id: string;
-  mode: "direct" | "hls";
+  /** direct: the file (or its browser-ready copy); copy: the video as it is,
+   * cut into pieces with the sound converted; hls: converted for this browser. */
+  mode: "direct" | "copy" | "hls";
   url: string;
   position: number;
   duration: number;
@@ -56,6 +58,24 @@ const NATIVE_HLS =
   typeof document !== "undefined" &&
   !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
 const absolute = (path: string) => new URL(path, window.location.href).href;
+/** The video this browser decodes, as the server names it. HEVC and AV1 count
+ * only when their 10-bit profiles play too (most such files are 10-bit). A
+ * browser that streams through hls.js needs Media Source support as well. */
+const decodes = (element: HTMLVideoElement | null) => {
+  const plays = (codecs: string[]) =>
+    codecs.every((c) => {
+      const type = `video/mp4; codecs="${c}"`;
+      return (
+        !!element?.canPlayType(type) &&
+        (NATIVE_HLS || !!window.MediaSource?.isTypeSupported?.(type))
+      );
+    });
+  const found = ["h264"];
+  if (element?.canPlayType('video/webm; codecs="vp9"')) found.push("vp9");
+  if (plays(["hvc1.1.6.L120.90", "hvc1.2.4.L120.90"])) found.push("hevc");
+  if (plays(["av01.0.08M.08", "av01.0.08M.10"])) found.push("av1");
+  return found;
+};
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 const stamp = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds || 0));
@@ -273,9 +293,7 @@ function Player({
       .then(async () => {
         if (current !== generation.current) return;
         try {
-          const supported = ["h264"];
-          if (video.current?.canPlayType('video/webm; codecs="vp9"'))
-            supported.push("vp9");
+          const supported = decodes(video.current);
           const next = await post<Playback>("/playback", {
             asset_id: asset.id,
             audio_index: audio,
@@ -332,7 +350,10 @@ function Player({
     let disposed = false,
       destroy = () => {};
     const metadata = () => {
-      element.currentTime = session.position;
+      // hls.js starts at the place itself; seeking again made it fetch the
+      // first piece a second time.
+      if (Math.abs(element.currentTime - session.position) > 1)
+        element.currentTime = session.position;
       void element.play().catch(() => {});
     };
     // A browser that plays the address itself gets it from the source effect
@@ -404,7 +425,9 @@ function Player({
     applied.current = source;
     const resumed = () => {
       setError("");
-      element.currentTime = at;
+      // A seek to where it already is makes some players fetch the first
+      // piece again.
+      if (Math.abs(element.currentTime - at) > 0.5) element.currentTime = at;
       if (resume) void element.play().catch(() => {});
     };
     element.addEventListener("loadedmetadata", resumed, { once: true });
