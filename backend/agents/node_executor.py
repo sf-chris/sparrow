@@ -32,6 +32,7 @@ READ_CHUNK = 1024 * 1024
 TRANSIENT_KINDS = (
     "read", "stat", "hls_segment", "hls_keyframes", "subtitle_extract", "subtitle_pictures",
     "download_select", "download_status", "browse",
+    "tv_discover", "tv_status", "tv_play", "tv_control",
 )
 _TRANSIENT_SQL = ",".join(f"'{kind}'" for kind in TRANSIENT_KINDS)
 RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.I)
@@ -257,6 +258,13 @@ class Executor:
         self.jobs = {}
         # More for capabilities(), from whoever runs this computer (updates).
         self.extra = None
+        # TVs on this computer's network (tv_devices.py). A Sparrow Node looks;
+        # the server's own computer only when told (SPARROW_TVS=on), since a
+        # container's network can't see the house. server_url is how this
+        # computer reaches the server, so a TV beside it can too.
+        self.look_for_tvs = os.getenv("SPARROW_TVS", "").lower() in ("1", "on", "true", "yes")
+        self.server_url = None
+        self._tv_finder = None
         self._mutation_lock = asyncio.Lock()
         self._operation_locks = WeakValueDictionary()
         self._last_prune = 0
@@ -459,8 +467,24 @@ class Executor:
             "downloader_state": self.downloader_state
             or ("running" if self.downloader and self.downloader.get("type") != "none" else "none"),
             "speech": self.speech_status(),
+            **self.tv_capabilities(),
             **(self.extra() if self.extra else {}),
         }
+
+    def tv_finder(self):
+        if self._tv_finder is None:
+            from .tv_devices import Finder
+
+            self._tv_finder = Finder()
+        return self._tv_finder
+
+    def tv_capabilities(self):
+        if not self.look_for_tvs:
+            return {}
+        try:
+            return {"tvs": self.tv_finder().snapshot()}
+        except Exception as exc:  # Never let a TV look stop a heartbeat.
+            return {"tvs": {"tvs": [], "looked": 0, "problem": f"TV check failed: {type(exc).__name__}"}}
 
     def speech_status(self):
         """Whether this computer can listen to soundtracks, and on what (see speech_setup)."""
@@ -620,6 +644,15 @@ class Executor:
             )
         if kind.startswith("download_"):
             return await self._download(kind, args)
+        if kind.startswith("tv_"):
+            if not self.look_for_tvs:
+                raise NodeError("This computer doesn't look for TVs.")
+            from .tv_devices import TvError, operate
+
+            try:
+                return await operate(self, kind, args)
+            except TvError as exc:
+                raise NodeError(str(exc)) from exc
         if kind in ("browse", "make_folder"):
             from .folders import FolderError, browse, make_folder
 
