@@ -276,6 +276,10 @@ async def lifespan(app: FastAPI):
     migration_task=asyncio.create_task(catalogue.migrate_verified_legacy(broadcast))
     moves_task = asyncio.create_task(moves.loop())
     found_task = asyncio.create_task(found.loop())
+    playable_task = (
+        asyncio.create_task(playable.loop())
+        if os.getenv("SPARROW_PLAYABLE_COPIES", "on") != "off" else None
+    )
     from .agents import title_index
     titles = title_index.current()
     if titles:
@@ -291,6 +295,8 @@ async def lifespan(app: FastAPI):
     migration_task.cancel()
     moves_task.cancel()
     found_task.cancel()
+    if playable_task:
+        playable_task.cancel()
     await agent_service.shutdown()
     await nodes.local().shutdown()
     downloader_task.cancel()
@@ -1391,6 +1397,9 @@ install_curation(app, accounts, lambda: agent_service)
 subtitles = install_subtitles(app, accounts, nodes, catalogue, lambda: agent_service)
 from .agents.playback import install_playback
 playback = install_playback(app, storage, accounts, nodes, catalogue)
+from .agents.playable import PlayableCopies
+# Browser-ready copies beside the library (SPARROW_PLAYABLE_COPIES=off to stop).
+playable = PlayableCopies(accounts, nodes)
 from .agents.connect import install_connect
 connect = install_connect(app, DATA_DIR)
 from .agents.discovery import install_discovery

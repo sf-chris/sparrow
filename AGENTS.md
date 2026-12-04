@@ -164,7 +164,14 @@ Everything new lives in `backend/agents/`:
   Each playback session also has a signed cast link (`/api/v1/cast/…`) that a
   TV can fetch without a sign-in; it ends with the session, the sign-in that
   started it or the viewer's access. Its converted stream carries the chosen
-  subtitle so AirPlay shows it.
+  subtitle so AirPlay shows it. A browser that decodes the file's video
+  (Watch reports H.264, HEVC, AV1) gets it copied as it is, cut at its own
+  keyframes into fragmented MP4 with only the sound made AAC (`hls_cache.py`,
+  mode `copy`); otherwise it converts, opening in 2-second pieces. Once a
+  file is in the library, the computer holding it makes a browser-ready MP4
+  copy in its cache (`playable.py`: video copied, AAC stereo first, other
+  soundtracks MP4 can carry, text subtitles, +faststart) for direct play; the
+  library file is never changed (`SPARROW_PLAYABLE_COPIES=off` stops it).
 - `connect.py`, `acme.py` — Sparrow Connect on this server (Settings →
   Connections), off until an administrator turns it on. It registers with the
   shared service, gets its own certificate for `<id>.h.streamsparrow.com` by a

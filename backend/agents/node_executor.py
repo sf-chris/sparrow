@@ -30,7 +30,7 @@ READ_CHUNK = 1024 * 1024
 # Operations whose results are read once: delivered results are cleared and
 # their records pruned, so reads, polls and rendered pictures do not pile up.
 TRANSIENT_KINDS = (
-    "read", "stat", "hls_segment", "subtitle_extract", "subtitle_pictures",
+    "read", "stat", "hls_segment", "hls_keyframes", "subtitle_extract", "subtitle_pictures",
     "download_select", "download_status", "browse",
 )
 _TRANSIENT_SQL = ",".join(f"'{kind}'" for kind in TRANSIENT_KINDS)
@@ -441,6 +441,10 @@ class Executor:
             "roots": result,
             "probe": bool(executable("ffprobe")),
             "transcode": bool(executable("ffmpeg")),
+            # Streams this node prepares: 2 = copied video and a short opening
+            # (hls_cache), and browser-ready copies made beside the library.
+            "hls": 2,
+            "playable": bool(executable("ffmpeg")),
             "subtitle_model": (
                 __import__(
                     "backend.agents.subtitle_node", fromlist=["model_path"]
@@ -708,12 +712,22 @@ class Executor:
             from .subtitle_node import audio_copy
 
             return await audio_copy(self, path, args)
-        if kind == "hls_segment":
+        if kind in ("hls_segment", "hls_keyframes"):
             if self._hls_cache is None:
                 from .hls_cache import HLSCache
 
                 self._hls_cache = HLSCache(self.cache_root)
+            if kind == "hls_keyframes":
+                if path.suffix.lower() not in VIDEO_EXTENSIONS:
+                    raise NodeError("Choose a supported video file.")
+                return await self._hls_cache.keyframes(path, args)
             return await self._hls_cache.segment(path, args)
+        if kind == "playable_copy":
+            from .playable import make_copy
+
+            if path.suffix.lower() not in VIDEO_EXTENSIONS or root_id == "cache":
+                raise NodeError("Choose a supported video file.")
+            return await make_copy(self, root_id, args["path"], path, args)
         if kind == "subtitle_extract":
             if args.get("version") != file_version(path):
                 raise NodeError("The file changed since track selection.")

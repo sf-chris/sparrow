@@ -24,10 +24,10 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .hls_cache import COPY_CODECS, COPY_GROUP, bit_depth, convert_plan, copy_plan
 from .media_state import language_code
 from .node_executor import NodeError, READ_CHUNK, canonical
 
-SEGMENT_SECONDS = 6
 TEXT_SUBTITLES = ("subrip", "ass", "ssa", "webvtt", "mov_text", "text")
 # Converted segments start 1.4 s into the MPEG-TS clock (ffmpeg's default mux
 # delay), so subtitles carried in the stream map cue time 0 to that point.
@@ -308,6 +308,42 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             (nodes.info(node_id) or {}).get("capabilities", {}).get("transcode")
         )
 
+    def streams(node_id):
+        """Which streams a node prepares: 2 copies video and opens short."""
+        return int((nodes.info(node_id) or {}).get("capabilities", {}).get("hls") or 1)
+
+    def browser_ready(codec, pix_fmt):
+        """Video a browser that decodes this codec can take: 4:2:0, and 8-bit
+        for H.264 (10-bit H.264 plays almost nowhere)."""
+        if codec not in COPY_CODECS:
+            return False
+        if not pix_fmt:
+            return True
+        return "420" in pix_fmt and not (codec == "h264" and bit_depth(pix_fmt) > 8)
+
+    async def copy_pieces(asset):
+        """Where a copied stream's pieces start (µs), from the file's keyframes;
+        None if they aren't known within a few seconds (it then converts)."""
+        try:
+            index = await nodes.execute(
+                asset["node_id"],
+                "hls_keyframes",
+                {
+                    "root_id": asset["root_id"],
+                    "path": asset["path"],
+                    "version": asset["facts"]["version"],
+                    # A file never read before is read in the background.
+                    "wait": 6,
+                },
+                timeout=10,
+            )
+        except NodeError:
+            return None
+        if not browser_ready(index.get("codec"), index.get("pix_fmt")):
+            return None
+        keyframes = index["keyframes_us"]
+        return [keyframes[i] for i in copy_plan(keyframes, COPY_GROUP)]
+
     class Input(BaseModel):
         model_config = ConfigDict(extra="forbid")
 
@@ -415,6 +451,31 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             )
         )
         mode = "direct" if direct else "hls"
+        source = pieces = None
+        if not direct and not body.force_transcode and facts["video_codec"] in body.supported_video:
+            # A browser-ready copy made beside the library plays directly.
+            ready = asset.get("playable") or {}
+            if (
+                (ready.get("source") or {}).get("version") == facts["version"]
+                and chosen == ready.get("audio_source")
+                and browser_ready(ready.get("video_codec"), ready.get("pix_fmt"))
+            ):
+                source = {k: ready[k] for k in ("root_id", "path", "version")}
+                try:
+                    await nodes.execute(asset["node_id"], "stat", source, timeout=20)
+                    mode = "direct"
+                except NodeError:
+                    source = None
+            # Otherwise the video is copied as it is, only the sound converted.
+            if (
+                mode != "direct"
+                and facts["video_codec"] in COPY_CODECS
+                and converts(asset["node_id"])
+                and streams(asset["node_id"]) >= 2
+            ):
+                pieces = await copy_pieces(asset)
+                if pieces:
+                    mode = "copy"
         if mode == "hls" and not converts(asset["node_id"]):
             report(request, asset, "start", True)
             raise HTTPException(
@@ -472,6 +533,10 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             "audio_index": chosen,
             "version": facts["version"],
             "duration": facts["duration"],
+            # Converted pieces open 2 s long where the node can (see hls_cache).
+            **({"plan": 2} if streams(asset["node_id"]) >= 2 else {}),
+            **({"pieces": pieces} if pieces else {}),
+            **({"source": source} if source else {}),
             "preferences": prefs,
             "position": position,
             # What this session offered, so a cast link resolves the same
@@ -510,7 +575,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             "audio_index": chosen,
             "url": (
                 f"/api/v1/playback/{identity}/media"
-                if direct
+                if mode == "direct"
                 else f"/api/v1/playback/{identity}/hls/index.m3u8"
             ),
             "subtitles": [
@@ -534,7 +599,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             # as this session does; "stream" is the converted stream that can
             # also carry a chosen subtitle (?subtitle=index) to the TV.
             "cast": {
-                "url": f"{cast}/media" if direct else f"{cast}/hls/video.m3u8",
+                "url": f"{cast}/media" if mode == "direct" else f"{cast}/hls/video.m3u8",
                 "stream": (
                     f"{cast}/hls/index.m3u8" if converts(asset["node_id"]) else None
                 ),
@@ -545,27 +610,46 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             },
         }
 
-    def segments(data):
-        return math.ceil(data["duration"] / SEGMENT_SECONDS)
+    def plan(data):
+        """Where the converted pieces start (seconds)."""
+        return convert_plan(data["duration"], data.get("plan", 1))
 
-    def media_playlist(data):
-        duration = data["duration"]
+    def piece_starts(data):
+        """Where the copied pieces start (seconds); the first at 0."""
+        return [0.0] + [us / 1_000_000 for us in data["pieces"][1:]]
+
+    def listing(starts, duration, name, header):
+        lengths = [
+            max(0.001, (starts[i + 1] if i + 1 < len(starts) else duration) - starts[i])
+            for i in range(len(starts))
+        ]
         lines = [
             "#EXTM3U",
-            "#EXT-X-VERSION:3",
+            *header,
             "#EXT-X-PLAYLIST-TYPE:VOD",
-            "#EXT-X-TARGETDURATION:6",
+            f"#EXT-X-TARGETDURATION:{max(1, math.ceil(max(lengths, default=1)))}",
             "#EXT-X-MEDIA-SEQUENCE:0",
         ]
-        for index in range(segments(data)):
-            lines.extend(
-                [
-                    f"#EXTINF:{min(SEGMENT_SECONDS, duration-index*SEGMENT_SECONDS):.6f},",
-                    f"{index}.ts",
-                ]
-            )
+        for index, length in enumerate(lengths):
+            lines.extend([f"#EXTINF:{length:.6f},", name(index)])
         lines.append("#EXT-X-ENDLIST")
         return playlist_response(lines)
+
+    def media_playlist(data):
+        """The converted stream: H.264 in MPEG-TS, any browser or TV."""
+        return listing(plan(data), data["duration"], lambda i: f"{i}.ts", ["#EXT-X-VERSION:3"])
+
+    def copy_playlist(data):
+        """The copied stream: the video as it is, in fragmented MP4."""
+        return listing(
+            piece_starts(data),
+            data["duration"],
+            lambda i: f"{i}.m4s",
+            ["#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS", '#EXT-X-MAP:URI="init.mp4"'],
+        )
+
+    def session_playlist(data):
+        return copy_playlist(data) if data["mode"] == "copy" else media_playlist(data)
 
     def playlist_response(lines):
         return Response(
@@ -575,8 +659,38 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         )
 
     async def serve_segment(request, session_id, data, asset, index, allowed=None):
-        if not 0 <= index < segments(data):
+        """A converted piece."""
+        if not 0 <= index < len(plan(data)):
             raise HTTPException(404, "Playback segment not found.")
+        return await prepared_piece(
+            request, asset, allowed, "video/mp2t",
+            {
+                "session_id": session_id,
+                "index": index,
+                **({"plan": data["plan"]} if "plan" in data else {}),
+            },
+            data,
+        )
+
+    async def serve_copy(request, session_id, data, asset, index, allowed=None):
+        """A copied piece, or (index -1) the copied stream's init segment."""
+        if data["mode"] != "copy" or not -1 <= index < len(data["pieces"]):
+            raise HTTPException(404, "Playback segment not found.")
+        at = data.get("position", 0) * 1_000_000
+        start = max(0, sum(1 for us in data["pieces"] if us <= at) - 1)
+        return await prepared_piece(
+            request, asset, allowed, "video/mp4",
+            {
+                "session_id": session_id,
+                "index": index,
+                "kind": "copy",
+                "group": COPY_GROUP,
+                "start": start,
+            },
+            data,
+        )
+
+    async def prepared_piece(request, asset, allowed, content_type, args, data):
         try:
             prepared = await nodes.execute(
                 asset["node_id"],
@@ -585,9 +699,8 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                     "root_id": asset["root_id"],
                     "path": asset["path"],
                     "version": data["version"],
-                    "session_id": session_id,
-                    "index": index,
                     "audio_index": data["audio_index"],
+                    **args,
                 },
                 timeout=90,
             )
@@ -598,7 +711,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 root_id="cache",
                 path=prepared["path"],
                 version=prepared["version"],
-                content_type="video/mp2t",
+                content_type=content_type,
                 allowed=allowed,
             )
         except NodeError as exc:
@@ -653,14 +766,14 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         row, data, asset = session(request, session_id)
         if data["mode"] != "direct":
             raise HTTPException(409, "Use the prepared playback stream.")
-        return await read_response(request, asset)
+        return await read_response(request, asset, **data.get("source", {}))
 
     @router.get("/playback/{session_id}/hls/index.m3u8")
     def playlist(session_id: str, request: Request):
         _, data, asset = session(request, session_id)
-        if data["mode"] != "hls":
+        if data["mode"] not in ("hls", "copy"):
             raise HTTPException(409, "This session uses direct playback.")
-        return media_playlist(data)
+        return session_playlist(data)
 
     @router.get("/playback/{session_id}/hls/{index}.ts")
     async def segment(session_id: str, index: int, request: Request):
@@ -668,6 +781,16 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         if data["mode"] != "hls":
             raise HTTPException(404, "Playback segment not found.")
         return await serve_segment(request, session_id, data, asset, index)
+
+    @router.get("/playback/{session_id}/hls/init.mp4")
+    async def copy_init(session_id: str, request: Request):
+        _, data, asset = session(request, session_id)
+        return await serve_copy(request, session_id, data, asset, -1)
+
+    @router.get("/playback/{session_id}/hls/{index}.m4s")
+    async def copy_segment(session_id: str, index: int, request: Request):
+        _, data, asset = session(request, session_id)
+        return await serve_copy(request, session_id, data, asset, index)
 
     @router.get("/playback/{session_id}/subtitles/{index}.vtt")
     async def subtitles(session_id: str, index: int, request: Request):
@@ -703,7 +826,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         _, data, asset, allowed = cast_session(request, token)
         if data["mode"] != "direct":
             raise HTTPException(409, "Use the cast stream for this video.")
-        return await read_response(request, asset, allowed=allowed)
+        return await read_response(request, asset, allowed=allowed, **data.get("source", {}))
 
     @router.api_route("/cast/{token}/hls/index.m3u8", methods=["GET", "HEAD"])
     def cast_stream(
@@ -732,14 +855,32 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 + f'DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="subs/{subtitle}.m3u8"'
             )
             info += ',SUBTITLES="subs"'
-        lines.extend([f"#EXT-X-STREAM-INF:{info}", "video.m3u8"])
+        lines.extend([f"#EXT-X-STREAM-INF:{info}", "converted.m3u8"])
         return playlist_response(lines)
 
     @router.api_route("/cast/{token}/hls/video.m3u8", methods=["GET", "HEAD"])
     def cast_video(token: str, request: Request):
+        """The stream as this session plays it (what Safari and AirPlay fetch)."""
+        _, data, asset, _ = cast_session(request, token)
+        converted_stream(asset, data)
+        return session_playlist(data)
+
+    @router.api_route("/cast/{token}/hls/converted.m3u8", methods=["GET", "HEAD"])
+    def cast_converted(token: str, request: Request):
+        """Always the converted stream: the one subtitles are timed against."""
         _, data, asset, _ = cast_session(request, token)
         converted_stream(asset, data)
         return media_playlist(data)
+
+    @router.api_route("/cast/{token}/hls/init.mp4", methods=["GET", "HEAD"])
+    async def cast_copy_init(token: str, request: Request):
+        row, data, asset, allowed = cast_session(request, token)
+        return await serve_copy(request, row["id"], data, asset, -1, allowed)
+
+    @router.api_route("/cast/{token}/hls/{index}.m4s", methods=["GET", "HEAD"])
+    async def cast_copy_segment(token: str, index: int, request: Request):
+        row, data, asset, allowed = cast_session(request, token)
+        return await serve_copy(request, row["id"], data, asset, index, allowed)
 
     @router.api_route("/cast/{token}/hls/{index}.ts", methods=["GET", "HEAD"])
     async def cast_segment(token: str, index: int, request: Request):
@@ -833,7 +974,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 "UPDATE playback_sessions SET closed=1 WHERE id=?", (session_id,)
             )
         # A direct session may have converted too, for a TV's stream.
-        if data["mode"] == "hls" or converts(asset["node_id"]):
+        if data["mode"] in ("hls", "copy") or converts(asset["node_id"]):
             try:
                 await nodes.execute(
                     asset["node_id"], "hls_stop", {"session_id": session_id}, timeout=10
