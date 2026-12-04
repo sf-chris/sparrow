@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
+  Airplay,
   ArrowLeft,
   Captions,
+  Cast,
   Maximize,
   Minimize,
   Minus,
@@ -19,7 +21,6 @@ import {
 import { api, patch, post, type Asset, type Effective, type Item } from "./api";
 import { type Caption } from "./SubtitleRepair";
 import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
-import { APPLE_DEVICE, PlayOnTv } from "./TvRemote";
 
 type Playback = {
   id: string;
@@ -31,6 +32,9 @@ type Playback = {
   duration: number;
   audio_index: number | null;
   subtitles: Caption[];
+  /** Set by the player when one stream hands over to the next: keep playing
+   * (or stay paused) at the place the last one reached. */
+  resume?: boolean;
   /** Addresses a TV can fetch without this browser's sign-in. */
   cast: {
     url: string;
@@ -51,11 +55,47 @@ type TvVideo = HTMLVideoElement & {
   webkitCurrentPlaybackTargetIsWireless?: boolean;
   webkitEnterFullscreen?: () => void;
 };
-const AIRPLAY_EVENTS =
+/** What a playback session is asked for: a soundtrack, and the forms this
+ * browser has failed to play (direct: the file; copy: the video as it is). */
+type Form = "direct" | "copy";
+type Choice = { audio?: number; avoid: Form[] };
+type SessionState = { open: boolean; served: number; error: string | null };
+/** A form a browser took and couldn't play is remembered for that video codec
+ * on this browser for two weeks, so the next play goes straight to one that
+ * works. */
+const AVOID_DAYS = 14;
+function avoided(codec: string): Form[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`sparrow.avoid.${codec}`) || "null");
+    if (saved && saved.until > Date.now() && Array.isArray(saved.forms)) return saved.forms;
+  } catch {
+    // Storage blocked or garbled: nothing remembered.
+  }
+  return [];
+}
+function avoid(codec: string, forms: Form[]) {
+  try {
+    localStorage.setItem(
+      `sparrow.avoid.${codec}`,
+      JSON.stringify({ forms, until: Date.now() + AVOID_DAYS * 86400000 }),
+    );
+  } catch {
+    // Private browsing: remembered for this play only.
+  }
+}
+// Page full screen keeps Sparrow's controls; an iPhone has none, and its own
+// player (with AirPlay, sound and subtitle menus) takes the whole screen instead.
+const PAGE_FULLSCREEN =
+  typeof document !== "undefined" &&
+  !!(document.fullscreenEnabled ||
+    (document as Document & { webkitFullscreenEnabled?: boolean }).webkitFullscreenEnabled);
+// Stalls: no new picture for this long while it should play. Before a stream's
+// first picture the wait is shorter: a stream that never starts is a format
+// this browser can't play, and the next one is tried.
+const FIRST_PICTURE_MS = 12000;
+const STALL_MS = 20000;
+const AIRPLAY =
   typeof window !== "undefined" && "WebKitPlaybackTargetAvailabilityEvent" in window;
-// Chrome and other browsers on an iPhone are WebKit too and can AirPlay, but
-// may not announce it to the page: offer AirPlay on Apple devices regardless.
-const AIRPLAY = AIRPLAY_EVENTS || APPLE_DEVICE;
 const NATIVE_HLS =
   typeof document !== "undefined" &&
   !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
@@ -163,16 +203,36 @@ function Player({
   const active = useRef<Playback | null>(null);
   const sequence = useRef(0);
   const generation = useRef(0);
-  const queue = useRef<Promise<void>>(Promise.resolve());
   const [session, setSession] = useState<Playback | null>(null);
-  const [audio, setAudio] = useState<number | undefined>(undefined);
-  const [attempt, setAttempt] = useState(0);
-  const [transcode, setTranscode] = useState(false);
+  const codec = asset.facts.video_codec || "";
+  // What the current stream was asked for; a change opens the next stream
+  // while this one plays on, and hands over only once it's ready.
+  const choice = useRef<Choice>({ avoid: avoided(codec) });
+  const [avoiding, setAvoiding] = useState<Form[]>(choice.current.avoid);
+  // The last stream asked for, which Try again asks for again.
+  const attempt = useRef<{ next: Choice; label: string }>({ next: choice.current, label: "" });
+  const [audioWanted, setAudioWanted] = useState<number | undefined>(undefined);
+  const [switching, setSwitching] = useState("");
+  const switchingNow = useRef(false);
   const [error, setError] = useState("");
+  // While an error shows, the watchdog waits for the viewer (Retry).
+  const showingError = useRef(false);
+  showingError.current = !!error;
   const [progressError, setProgressError] = useState("");
   const [busy, setBusy] = useState(true);
   const [subtitle, setSubtitle] = useState(-1);
+  // The subtitles the viewer chose (undefined: none chosen yet, so their
+  // preferences decide; null: off). Kept across streams by language, because
+  // a soundtrack's prepared subtitles differ from another's.
+  const wantedSubtitle = useRef<{ index: number; language: string; title?: string } | null | undefined>(undefined);
   const [waiting, setWaiting] = useState(false);
+  // Whether the viewer wants it playing; a stall is only a stall while they do.
+  const intent = useRef<"play" | "pause">("play");
+  // Set while this player itself swaps the stream, so its pause isn't theirs.
+  const swapping = useRef(false);
+  const progress = useRef({ at: 0, time: -1, started: false });
+  const recovering = useRef(false);
+  const reloaded = useRef(0);
   const screen = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -183,6 +243,8 @@ function Player({
   // Whether a TV is in reach, and whether this video is playing on one.
   const [tvs, setTvs] = useState(false);
   const [tv, setTv] = useState<"off" | "connecting" | "on">("off");
+  const tvState = useRef(tv);
+  tvState.current = tv;
   const applied = useRef("");
   // The controls and title show while the pointer moves, while paused and
   // while the panel is open; otherwise they fade after a moment.
@@ -205,9 +267,8 @@ function Player({
   const upNext = siblings.data?.assets
     .filter((a) => a.state === "ready" && a.episode && order(a) > order(asset))
     .sort((a, b) => order(a) - order(b))[0];
-  const shown = chrome || !playing || panel || busy || tv !== "off";
+  const shown = chrome || !playing || panel || busy || !!switching || tv !== "off";
   const navigate = useNavigate();
-  const location = useLocation();
   const back = () =>
     (window.history.state?.idx ?? 0) > 0
       ? navigate(-1)
@@ -240,39 +301,73 @@ function Player({
   useEffect(() => {
     const change = () => setFull(document.fullscreenElement === screen.current);
     document.addEventListener("fullscreenchange", change);
-    return () => document.removeEventListener("fullscreenchange", change);
+    const element = video.current;
+    const begin = () => setFull(true);
+    const end = () => setFull(false);
+    // An iPhone's own full-screen player.
+    element?.addEventListener("webkitbeginfullscreen", begin);
+    element?.addEventListener("webkitendfullscreen", end);
+    return () => {
+      document.removeEventListener("fullscreenchange", change);
+      element?.removeEventListener("webkitbeginfullscreen", begin);
+      element?.removeEventListener("webkitendfullscreen", end);
+    };
   }, []);
   useEffect(() => {
     if (video.current) video.current.muted = muted;
   }, [muted, session?.id]);
+  function play(element: HTMLVideoElement) {
+    intent.current = "play";
+    progress.current.at = performance.now();
+    void element.play().catch((e: Error) => {
+      // A browser that won't start without a tap waits for one.
+      if (e.name === "NotAllowedError") intent.current = "pause";
+    });
+  }
   function toggle() {
     const element = video.current;
     if (!element) return;
-    if (element.paused) void element.play().catch(() => {});
-    else element.pause();
+    if (element.paused) play(element);
+    else {
+      intent.current = "pause";
+      element.pause();
+    }
   }
   function seek(to: number) {
     const element = video.current;
     if (!element) return;
     element.currentTime = Math.max(0, Math.min(to, element.duration || to));
+    progress.current.at = performance.now();
     setTime(element.currentTime);
   }
   function fullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else if (screen.current?.requestFullscreen)
-      void screen.current.requestFullscreen().catch(() => {});
-    // An iPhone has no page full screen; its own player does it instead.
-    else
-      (video.current as TvVideo | null)?.webkitEnterFullscreen?.();
+    const element = video.current as TvVideo | null;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    const own = () => {
+      try {
+        element?.webkitEnterFullscreen?.();
+      } catch {
+        // Not loaded yet: the next tap works.
+      }
+    };
+    if (PAGE_FULLSCREEN && screen.current?.requestFullscreen)
+      void screen.current.requestFullscreen().catch(own);
+    else own();
   }
   const position = useRef<number | undefined>(undefined);
-  const save = async (ended = false, keepalive = false) => {
-    const current = active.current,
-      element = video.current;
-    if (!current || !element || element.readyState < 1) return;
+  const save = async (
+    target: Playback | null = active.current,
+    ended = false,
+    keepalive = false,
+  ) => {
+    const element = video.current;
+    if (!target || !element || element.readyState < 1) return;
     position.current = element.currentTime;
     try {
-      await api(`/playback/${current.id}/progress`, {
+      await api(`/playback/${target.id}/progress`, {
         method: "PUT",
         keepalive,
         body: JSON.stringify({
@@ -283,81 +378,204 @@ function Player({
       });
       setProgressError("");
     } catch (e) {
-      setProgressError(`Couldn’t save your place. ${(e as Error).message}`);
+      // A stream that was handed over no longer owns the place: not an error.
+      if (target === active.current)
+        setProgressError(`Couldn’t save your place. ${(e as Error).message}`);
     }
   };
-  useEffect(() => {
+  const close = (target: Playback) =>
+    api(`/playback/${target.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+  function chooseSubtitles(next: Playback) {
+    const wanted = wantedSubtitle.current;
+    if (wanted === null) return setSubtitle(-1);
+    if (wanted) {
+      const same =
+        next.subtitles.find((t) => t.index === wanted.index && t.language === wanted.language) ??
+        next.subtitles.find(
+          (t) => t.language === wanted.language && (t.title || "") === (wanted.title || ""),
+        ) ??
+        next.subtitles.find((t) => t.language === wanted.language);
+      return setSubtitle(same?.index ?? -1);
+    }
+    const prefs = preferences.values;
+    const preferred = next.subtitles.find(
+      (t) =>
+        prefs.subtitle_languages.includes(t.language) ||
+        prefs.subtitle_languages.some((l) => t.language.startsWith(l)),
+    );
+    setSubtitle(
+      prefs.subtitle_mode === "off"
+        ? -1
+        : (preferred?.index ??
+            (prefs.subtitle_mode === "always" ? (next.subtitles[0]?.index ?? -1) : -1)),
+    );
+  }
+  /** Open a stream for this choice. With one already playing, it plays on
+   * while the next is made ready (the piece where it starts, prepared on the
+   * computer holding the file); only then does the picture hand over, at the
+   * place it has reached. A next stream that can't be made leaves the current
+   * one playing and says why. */
+  async function open(next: Choice, label = "") {
     const current = ++generation.current;
-    setBusy(true);
+    attempt.current = { next, label };
+    const element = video.current;
+    const previous = active.current;
+    if (previous) {
+      // No label: the same stream started again (after a stall or expiry).
+      setSwitching(label || "again");
+      switchingNow.current = true;
+    } else setBusy(true);
     setError("");
-    setSession(null);
-    queue.current = queue.current
-      .catch(() => {})
-      .then(async () => {
-        if (current !== generation.current) return;
-        try {
-          const supported = decodes(video.current);
-          const next = await post<Playback>("/playback", {
-            asset_id: asset.id,
-            audio_index: audio,
-            position: position.current,
-            force_transcode: transcode,
-            supported_video: supported,
-          });
-          if (current !== generation.current) {
-            await api(`/playback/${next.id}`, { method: "DELETE" });
-            return;
-          }
-          active.current = next;
-          sequence.current = 0;
-          setSession(next);
-          const prefs = preferences.values;
-          const preferred = next.subtitles.find(
-            (t) =>
-              prefs.subtitle_languages.includes(t.language) ||
-              prefs.subtitle_languages.some((l) => t.language.startsWith(l)),
-          );
-          setSubtitle(
-            prefs.subtitle_mode === "off"
-              ? -1
-              : (preferred?.index ??
-                  (prefs.subtitle_mode === "always"
-                    ? (next.subtitles[0]?.index ?? -1)
-                    : -1)),
-          );
-        } catch (e) {
-          if (current === generation.current) setError((e as Error).message);
-        } finally {
-          if (current === generation.current) setBusy(false);
-        }
+    let created: Playback | null = null;
+    try {
+      const here = element && element.readyState >= 1 && previous ? element.currentTime : position.current;
+      created = await post<Playback>("/playback", {
+        asset_id: asset.id,
+        audio_index: next.audio,
+        position: here,
+        avoid: next.avoid,
+        supported_video: decodes(element),
       });
+      if (created.mode !== "direct") await post(`/playback/${created.id}/prepare`);
+      if (current !== generation.current) {
+        void close(created);
+        return;
+      }
+      choice.current = next;
+      setAvoiding(next.avoid);
+      let started: Playback = created;
+      if (previous) {
+        const at = element && element.readyState >= 1 ? element.currentTime : created.position;
+        started = { ...created, position: at, resume: intent.current === "play" };
+        void save(previous, false, true).finally(() => close(previous));
+      }
+      active.current = started;
+      sequence.current = 0;
+      progress.current = { at: performance.now(), time: -1, started: false };
+      setSession(started);
+      chooseSubtitles(started);
+    } catch (e) {
+      if (created) void close(created);
+      if (current !== generation.current) return;
+      const message = (e as Error).message;
+      setError(previous && label ? `Couldn’t switch to ${label}. ${message}` : message);
+    } finally {
+      if (current === generation.current) {
+        setBusy(false);
+        setSwitching("");
+        setAudioWanted(undefined);
+        switchingNow.current = false;
+      }
+    }
+  }
+  useEffect(() => {
+    void open(choice.current);
     return () => {
       ++generation.current;
       const previous = active.current;
-      const saved = save(false, true);
       active.current = null;
-      if (previous)
-        void saved
-          .then(() =>
-            api(`/playback/${previous.id}`, {
-              method: "DELETE",
-              keepalive: true,
-            }),
-          )
-          .catch(() => {});
+      if (previous) void save(previous, false, true).finally(() => close(previous));
     };
-  }, [asset.id, audio, attempt, transcode]);
+  }, []);
+  /** A stream that stopped: ask the server what it knows, then start again,
+   * try the next form, or say what's wrong. Never an endless spinner. */
+  async function stalled(reason: "stall" | "error") {
+    const current = active.current;
+    if (!current || recovering.current || switchingNow.current) return;
+    recovering.current = true;
+    try {
+      const started = progress.current.started;
+      let state: SessionState | null = null;
+      try {
+        state = await api<SessionState>(`/playback/${current.id}/status`);
+      } catch {
+        state = null;
+      }
+      if (current !== active.current) return;
+      const safer = (remember: boolean) => {
+        if (current.mode === "hls") {
+          setError(
+            state?.error ||
+              "This video stopped and won’t start again here. Check the computer holding it is on, then try again.",
+          );
+          return;
+        }
+        const forms = [...new Set<Form>([...choice.current.avoid, current.mode as Form])];
+        if (remember) avoid(codec, forms);
+        return open({ ...choice.current, avoid: forms }, "a format this device plays");
+      };
+      // Ended (expired, or this device was signed out and in): start afresh.
+      if (!state || !state.open) return await open(choice.current, "");
+      if (state.error) {
+        // A copied stream the computer can't make may still convert.
+        if (current.mode === "copy") return await safer(false);
+        setError(state.error);
+        return;
+      }
+      const now = performance.now();
+      if (started && reason === "stall") {
+        // A stream that was playing: start it again here once; a second stop
+        // within a minute tries the next form.
+        if (now - reloaded.current > 60000) {
+          reloaded.current = now;
+          return await open(choice.current, "");
+        }
+        return await safer(false);
+      }
+      // Given to this browser and never shown: it can't play this form.
+      if (state.served > 0) return await safer(true);
+      if (now - reloaded.current > 60000) {
+        reloaded.current = now;
+        return await open(choice.current, "");
+      }
+      return await safer(false);
+    } finally {
+      recovering.current = false;
+      progress.current.at = performance.now();
+    }
+  }
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setInterval(() => {
+      const element = video.current;
+      if (!element) return;
+      const now = performance.now();
+      const watched = progress.current;
+      if (
+        document.visibilityState === "hidden" ||
+        intent.current !== "play" ||
+        switchingNow.current ||
+        recovering.current ||
+        showingError.current ||
+        element.ended ||
+        tvState.current !== "off"
+      ) {
+        watched.at = now;
+        return;
+      }
+      if (element.currentTime !== watched.time && !element.seeking && element.readyState >= 3) {
+        if (watched.time >= 0) watched.started = true;
+        watched.time = element.currentTime;
+        watched.at = now;
+        return;
+      }
+      if (now - watched.at > (watched.started ? STALL_MS : FIRST_PICTURE_MS))
+        void stalled("stall");
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [session?.id]);
   useEffect(() => {
     const element = video.current;
     if (!element || !session) return;
     let disposed = false,
       destroy = () => {};
     const metadata = () => {
+      swapping.current = false;
       // hls.js starts at the place itself; seeking again made it fetch the
       // first piece a second time.
       if (Math.abs(element.currentTime - session.position) > 1)
         element.currentTime = session.position;
-      void element.play().catch(() => {});
+      if (session.resume !== false) play(element);
     };
     // A browser that plays the address itself gets it from the source effect
     // below, so a TV can take it over; others convert through hls.js.
@@ -380,10 +598,7 @@ function Player({
           });
           destroy = () => hls.destroy();
           hls.on(Hls.Events.ERROR, (_, data) => {
-            if (data.fatal)
-              setError(
-                "Playback stopped. Check the storage is connected, then try again.",
-              );
+            if (data.fatal && !disposed) void stalled("error");
           });
           hls.loadSource(session.url);
           hls.attachMedia(element);
@@ -394,11 +609,13 @@ function Player({
       if (!element.paused) void save();
     }, 5000);
     const hidden = () => {
-      if (document.visibilityState === "hidden") void save(false, true);
+      if (document.visibilityState === "hidden") void save(active.current, false, true);
+      else progress.current.at = performance.now();
     };
     document.addEventListener("visibilitychange", hidden);
     return () => {
       disposed = true;
+      swapping.current = true;
       destroy();
       clearInterval(timer);
       document.removeEventListener("visibilitychange", hidden);
@@ -424,14 +641,16 @@ function Player({
     // A switch keeps the place and whether it was playing.
     const first = !applied.current;
     const at = first ? session.position : element.currentTime;
-    const resume = first || !element.paused;
+    const resume = first ? session.resume !== false : !element.paused;
     applied.current = source;
+    swapping.current = true;
     const resumed = () => {
+      swapping.current = false;
       setError("");
       // A seek to where it already is makes some players fetch the first
       // piece again.
       if (Math.abs(element.currentTime - at) > 0.5) element.currentTime = at;
-      if (resume) void element.play().catch(() => {});
+      if (resume) play(element);
     };
     element.addEventListener("loadedmetadata", resumed, { once: true });
     element.src = absolute(
@@ -443,7 +662,7 @@ function Player({
   useEffect(() => {
     const element = video.current as TvVideo | null;
     if (!element) return;
-    if (AIRPLAY_EVENTS) {
+    if (AIRPLAY) {
       const reach = (event: Event) =>
         setTvs(
           (event as Event & { availability?: string }).availability ===
@@ -477,7 +696,7 @@ function Player({
   }, []);
   useEffect(() => {
     const remote = (video.current as TvVideo | null)?.remote;
-    if (AIRPLAY_EVENTS || !remote) return;
+    if (AIRPLAY || !remote) return;
     // A converted stream played through hls.js can't be handed to a TV.
     let live = true,
       id: number | undefined;
@@ -493,16 +712,8 @@ function Player({
   }, [source]);
   function chooseTv() {
     const element = video.current as TvVideo | null;
-    if (!element) return;
-    if (element.webkitShowPlaybackTargetPicker)
-      element.webkitShowPlaybackTargetPicker();
-    // The standard API: Chrome's cast, and AirPlay where WebKit offers it.
-    else if (element.remote)
-      void element.remote.prompt().catch(() => {
-        if (APPLE_DEVICE) element.controls = true;
-      });
-    // No picker for the page: the player's own controls carry AirPlay.
-    else if (APPLE_DEVICE) element.controls = true;
+    if (AIRPLAY) element?.webkitShowPlaybackTargetPicker?.();
+    else void element?.remote?.prompt().catch(() => {});
   }
   useEffect(() => {
     const element = video.current;
@@ -564,6 +775,8 @@ function Player({
           if (panel) setPanel(false);
         }}
         onPlay={() => {
+          // Also the native player's own play (an iPhone's full screen).
+          intent.current = "play";
           setPlaying(true);
           setEnded(false);
           wake();
@@ -575,24 +788,25 @@ function Player({
         }
         preload="metadata"
         aria-label={`Watch ${title}`}
-        onPause={() => {
+        onPause={(e) => {
+          // The viewer's pause, or the native player's: not this player's swap.
+          if (!swapping.current && !e.currentTarget.ended) intent.current = "pause";
           setPlaying(false);
           void save();
         }}
         onEnded={() => {
+          intent.current = "pause";
           setEnded(true);
-          void save(true);
+          void save(active.current, true);
         }}
         onWaiting={() => setWaiting(true)}
+        onSeeking={() => (progress.current.at = performance.now())}
         onCanPlay={() => setWaiting(false)}
         onPlaying={() => setWaiting(false)}
-        onError={() => {
-          if (session && !busy)
-            setError(
-              transcode
-                ? "This copy still won’t play. Check its storage is connected, then try again."
-                : "This copy won’t play. Try another format under Audio and subtitles.",
-            );
+        onError={(e) => {
+          // Clearing the address for a swap reports an error too; ignore it.
+          if (session && !busy && !swapping.current && e.currentTarget.currentSrc)
+            void stalled("error");
         }}
       >
         {!tvSubtitles &&
@@ -613,10 +827,15 @@ function Player({
           <p>{tv === "on" ? "Playing on your TV" : "Connecting to your TV"}</p>
         </div>
       )}
-      {(busy || waiting) && tv === "off" && (
+      {(busy || waiting) && !switching && tv === "off" && (
         <div className="screen-status">
           <Loading label={busy ? "Starting" : "Buffering"} />
         </div>
+      )}
+      {switching && (
+        <p className="switching" role="status">
+          {switching === "again" ? "Starting again…" : `Switching to ${switching}…`}
+        </p>
       )}
       <header className="theatre-top">
         <button className="control" aria-label="Back to title" onClick={back}>
@@ -628,20 +847,22 @@ function Player({
             <span className="num"> {episodeCode(asset)}</span>
           ) : null}
         </h1>
-        {/* Every way to a TV: paired TVs, TVs a Sparrow computer sees,
-            AirPlay and the browser's cast (see TvRemote). */}
-        <PlayOnTv
-          assetId={asset.id}
-          position={() => video.current?.currentTime ?? session?.position}
-          subtitle={subtitle}
-          audio={session?.audio_index ?? undefined}
-          airplay={AIRPLAY ? chooseTv : undefined}
-          browserCast={!AIRPLAY && tvs ? chooseTv : undefined}
-          active={tv !== "off"}
-          onActive={chooseTv}
-          onLeave={() => video.current?.pause()}
-          startOpen={!!(location.state as { pickTv?: boolean } | null)?.pickTv}
-        />
+        {(tvs || tv !== "off") && (
+          <button
+            className={`tv-button${tv === "on" ? " on-tv" : ""}`}
+            aria-label={
+              tv === "on" ? "On your TV. Choose where to play" : undefined
+            }
+            onClick={chooseTv}
+          >
+            {AIRPLAY ? (
+              <Airplay size={20} strokeWidth={2.25} aria-hidden="true" />
+            ) : (
+              <Cast size={20} strokeWidth={2.25} aria-hidden="true" />
+            )}
+            {tv === "on" ? "On your TV" : "Play on TV"}
+          </button>
+        )}
       </header>
       {ended && upNext && (
         <div className="up-next">
@@ -658,7 +879,10 @@ function Player({
       )}
       {(error || progressError) && (
         <div className="theatre-errors">
-          <ErrorNote error={error} retry={() => setAttempt((v) => v + 1)} />
+          <ErrorNote
+            error={error}
+            retry={() => void open(attempt.current.next, attempt.current.label)}
+          />
           <ErrorNote error={progressError} retry={() => void save()} />
         </div>
       )}
@@ -675,10 +899,14 @@ function Player({
                 <input
                   type="radio"
                   name="audio"
-                  checked={session.audio_index === t.index}
+                  checked={(audioWanted ?? session.audio_index) === t.index}
                   onChange={() => {
-                    position.current = video.current?.currentTime;
-                    setAudio(t.index);
+                    // The current soundtrack plays on until the new one is ready.
+                    setAudioWanted(t.index);
+                    void open(
+                      { ...choice.current, audio: t.index },
+                      trackLabel(t, "the other soundtrack"),
+                    );
                   }}
                 />
                 <span>{trackLabel(t, "Audio track")}</span>
@@ -695,7 +923,10 @@ function Player({
                 type="radio"
                 name="subtitles"
                 checked={subtitle === -1}
-                onChange={() => setSubtitle(-1)}
+                onChange={() => {
+                  wantedSubtitle.current = null;
+                  setSubtitle(-1);
+                }}
               />
               <span>Off</span>
             </label>
@@ -705,7 +936,14 @@ function Player({
                   type="radio"
                   name="subtitles"
                   checked={subtitle === t.index}
-                  onChange={() => setSubtitle(t.index)}
+                  onChange={() => {
+                    wantedSubtitle.current = {
+                      index: t.index,
+                      language: t.language,
+                      title: t.title,
+                    };
+                    setSubtitle(t.index);
+                  }}
                 />
                 <span>{trackLabel(t, "Subtitles")}</span>
               </label>
@@ -735,13 +973,15 @@ function Player({
           </fieldset>
           <p className="panel-foot meta">
             {session.mode === "hls" ? "Converted for this browser. " : ""}
-            {!transcode && (
+            {avoiding.length < 2 && (
               <button
                 className="link"
                 onClick={() => {
-                  position.current = video.current?.currentTime;
-                  setTranscode(true);
                   setPanel(false);
+                  void open(
+                    { ...choice.current, avoid: ["direct", "copy"] },
+                    "another format",
+                  );
                 }}
               >
                 No picture or sound? Try another format

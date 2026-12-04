@@ -7,8 +7,7 @@ beyond the prepared window restarts that producer at the new point.
 Two kinds of stream:
 
 - copy: the video as it is, cut at its own keyframes into fragmented MP4
-  pieces, with only the sound made browser-friendly (AAC, copied when it
-  already is). For a browser that can decode the video, so nothing is
+  pieces, with only the sound made browser-friendly (stereo AAC-LC, always). For a browser that can decode the video, so nothing is
   re-encoded and the picture keeps its quality; a piece takes a fraction of a
   second. The pieces follow a keyframe index read once per file version
   (``keyframes``) and kept beside the stream cache.
@@ -37,6 +36,8 @@ COPY_GROUP = 2.0  # A copied piece runs from a keyframe to the first one 2 s on.
 COPY_CODECS = ("h264", "hevc", "av1")  # Video a browser can take as it is, in MP4.
 LOOKAHEAD = 6  # Copied pieces prepared ahead of the newest one asked for.
 WAIT = 90.0  # Seconds a request waits for its piece.
+CONVERSIONS = 2  # Converting producers at once on one computer.
+STREAMS = 8  # Producers of any kind at once.
 # Errors this long with no piece yet: the video can't be read here. Say so now,
 # not after the 90 s wait (an undecodable video logs an error per frame).
 NOISY_LOG = 16 * 1024
@@ -273,16 +274,21 @@ class HLSCache:
             raise NodeError("Invalid playback segment.")
         return await self._convert(source, session_id, index, args)
 
-    def _audio(self, facts, args, copy_aac=False):
+    def _audio(self, facts, args):
+        """The chosen soundtrack as stereo AAC-LC, in every stream. Never copied,
+        even when it is AAC already: HE-AAC and 5.1 AAC play in some browsers
+        and stall others (an iPhone took a 5.1 HE-AAC piece and never asked for
+        the next), and stereo AAC-LC plays everywhere for a fraction of a core."""
         audio = args.get("audio_index")
         if audio is None:
             return ["-an"]
         track = next((t for t in facts["audio_tracks"] if t["index"] == audio), None)
         if not track:
             raise NodeError("The chosen audio track does not exist.")
-        if copy_aac and track["codec"] == "aac":
-            return ["-map", f"0:{audio}", "-c:a", "copy"]
-        return ["-map", f"0:{audio}", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]
+        return [
+            "-map", f"0:{audio}", "-c:a", "aac", "-profile:a", "aac_low",
+            "-b:a", "160k", "-ac", "2", "-ar", "48000",
+        ]
 
     async def _start(self, key, folder, command, job):
         if not command[0]:
@@ -321,11 +327,19 @@ class HLSCache:
         job["watchdog"] = asyncio.create_task(watchdog())
         return job
 
-    def _room(self, folder):
+    def _room(self, folder, converting=True):
+        """Conversions are heavy (a core or more each), so two at once; copied
+        streams only cut the file and make the sound, so a switch of soundtrack,
+        a second viewer or a stream being replaced never runs out of room."""
         active = [j for j in self.jobs.values() if j["process"].returncode is None]
-        if len(active) >= 2:
+        heavy = [j for j in active if not j.get("pipe")]
+        if converting and len(heavy) >= CONVERSIONS:
             raise NodeError(
-                "This node is already preparing two playback streams. Try again when one finishes."
+                "This computer is already converting two other videos. Try again when one finishes."
+            )
+        if len(active) >= STREAMS:
+            raise NodeError(
+                "This computer is already preparing eight playback streams. Try again when one finishes."
             )
         if shutil.disk_usage(folder).free < 512 * 1024 * 1024:
             raise NodeError("This node needs at least 512 MB free to prepare playback.")
@@ -460,7 +474,7 @@ class HLSCache:
                 if job:
                     await self._end(job)
                     self.jobs.pop(key, None)
-                self._room(folder)
+                self._room(folder, converting=False)
                 facts = await probe_file(source)
                 if facts["video_codec"] not in COPY_CODECS:
                     raise NodeError("This video has to be converted for the browser.")
@@ -474,7 +488,7 @@ class HLSCache:
                     "-copyts", "-ss", seconds(seek), "-i", str(source),
                     "-map", f'0:{facts["video_index"]}', "-c:v", "copy",
                     *(["-tag:v", "hvc1"] if facts["video_codec"] == "hevc" else []),
-                    *self._audio(facts, args, copy_aac=True),
+                    *self._audio(facts, args),
                     "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
                     "-fflags", "+bitexact",
                     # The source's clock, shifted, with no edit list: every

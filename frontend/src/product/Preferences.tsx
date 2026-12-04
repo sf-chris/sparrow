@@ -1,5 +1,4 @@
 import InstallApp from "./InstallApp";
-import { TvSettings } from "./TvRemote";
 import ThemePicker from "./ThemePicker";
 import { useState, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
@@ -440,7 +439,6 @@ export default function Preferences({
           </>
         )
       )}
-      {!welcome && <TvSettings />}
       {!welcome && <InstallApp />}
     </Page>
   );

@@ -120,13 +120,6 @@ persistent state and packaging change, rather than waiting until stage 7.
 **Current (2026-11-26):** the phone as a remote, casting to a TV (AirPlay first,
 then Chromecast) and opt-in Sparrow Connect for HTTPS addresses, issue #38. Homes
 that can't open a port (relay, peer-to-peer) follow later, issue #37.
-**Added 2026-12-04 (issue #38):** Sparrow reaches the TV itself, from any phone
-browser, including Chrome on an iPhone: a TV connected by code (Sparrow's `/tv`
-page in the TV's own browser, through the Connect address, so it works away
-from home), TVs a Sparrow Node sees on its network (Google Cast, DLNA), AirPlay
-and the browser's cast, in one Play on TV list with the phone as the remote
-(docs/TV.md). Next: a short `streamsparrow.com/tv` entry on the Connect service
-(written up, not built) and checks on real TVs.
 
 **Parked:** Emby integration, native TV apps and the setup/deployment agent. Retain the
 TV option notes in the product plan, but do not investigate or implement them
@@ -200,10 +193,9 @@ wrapper around an existing automation stack.
 - Prowlarr/Torznab may eventually exist as optional compatibility bridges.
 - Guided setup, mobile responsiveness, accounts/sharing, inherited preferences
   and browser playback are part of the complete current owner experience.
-- Playing on a TV from the phone is current work (issue #38): TVs connected by
-  code, TVs a Sparrow computer sees (Google Cast, DLNA), AirPlay and the
-  browser's cast. The rest of TV work stays parked: the installed Emby app,
-  real-server bridges and a dedicated Sparrow TV app.
+- Casting from the phone (AirPlay, Chromecast) is current work (issue #38). The
+  rest of TV work stays parked: the installed Emby app, real-server bridges,
+  protocol compatibility and a dedicated Sparrow TV app.
 - Bundle or vendor selected subtitle-processing components so the owner manages
   one feature; agents review results and handle uncertainty rather than driving
   every predictable processing step.
@@ -735,9 +727,8 @@ play a verified album continuously in Sparrow without touching files or tags.
 ## Parked migrations and convenience work
 
 - [ ] Setup/support agent over the normal diagnostic/configuration tools.
-- [ ] The rest of TV playback work: installed Emby/Samsung evaluation,
-  real-server integration and native TV applications (playing on a TV from the
-  phone is current work, docs/TV.md).
+- [ ] All TV playback work: installed Emby/Samsung evaluation, real-server
+  integration, protocol compatibility, casting and native TV applications.
   Retained options and future tests are in the product plan; none is an active
   acceptance criterion or prerequisite.
 
