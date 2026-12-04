@@ -21,7 +21,7 @@ type PlayCommand = {
   type: "play";
   seq: number;
   session_id: string;
-  mode: "direct" | "hls";
+  mode: "direct" | "copy" | "hls";
   url: string;
   subtitles: Subtitle[];
   subtitle: number;
