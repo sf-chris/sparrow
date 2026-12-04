@@ -10,8 +10,12 @@ everything weekly, and remembers titles the live catalogue search turns up.
 Matching: every query word must match a word in the title, exactly, as the
 start of the word still being typed, or within a small typo allowance (none
 under four letters, one up to seven, two from eight; swapped neighbours count
-once). Ranking: how well known the title is, less a step per typo, plus a lift
-for the exact title or a title that starts with the query. No model call.
+once). A space is not a hard edge: the query is also tried with one space taken
+out ("money ball" finds Moneyball, "mony ball" too) or put in where both halves
+are title words ("amazing spiderman" finds The Amazing Spider-Man). Ranking: how
+well known the title is, less a step per typo and half a step for a respaced
+match, plus a lift for the exact title or a title that starts with the query.
+No model call.
 """
 
 from __future__ import annotations
@@ -50,6 +54,8 @@ RETRY_DELAY = 1.0
 RESULTS = 20
 SHORT_PREFIX = 400  # a word of one to three letters: this many best-known titles
 CANDIDATES = 3000  # most a ranking looks at
+MAX_SPLITS = 4  # ways of splitting words in two tried per query
+RESPACED = 0.5  # a respaced match ranks a little below the same title spelled as typed
 
 # One row: (media_type, tmdb_id, title, original_title, year, popularity, votes, rating)
 Row = tuple
@@ -221,10 +227,19 @@ class TitleIndex:
         if len(tokens) == 1 and typing and allowance(tokens[0]) == 0 and not tokens[0].isdigit():
             return self._rank(self._short(tokens[0]), tokens, limit), 0
         found: dict[int, int] = {}
+        respaced: set[int] = set()
         dropped = 0
         # Up to half the words may go, from the end, keeping at least two.
         for dropped in range(max(0, min(len(tokens) // 2, len(tokens) - 2)) + 1):
-            found = self._match(tokens[: len(tokens) - dropped], typing and not dropped)
+            kept, still = tokens[: len(tokens) - dropped], typing and not dropped
+            found = self._match(kept, still)
+            # A space typed where the title has none ("money ball"), or left out
+            # where it has one ("amazing spiderman"): the same words, respaced.
+            for other, exact in self._respacings(kept, still):
+                for i, d in self._match(other, still, exact).items():
+                    if d < found.get(i, 99):
+                        found[i] = d
+                        respaced.add(i)
             if found:
                 break
         squashed = "".join(tokens)
@@ -233,7 +248,36 @@ class TitleIndex:
             hi = bisect.bisect_left(self.squashed, squashed + "￿", lo)
             for i in heapq.nsmallest(SHORT_PREFIX, self.squashed_ids[lo:hi]):
                 found[i] = 0
-        return self._rank(found, tokens, limit), dropped if found else 0
+                respaced.discard(i)
+        return self._rank(found, tokens, limit, respaced), dropped if found else 0
+
+    def _respacings(self, tokens: list[str], typing: bool) -> list[tuple[list[str], frozenset[int]]]:
+        """The query with one space taken out or put in, and which of its words
+        must match exactly. Two neighbouring words join, typos allowed ("money
+        ball", "mony ball" → "moneyball"); a word splits where both halves are
+        title words, taken as they are ("spiderman" → "spider man")."""
+        out: list[tuple[list[str], frozenset[int]]] = []
+        for n in range(len(tokens) - 1):
+            a, b = tokens[n], tokens[n + 1]
+            if _year(a) or _year(b) or len(a) + len(b) < 4:
+                continue
+            out.append((tokens[:n] + [a + b] + tokens[n + 2 :], frozenset()))
+        splits = 0
+        for n, token in enumerate(tokens):
+            if len(token) < 5 or token.isdigit():
+                continue
+            # The word still being typed may end part-way into its second half.
+            open_end = typing and n == len(tokens) - 1
+            for cut in range(len(token) - 2, 2, -1):  # longest first half first
+                head, tail = token[:cut], token[cut:]
+                if head in self.word_id and (
+                    tail in self.word_id or (open_end and len(tail) >= 3 and self._span(tail))
+                ):
+                    out.append((tokens[:n] + [head, tail] + tokens[n + 1 :], frozenset((n, n + 1))))
+                    splits += 1
+                    if splits >= MAX_SPLITS:
+                        return out
+        return out
 
     def _short(self, token: str) -> dict[int, int]:
         """A word of one to three letters being typed: the best-known titles
@@ -244,8 +288,17 @@ class TitleIndex:
             self._shorts[token] = cached
         return cached
 
-    def _match(self, tokens: list[str], typing: bool) -> dict[int, int]:
-        expansions = [self._expand(t, typing and n == len(tokens) - 1) for n, t in enumerate(tokens)]
+    def _exact(self, token: str, typing: bool) -> dict[int, int]:
+        """The title word itself, or while typing every word it begins."""
+        if typing:
+            return dict.fromkeys(self._span(token), 0)
+        return {self.word_id[token]: 0} if token in self.word_id else {}
+
+    def _match(self, tokens: list[str], typing: bool, exact: frozenset[int] = frozenset()) -> dict[int, int]:
+        last = len(tokens) - 1
+        expansions = [
+            (self._exact if n in exact else self._expand)(t, typing and n == last) for n, t in enumerate(tokens)
+        ]
         if not all(expansions):
             return {}
         sizes = [sum(len(self.postings[w]) for w in e) for e in expansions]
@@ -274,7 +327,9 @@ class TitleIndex:
                     break
         return out
 
-    def _rank(self, found: dict[int, int], tokens: list[str], limit: int) -> list[tuple[int, int]]:
+    def _rank(
+        self, found: dict[int, int], tokens: list[str], limit: int, respaced: frozenset | set = frozenset()
+    ) -> list[tuple[int, int]]:
         if len(found) > CANDIDATES:
             found = {i: found[i] for i in heapq.nsmallest(CANDIDATES, found)}
         query = " ".join(tokens)
@@ -282,7 +337,7 @@ class TitleIndex:
         scored = []
         for i, typos in found.items():
             name = self.names[i]
-            score = self.fame[i] - 1.5 * typos
+            score = self.fame[i] - 1.5 * typos - (RESPACED if i in respaced else 0)
             if name == query or name.replace(" ", "") == squashed:
                 score += 1.5
             elif name.startswith(query) or name.replace(" ", "").startswith(squashed):
