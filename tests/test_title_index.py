@@ -59,6 +59,19 @@ class MatchingTests(unittest.TestCase):
             # spacing, punctuation and accents
             "spider man": "Spider-Man",
             "spiderman": "Spider-Man",
+            # a space where the title has none, or none where it has one
+            "money ball": "Moneyball",
+            "money bal": "Moneyball",
+            "mony ball": "Moneyball",
+            "money ball 2011": "Moneyball",
+            "super bad": "Superbad",
+            "dead pool": "Deadpool",
+            "night crawler": "Nightcrawler",
+            "fire fly": "Firefly",
+            "black list": "The Blacklist",
+            "inter stellar": "Interstellar",
+            "amazing spiderman": "The Amazing Spider-Man",
+            "dead pool and wolverine": "Deadpool & Wolverine",
             "starwars": "Star Wars",
             "walle": "WALL·E",
             "amelie": "Amélie",
@@ -91,6 +104,13 @@ class MatchingTests(unittest.TestCase):
         found, _ = INDEX.search("dune 2021")
         self.assertEqual(NAMES[INDEX.key(found[0][0])], ("Dune", "2021"))
 
+    def test_a_respaced_match_is_clean_but_ranks_below_the_same_spelling(self):
+        found, _ = INDEX.search("money ball")
+        self.assertEqual((NAMES[INDEX.key(found[0][0])][0], found[0][1]), ("Moneyball", 0))
+        # The words as typed still win at equal fame: "batman" is not "bat man".
+        self.assertEqual(top("batman"), ["Batman"])
+        self.assertEqual(top("starship"), ["Starship Troopers"])
+
     def test_typos_are_counted(self):
         exact, _ = INDEX.search("gladiator")
         typo, _ = INDEX.search("gladiater")
@@ -111,7 +131,7 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual([allowance(w) for w in ("her", "dune", "gladiate", "2021")], [0, 1, 2, 0])
 
     def test_searching_is_fast(self):
-        queries = ["gladiater", "lord of the rigns", "the g", "spiderman", "t"]
+        queries = ["gladiater", "lord of the rigns", "the g", "spiderman", "t", "money ball", "amazing spiderman"]
         began = time.perf_counter()
         for _ in range(5):
             for query in queries:
