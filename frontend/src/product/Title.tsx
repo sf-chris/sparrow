@@ -1,6 +1,7 @@
 import { PreferenceFields, qualityName } from "./Preferences";
 import CollectionCare from "./CollectionCare";
 import { SubtitleRepair } from "./SubtitleRepair";
+import { PlayOnTv } from "./TvRemote";
 import { Still, Tick } from "./Brand";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { useEffect, useState } from "react";
@@ -181,6 +182,7 @@ export default function Title({ user }: { user: User }) {
                   {next.episode ? ` ${episodeCode(next)}` : ""}
                 </Link>
               )}
+              {next && <PlayOnTv assetId={next.id} className="btn big" />}
               {user.role !== "viewer" && title.tmdb_id && (
                 <button
                   className={`btn ${next ? "" : "primary"} big`}
