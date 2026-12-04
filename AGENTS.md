@@ -12,11 +12,15 @@ for the shared interface contract. Stage 7 is excluded from the current work.
 The short version: an agent is an LLM in a tool-use loop — nothing else
 qualifies. Agents own uncertain discovery/acquisition/curation decisions and
 quality review. Predictable subtitle processing runs automatically under resolved
-policy; tools establish facts and enforce limits. Casting from the phone and
-opt-in Sparrow Connect are current work
-([issue #38](https://github.com/sf-chris/sparrow/issues/38)); the setup agent,
-Emby and native TV apps stay parked, so don't treat retained TV option notes as
-active implementation requirements. Follow the delivery sequence at the top of ROADMAP.md.
+policy; tools establish facts and enforce limits. Playing on a TV from the
+phone and opt-in Sparrow Connect are current work
+([issue #38](https://github.com/sf-chris/sparrow/issues/38)): one Play on TV
+list covering TVs connected by code (Sparrow's `/tv` page in the TV's own
+browser), TVs a Sparrow computer sees on its network (Google Cast, DLNA),
+AirPlay and the browser's cast, with the phone as the remote
+([docs/TV.md](docs/TV.md)). The setup agent, Emby and native TV apps stay
+parked, so don't treat retained TV option notes as active implementation
+requirements. Follow the delivery sequence at the top of ROADMAP.md.
 
 The agentic reliability phase, [issue #3](https://github.com/sf-chris/sparrow/issues/3),
 closed on 26 November 2026. Its audit is [docs/AGENTIC_PLAN.md](docs/AGENTIC_PLAN.md);
@@ -165,6 +169,16 @@ Everything new lives in `backend/agents/`:
   TV can fetch without a sign-in; it ends with the session, the sign-in that
   started it or the viewer's access. Its converted stream carries the chosen
   subtitle so AirPlay shows it.
+- `screens.py`, `tvs.py`, `tv_devices.py` — playing on a TV with the phone as
+  the remote ([docs/TV.md](docs/TV.md)). `screens.py`: a TV's browser on `/tv`,
+  paired to a person by a one-time code; it holds its own key, long-polls
+  `/api/v1/screen/wait` for commands and reports position, which is saved only
+  for the session it was sent. `tv_devices.py` runs on a Sparrow Node: Google
+  Cast (mDNS + Cast's protocol) and DLNA (SSDP + UPnP AVTransport) discovery and
+  control with the standard library and httpx, reported as `capabilities.tvs`
+  and driven by transient `tv_*` operations with this server's cast links only.
+  `tvs.py` lists those TVs, sends plays and follows the TV to save the place.
+  The server's own computer looks only with `SPARROW_TVS=on` and host networking.
 - `connect.py`, `acme.py` — Sparrow Connect on this server (Settings →
   Connections), off until an administrator turns it on. It registers with the
   shared service, gets its own certificate for `<id>.h.streamsparrow.com` by a
@@ -303,6 +317,12 @@ Everything new lives in `backend/agents/`:
   opened), `GET …/list` (their list) and `POST …/import` (`text`, `filename`,
   `verdict` for pasted lines); feedback also takes `want` (To watch); the page's
   `setup` says whether the catalogue and the model are connected.
+- `GET /api/v1/tvs` (paired TVs, TVs computers see, addresses to open on a TV),
+  `POST /api/v1/tvs/look`, `POST /api/v1/screens/pair`, `GET|PATCH|DELETE
+  /api/v1/screens/{id}`, `POST /api/v1/screens/{id}/play|control`,
+  `GET /api/v1/tvs/nearby/{id}`, `POST /api/v1/tvs/nearby/{id}/play|control`;
+  the TV page's own `POST /api/v1/screen/start`, `GET /api/v1/screen/wait`,
+  `POST /api/v1/screen/state` (its key, no sign-in).
 - `GET /api/journal`, `GET /api/agent-sessions` — the ops console.
 - WebSocket `/ws` events: `journal`, `job_added`, `job_update`,
   `session_update` (plus legacy events).

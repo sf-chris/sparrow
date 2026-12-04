@@ -10,7 +10,7 @@ type Code = { code: string; expires: number; link: string | null };
 
 /** A scannable code: black on white with the quiet border a phone camera
  *  needs, whatever the theme. */
-function QrCode({ text, label }: { text: string; label: string }) {
+export function QrCode({ text, label }: { text: string; label: string }) {
   const { size, path } = useMemo(() => {
     const qr = qrcode(0, "M");
     qr.addData(text);
