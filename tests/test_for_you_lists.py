@@ -133,6 +133,27 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({t["key"]: (t["verdict"], t["content"]) for t in mine["titles"]}["movie:9"],
                          ("want", "stored"))
 
+    async def test_a_title_saved_from_find_is_named_on_their_list(self):
+        # Lord of the Rings saved from Find showed as "Untitled": a searched
+        # title was never fetched into the catalogue cache.
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        self.recs.catalog.fetch = fetch
+        self.assertIsNone(self.recs.catalog.cached_title("movie:9"))
+        await self.client.post("/api/v1/recommendations/feedback",
+                               json={"media_type": "movie", "tmdb_id": 9, "verdict": "want"})
+        mine = (await self.client.get("/api/v1/recommendations/list")).json()
+        saved = next(t for t in mine["titles"] if t["key"] == "movie:9")
+        self.assertEqual(saved["title"], R.CATALOGUE[("movie", 9)][0])
+        self.assertTrue(saved["year"])
+        # One saved before this: named when their list is next read.
+        with self.recs.accounts.connect() as db:
+            db.execute("INSERT INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, reason) "
+                       "VALUES (?,?,?,?,?,?)", (self.owner["id"], "movie", 7, "want", NOW, ""))
+        self.assertIsNone(self.recs.catalog.cached_title("movie:7"))
+        mine = (await self.client.get("/api/v1/recommendations/list")).json()
+        self.assertEqual(next(t for t in mine["titles"] if t["key"] == "movie:7")["title"],
+                         R.CATALOGUE[("movie", 7)][0])
+
     async def test_setup_says_what_is_missing(self):
         config = self.storage.get_config()
         await self.storage.save_config(SparrowConfig())
