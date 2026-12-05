@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { api, patch, post, type Asset, type Effective, type Item } from "./api";
 import { type Caption } from "./SubtitleRepair";
+import { NATIVE_HLS, decodes } from "./decodes";
 import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
 
 type Playback = {
@@ -27,6 +28,10 @@ type Playback = {
   /** direct: the file (or its browser-ready copy); copy: the video as it is,
    * cut into pieces with the sound converted; hls: converted for this browser. */
   mode: "direct" | "copy" | "hls";
+  /** Which form plays: as mode, or h264 for the stored H.264 copy (played
+   * directly or copied into a stream). The next form is asked for when this
+   * one won't play. */
+  form?: Form | "hls";
   url: string;
   position: number;
   duration: number;
@@ -56,8 +61,9 @@ type TvVideo = HTMLVideoElement & {
   webkitEnterFullscreen?: () => void;
 };
 /** What a playback session is asked for: a soundtrack, and the forms this
- * browser has failed to play (direct: the file; copy: the video as it is). */
-type Form = "direct" | "copy";
+ * browser has failed to play (direct: the file; copy: the video as it is;
+ * h264: the stored H.264 copy every browser plays). */
+type Form = "direct" | "copy" | "h264";
 type Choice = { audio?: number; avoid: Form[] };
 type SessionState = { open: boolean; served: number; error: string | null };
 /** A form a browser took and couldn't play is remembered for that video codec
@@ -96,28 +102,7 @@ const FIRST_PICTURE_MS = 12000;
 const STALL_MS = 20000;
 const AIRPLAY =
   typeof window !== "undefined" && "WebKitPlaybackTargetAvailabilityEvent" in window;
-const NATIVE_HLS =
-  typeof document !== "undefined" &&
-  !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
 const absolute = (path: string) => new URL(path, window.location.href).href;
-/** The video this browser decodes, as the server names it. HEVC and AV1 count
- * only when their 10-bit profiles play too (most such files are 10-bit). A
- * browser that streams through hls.js needs Media Source support as well. */
-const decodes = (element: HTMLVideoElement | null) => {
-  const plays = (codecs: string[]) =>
-    codecs.every((c) => {
-      const type = `video/mp4; codecs="${c}"`;
-      return (
-        !!element?.canPlayType(type) &&
-        (NATIVE_HLS || !!window.MediaSource?.isTypeSupported?.(type))
-      );
-    });
-  const found = ["h264"];
-  if (element?.canPlayType('video/webm; codecs="vp9"')) found.push("vp9");
-  if (plays(["hvc1.1.6.L120.90", "hvc1.2.4.L120.90"])) found.push("hevc");
-  if (plays(["av01.0.08M.08", "av01.0.08M.10"])) found.push("av1");
-  return found;
-};
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 const stamp = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds || 0));
@@ -208,7 +193,6 @@ function Player({
   // What the current stream was asked for; a change opens the next stream
   // while this one plays on, and hands over only once it's ready.
   const choice = useRef<Choice>({ avoid: avoided(codec) });
-  const [avoiding, setAvoiding] = useState<Form[]>(choice.current.avoid);
   // The last stream asked for, which Try again asks for again.
   const attempt = useRef<{ next: Choice; label: string }>({ next: choice.current, label: "" });
   const [audioWanted, setAudioWanted] = useState<number | undefined>(undefined);
@@ -442,7 +426,6 @@ function Player({
         return;
       }
       choice.current = next;
-      setAvoiding(next.avoid);
       let started: Playback = created;
       if (previous) {
         const at = element && element.readyState >= 1 ? element.currentTime : created.position;
@@ -492,15 +475,16 @@ function Player({
         state = null;
       }
       if (current !== active.current) return;
+      const form = current.form ?? current.mode;
       const safer = (remember: boolean) => {
-        if (current.mode === "hls") {
+        if (form === "hls") {
           setError(
             state?.error ||
               "This video stopped and won’t start again here. Check the computer holding it is on, then try again.",
           );
           return;
         }
-        const forms = [...new Set<Form>([...choice.current.avoid, current.mode as Form])];
+        const forms = [...new Set<Form>([...choice.current.avoid, form])];
         if (remember) avoid(codec, forms);
         return open({ ...choice.current, avoid: forms }, "a format this device plays");
       };
@@ -973,15 +957,15 @@ function Player({
           </fieldset>
           <p className="panel-foot meta">
             {session.mode === "hls" ? "Converted for this browser. " : ""}
-            {avoiding.length < 2 && (
+            {(session.form ?? session.mode) !== "hls" && (
               <button
                 className="link"
                 onClick={() => {
                   setPanel(false);
-                  void open(
-                    { ...choice.current, avoid: ["direct", "copy"] },
-                    "another format",
-                  );
+                  // The copy every browser plays, else converted live.
+                  const forms: Form[] =
+                    session.form === "h264" ? ["direct", "copy", "h264"] : ["direct", "copy"];
+                  void open({ ...choice.current, avoid: forms }, "another format");
                 }}
               >
                 No picture or sound? Try another format

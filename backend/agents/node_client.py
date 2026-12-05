@@ -406,8 +406,11 @@ async def run(config_path):
         headers={"Authorization": "Bearer " + config["credential"]},
     ) as client:
         running = set()
+        # A stored copy's encode can take an hour: an update doesn't wait for
+        # it. It is stopped, and the server asks again after the restart.
+        encoding = set()
         updater.client = client
-        updater.busy = lambda: bool(running)
+        updater.busy = lambda: bool(running - encoding)
 
         async def worker(number):
             delay = 1
@@ -450,10 +453,13 @@ async def run(config_path):
                     command = answer.get("command")
                     if command:
                         running.add(command["id"])
+                        if command.get("kind") == "playable_universal":
+                            encoding.add(command["id"])
                         try:
                             await executor.execute(command)
                         finally:
                             running.discard(command["id"])
+                            encoding.discard(command["id"])
                     delay = 1
                 except (httpx.HTTPError, OSError) as exc:
                     if isinstance(exc, PermissionError):

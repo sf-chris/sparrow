@@ -39,6 +39,7 @@ import {
 import { scope } from "./Collection";
 import { CastRow, SeasonEpisodes, TitleInfo } from "./TitleParts";
 import { Liked } from "./ForYou";
+import { decodes } from "./decodes";
 import {
   StorageOptions,
   places,
@@ -115,6 +116,12 @@ export default function Title({ user }: { user: User }) {
     assets.find((a) => a.state === "ready" && inProgress(a)) ||
     assets.find((a) => a.state === "ready" && !a.watch?.watched) ||
     assets.find((a) => a.state === "ready");
+  // What Play would start gets ready now: its drive woken and its opening
+  // read, so pressing Play doesn't wait on them.
+  useEffect(() => {
+    if (!next) return;
+    post(`/assets/${next.id}/warm`, { supported_video: decodes() }).catch(() => {});
+  }, [next?.id]);
   const active = title?.jobs.find((j) =>
     ["active", "paused"].includes(j.status),
   );

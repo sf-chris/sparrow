@@ -179,13 +179,23 @@ Everything new lives in `backend/agents/`:
   asks `GET /playback/{id}/status` (open, pieces served, last error) when no
   picture arrives (12 s before the first, 20 s after) and starts again, says
   the error, or asks for the next form with `avoid` (`direct`, then `copy`,
-  then converted); a form the browser was given and never showed is
+  then `h264`, then converted); a form the browser was given and never showed is
   remembered for that codec on that browser for two weeks. A computer
   converts two videos at once and prepares eight streams of any kind. Once a
   file is in the library, the computer holding it makes a browser-ready MP4
   copy in its cache (`playable.py`: video copied, AAC stereo first, other
-  soundtracks MP4 can carry, text subtitles, +faststart) for direct play; the
-  library file is never changed (`SPARROW_PLAYABLE_COPIES=off` stops it).
+  soundtracks MP4 can carry, text subtitles, +faststart) for direct play.
+  Video that isn't H.264 also gets a stored H.264 copy (`make_universal`:
+  ≤1080p 8-bit, keyframes every 2 s, every soundtrack AAC stereo), encoded
+  once at the lowest priority, one at a time, after the quick copies; a
+  browser that can't decode the file's video plays it directly (first
+  soundtrack) or copied into a stream from it (others), so a live
+  conversion is the last resort. HDR is left to the live conversion. An
+  update doesn't wait for an encode: it is stopped and asked for again.
+  Opening a title calls `POST /assets/{id}/warm`, which reads the opening of
+  what Play would start (waking its drive) and its keyframe index. The
+  library file is never changed (`SPARROW_PLAYABLE_COPIES=off` stops both
+  kinds of copy).
 - `connect.py`, `acme.py` — Sparrow Connect on this server (Settings →
   Connections), off until an administrator turns it on. It registers with the
   shared service, gets its own certificate for `<id>.h.streamsparrow.com` by a

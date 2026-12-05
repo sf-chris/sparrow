@@ -140,12 +140,25 @@ def sha256_file(path):
     return result.hexdigest()
 
 
-async def run_media(binary, *arguments, timeout=60):
+# Background encodes running now, stopped when Sparrow Node restarts (an
+# update) rather than left running on their own.
+BACKGROUND = set()
+
+
+async def run_media(binary, *arguments, timeout=60, background=False):
+    """Run a packaged media tool. ``background`` runs it at the lowest priority,
+    so long work (a stored copy's encode) never slows a stream being watched."""
     tool = executable(binary)
     if not tool:
         raise NodeError(
             f"{binary} is missing. Repair the Sparrow media-tools installation."
         )
+    priority = {}
+    if background:
+        if os.name == "nt":
+            priority["creationflags"] = 0x00000040  # IDLE_PRIORITY_CLASS
+        else:
+            priority["preexec_fn"] = lambda: os.nice(19)
     process = await asyncio.create_subprocess_exec(
         tool,
         "-nostdin" if binary == "ffmpeg" else "-v",
@@ -154,7 +167,10 @@ async def run_media(binary, *arguments, timeout=60):
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        **priority,
     )
+    if background:
+        BACKGROUND.add(process)
     try:
         output, errors = await asyncio.wait_for(process.communicate(), timeout)
     except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -162,6 +178,8 @@ async def run_media(binary, *arguments, timeout=60):
             process.kill()
         await process.communicate()
         raise
+    finally:
+        BACKGROUND.discard(process)
     if process.returncode:
         raise NodeError(
             f'{binary} could not process this file: {errors.decode(errors="replace")[-1200:]}'
@@ -445,6 +463,8 @@ class Executor:
             # (hls_cache), and browser-ready copies made beside the library.
             "hls": 2,
             "playable": bool(executable("ffmpeg")),
+            # A stored H.264 copy for video some browsers can't decode.
+            "universal": bool(executable("ffmpeg")),
             "subtitle_model": (
                 __import__(
                     "backend.agents.subtitle_node", fromlist=["model_path"]
@@ -487,6 +507,9 @@ class Executor:
             ]
 
     async def shutdown(self):
+        for process in list(BACKGROUND):
+            if process.returncode is None:
+                process.kill()
         if self._hls_cache:
             for identity in list(self._hls_cache.jobs):
                 await self._hls_cache.stop(identity)
@@ -728,6 +751,12 @@ class Executor:
             if path.suffix.lower() not in VIDEO_EXTENSIONS or root_id == "cache":
                 raise NodeError("Choose a supported video file.")
             return await make_copy(self, root_id, args["path"], path, args)
+        if kind == "playable_universal":
+            from .playable import make_universal
+
+            if path.suffix.lower() not in VIDEO_EXTENSIONS or root_id == "cache":
+                raise NodeError("Choose a supported video file.")
+            return await make_universal(self, root_id, args["path"], path, args)
         if kind == "subtitle_extract":
             if args.get("version") != file_version(path):
                 raise NodeError("The file changed since track selection.")

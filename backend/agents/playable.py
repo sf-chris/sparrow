@@ -8,6 +8,14 @@ copied, the main soundtrack as AAC stereo first (copied when it is AAC
 already), the other soundtracks MP4 can carry copied after it, text subtitles
 as MP4 text, the index at the front (+faststart). Direct play reads that copy.
 
+Video some browsers can't decode at all (AV1 on most iPhones, HEVC in
+Firefox and on older computers, anything else that isn't H.264) also gets an
+H.264 copy, encoded once in the background at the lowest priority: at most
+1080p, 8-bit, keyframes every 2 s, every soundtrack as AAC stereo, text
+subtitles. Every browser plays it directly, so a play never waits on a live
+conversion. HDR video is left to the live conversion for now (no tone mapping
+in the packaged tools). Quick copies come first; one encode runs at a time.
+
 The library file is never changed or removed: it stays the copy of record,
 with every soundtrack and subtitle it came with (image subtitles and styled
 ASS included). Deterministic plumbing, no model call. A copy is only made with
@@ -43,6 +51,11 @@ def needs_copy(facts, path):
     audio = facts.get("audio_tracks") or []
     container = Path(path).suffix.lower() in (".mp4", ".m4v")
     return not container or bool(audio and audio[0]["codec"] not in BROWSER_AUDIO)
+
+
+def needs_universal(facts):
+    """Video only some browsers decode: everything but H.264."""
+    return bool(facts.get("video_codec")) and facts["video_codec"] != "h264"
 
 
 def main_audio(facts):
@@ -143,6 +156,117 @@ async def make_copy(executor, root_id, relative, source, args):
     return record
 
 
+HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
+_encoding = {}  # Copy key -> the encode making it, which a second ask joins.
+
+
+async def make_universal(executor, root_id, relative, source, args):
+    """The H.264 copy every browser plays (see the module notes). Asked again
+    while it is being made (the server restarted), the ask joins that encode."""
+    key = json.dumps([str(source), args.get("version")], sort_keys=True)
+    if key not in _encoding:
+        _encoding[key] = asyncio.ensure_future(
+            _make_universal(executor, root_id, relative, source, args)
+        )
+        _encoding[key].add_done_callback(
+            # Popped, and its outcome read so a failure no one awaits isn't logged.
+            lambda done: (_encoding.pop(key, None), done.cancelled() or done.exception())
+        )
+    return await asyncio.shield(_encoding[key])
+
+
+async def _make_universal(executor, root_id, relative, source, args):
+    from .node_executor import NodeError, probe_file, run_media
+
+    version = file_version(source)
+    if args.get("version") != version:
+        raise NodeError("The file changed since it was checked. Refresh it first.")
+    folder = Path(executor.cache_root) / "playable"
+    folder.mkdir(parents=True, exist_ok=True)
+    prune(executor, folder)
+    key = hashlib.sha256(
+        json.dumps([root_id, relative, version, "h264"], sort_keys=True).encode()
+    ).hexdigest()[:32]
+    out, note = folder / f"{key}.mp4", folder / f"{key}.json"
+    if out.is_file() and note.is_file():
+        record = json.loads(note.read_text())
+        if record.get("version") == file_version(out):
+            return record
+    facts = await probe_file(source)
+    if not needs_universal(facts):
+        raise NodeError("This video already plays in every browser.")
+    stream = json.loads(
+        await run_media(
+            "ffprobe", "-select_streams", str(facts["video_index"]),
+            "-show_entries", "stream=color_transfer", "-of", "json", source, timeout=45,
+        )
+    )["streams"][0]
+    if stream.get("color_transfer") in HDR_TRANSFERS:
+        raise NodeError("HDR video plays converted live for now.")
+    # About 8 Mb/s at most for 1080p: room for the copy and the margin.
+    estimate = int(facts["duration"] * 1_000_000)
+    disk = shutil.disk_usage(folder)
+    if disk.free - estimate < max(20 * 1024**3, disk.total * 15 // 100):
+        raise NodeError("Not enough free space for a copy every browser plays; it plays converted.")
+    first = main_audio(facts)
+    audio = facts.get("audio_tracks") or []
+    ordered = ([first] if first else []) + [t for t in audio if first and t["index"] != first["index"]]
+    maps = ["-map", f'0:{facts["video_index"]}']
+    for track in ordered:
+        maps += ["-map", f'0:{track["index"]}']
+    texts = [t for t in facts["subtitle_tracks"] if t["codec"] in MP4_TEXT]
+    for track in texts:
+        maps += ["-map", f'0:{track["index"]}']
+    codecs = [
+        "-c:v", "libx264", "-preset", "faster", "-crf", "20",
+        "-profile:v", "high", "-level:v", "4.1", "-pix_fmt", "yuv420p",
+        "-maxrate", "8M", "-bufsize", "16M",
+        "-vf", "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        "-force_key_frames", "expr:gte(t,n_forced*2)",
+    ]
+    if ordered:
+        codecs += ["-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                   "-disposition:a", "0", "-disposition:a:0", "default"]
+    if texts:
+        codecs += ["-c:s", "mov_text"]
+    part = folder / f"{key}.part.mp4"
+    try:
+        await run_media(
+            "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
+            "-i", source, *maps, *codecs, "-dn", "-map_chapters", "-1",
+            "-movflags", "+faststart", "-f", "mp4", "-y", part,
+            # A slow computer encodes at about real time; the rest is margin.
+            timeout=max(3600, facts["duration"] * 3 + 900), background=True,
+        )
+        made = await probe_file(part)
+        if (
+            abs(made["duration"] - facts["duration"]) > max(2.0, facts["duration"] * 0.005)
+            or made["video_codec"] != "h264"
+            or len(made["audio_tracks"]) != len(ordered)
+            or len(made["subtitle_tracks"]) != len(texts)
+        ):
+            raise NodeError("The copy every browser plays didn't match the file; it plays converted.")
+        if file_version(source) != version:
+            raise NodeError("The file changed while it was copied.")
+        os.replace(part, out)
+    finally:
+        part.unlink(missing_ok=True)
+    record = {
+        "root_id": "cache",
+        "path": f"playable/{out.name}",
+        "version": file_version(out),
+        "source": {"root_id": root_id, "path": relative, "version": version},
+        "audio_source": first["index"] if first else None,
+        # Library soundtrack index -> its place among the copy's soundtracks.
+        "audio_order": [t["index"] for t in ordered],
+        "video_codec": "h264",
+        "pix_fmt": "yuv420p",
+        "made": time.time(),
+    }
+    note.write_text(json.dumps(record))
+    return record
+
+
 def prune(executor, folder):
     """Remove copies whose library file changed or is gone, and stray parts."""
     for note in folder.glob("*.json"):
@@ -180,11 +304,13 @@ class PlayableCopies:
 
             db.execute("UPDATE assets SET data=? WHERE id=?", (canonical(data), asset_id))
 
-    def pending(self):
-        """Assets on a computer that can make copies, still needing one."""
+    def pending(self, kind="playable"):
+        """Assets on a computer that can make copies, still needing one:
+        ``playable`` the quick browser-ready copy, ``universal`` the H.264 one."""
+        wanted = needs_copy if kind == "playable" else (lambda facts, path: needs_universal(facts))
         online = {
             n["id"]: n for n in self.nodes.list()
-            if n["online"] and not n["disabled"] and n["capabilities"].get("playable")
+            if n["online"] and not n["disabled"] and n["capabilities"].get(kind)
         }
         with self.accounts.connect() as db:
             rows = db.execute("SELECT id,node_id,root_id,path,data FROM assets").fetchall()
@@ -194,18 +320,53 @@ class PlayableCopies:
                 continue
             data = json.loads(row["data"])
             facts = data.get("facts") or {}
-            if not facts.get("version") or not needs_copy(facts, row["path"]):
+            if not facts.get("version") or not wanted(facts, row["path"]):
                 continue
-            copy = data.get("playable") or {}
+            copy = data.get(kind) or {}
             if (copy.get("source") or {}).get("version") == facts["version"]:
                 continue
-            failed = data.get("playable_failed") or {}
+            failed = data.get(f"{kind}_failed") or {}
             if failed.get("version") == facts["version"] and time.time() - failed.get("at", 0) < RETRY:
                 continue
             out.append((row["id"], row["node_id"], row["root_id"], row["path"], facts))
         return out
 
     async def run_pending(self):
+        await self.run_quick()
+        # One encode at a time; quick copies for files that landed meanwhile
+        # are made between encodes.
+        for item in self.pending("universal"):
+            await self.make_universal(*item)
+            await self.run_quick()
+
+    async def make_universal(self, asset_id, node_id, root_id, path, facts):
+        from .node_executor import NodeError
+
+        args = {"root_id": root_id, "path": path, "version": facts["version"]}
+        started = time.time()
+        try:
+            record = await self.nodes.execute(
+                node_id, "playable_universal", args,
+                timeout=max(3700, facts.get("duration", 0) * 3 + 1000),
+            )
+        except (NodeError, OSError) as exc:
+            log.info("Copy every browser plays of %s not made: %s", asset_id, exc)
+            self._save(asset_id, "universal_failed", {
+                "version": facts["version"], "at": time.time(), "error": str(exc)[:300],
+            })
+            return
+        try:
+            # Its keyframe index, so a copied stream from it starts at once.
+            await self.nodes.execute(
+                node_id, "hls_keyframes",
+                {k: record[k] for k in ("root_id", "path", "version")}, timeout=900,
+            )
+        except (NodeError, OSError) as exc:
+            log.info("Keyframes of the copy of %s not read: %s", asset_id, exc)
+        self._save(asset_id, "universal", record)
+        log.info("Copy every browser plays made for %s in %.0f s", asset_id, time.time() - started)
+
+    async def run_quick(self):
         from .node_executor import NodeError
 
         for asset_id, node_id, root_id, path, facts in self.pending():
