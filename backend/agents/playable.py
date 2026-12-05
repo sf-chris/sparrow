@@ -34,6 +34,7 @@ import shutil
 import time
 from pathlib import Path
 
+from .hls_cache import LOUDNESS, STEREO
 from .media_state import file_version
 
 log = logging.getLogger(__name__)
@@ -41,7 +42,9 @@ log = logging.getLogger(__name__)
 COPY_CODECS = ("h264", "hevc", "av1")
 BROWSER_AUDIO = ("aac", "mp3", "opus", "vorbis")  # What direct play accepts first.
 MP4_AUDIO = ("aac", "ac3", "eac3", "mp3", "opus", "flac", "alac")  # Copied as they are.
-MP4_TEXT = ("subrip", "mov_text", "text")
+# Copies carry no subtitles: Sparrow sends its own, read from the library file,
+# and a TV or phone playing a copy itself showed the file's whatever the
+# viewer chose (an MP4 always marks one subtitle track to show).
 TICK = 600  # Seconds between looks for files that need a copy.
 RETRY = 24 * 3600  # A copy that failed is tried again a day later.
 
@@ -83,7 +86,8 @@ async def make_copy(executor, root_id, relative, source, args):
     out, note = folder / f"{key}.mp4", folder / f"{key}.json"
     if out.is_file() and note.is_file():
         record = json.loads(note.read_text())
-        if record.get("version") == file_version(out):
+        # Made with today's sound, or made again (it's quick).
+        if record.get("version") == file_version(out) and record.get("loudness") == LOUDNESS:
             return record
     facts = await probe_file(source)
     if not needs_copy(facts, source):
@@ -104,24 +108,18 @@ async def make_copy(executor, root_id, relative, source, args):
         codecs += ["-tag:v", "hvc1"]  # Safari plays HEVC only tagged hvc1.
     audio_out = 0
     if first:
+        # The main soundtrack first, as levelled stereo (STEREO); then every
+        # soundtrack as it is.
         maps += ["-map", f'0:{first["index"]}']
-        if first["codec"] != "aac":
-            codecs += ["-c:a:0", "aac", "-b:a:0", "192k", "-ac:a:0", "2",
-                       "-metadata:s:a:0", "title=Stereo"]
+        codecs += ["-filter:a:0", STEREO, "-c:a:0", "aac", "-b:a:0", "192k", "-ac:a:0", "2",
+                   "-metadata:s:a:0", "title=Stereo"]
         audio_out = 1
         for track in facts["audio_tracks"]:
             if track["codec"] not in MP4_AUDIO:
                 continue  # Kept in the library file; MP4 can't carry it.
-            if track["index"] == first["index"] and first["codec"] == "aac":
-                continue  # Already first, as it is.
             maps += ["-map", f'0:{track["index"]}']
             audio_out += 1
         codecs += ["-disposition:a", "0", "-disposition:a:0", "default"]
-    texts = [t for t in facts["subtitle_tracks"] if t["codec"] in MP4_TEXT]
-    for track in texts:
-        maps += ["-map", f'0:{track["index"]}']
-    if texts:
-        codecs += ["-c:s", "mov_text"]
     part = folder / f"{key}.part.mp4"
     try:
         await run_media(
@@ -135,7 +133,7 @@ async def make_copy(executor, root_id, relative, source, args):
             abs(made["duration"] - facts["duration"]) > max(2.0, facts["duration"] * 0.005)
             or made["video_codec"] != facts["video_codec"]
             or len(made["audio_tracks"]) != audio_out
-            or len(made["subtitle_tracks"]) != len(texts)
+            or made["subtitle_tracks"]
         ):
             raise NodeError("The browser-ready copy didn't match the file; it plays converted.")
         if file_version(source) != version:
@@ -152,6 +150,7 @@ async def make_copy(executor, root_id, relative, source, args):
         "video_codec": facts["video_codec"],
         "pix_fmt": stream.get("pix_fmt", ""),
         "profile": stream.get("profile", ""),
+        "loudness": LOUDNESS,
         "made": time.time(),
     }
     note.write_text(json.dumps(record))
@@ -193,6 +192,11 @@ async def _make_universal(executor, root_id, relative, source, args):
     if out.is_file() and note.is_file():
         record = json.loads(note.read_text())
         if record.get("version") == file_version(out):
+            if record.get("loudness") == LOUDNESS:
+                return record
+            # Made with older sound: only the sound is made again.
+            record = await _resound(source, out, folder / f"{key}.part.mp4", record)
+            note.write_text(json.dumps(record))
             return record
     facts = await probe_file(source)
     if not needs_universal(facts):
@@ -216,9 +220,6 @@ async def _make_universal(executor, root_id, relative, source, args):
     maps = ["-map", f'0:{facts["video_index"]}']
     for track in ordered:
         maps += ["-map", f'0:{track["index"]}']
-    texts = [t for t in facts["subtitle_tracks"] if t["codec"] in MP4_TEXT]
-    for track in texts:
-        maps += ["-map", f'0:{track["index"]}']
     codecs = [
         "-c:v", "libx264", "-preset", "faster", "-crf", "20",
         "-profile:v", "high", "-level:v", "4.1", "-pix_fmt", "yuv420p",
@@ -227,10 +228,8 @@ async def _make_universal(executor, root_id, relative, source, args):
         "-force_key_frames", "expr:gte(t,n_forced*2)",
     ]
     if ordered:
-        codecs += ["-c:a", "aac", "-b:a", "160k", "-ac", "2",
+        codecs += ["-filter:a", STEREO, "-c:a", "aac", "-b:a", "160k", "-ac", "2",
                    "-disposition:a", "0", "-disposition:a:0", "default"]
-    if texts:
-        codecs += ["-c:s", "mov_text"]
     part = folder / f"{key}.part.mp4"
     try:
         await run_media(
@@ -245,7 +244,7 @@ async def _make_universal(executor, root_id, relative, source, args):
             abs(made["duration"] - facts["duration"]) > max(2.0, facts["duration"] * 0.005)
             or made["video_codec"] != "h264"
             or len(made["audio_tracks"]) != len(ordered)
-            or len(made["subtitle_tracks"]) != len(texts)
+            or made["subtitle_tracks"]
         ):
             raise NodeError("The copy every browser plays didn't match the file; it plays converted.")
         if file_version(source) != version:
@@ -263,10 +262,52 @@ async def _make_universal(executor, root_id, relative, source, args):
         "audio_order": [t["index"] for t in ordered],
         "video_codec": "h264",
         "pix_fmt": "yuv420p",
+        "loudness": LOUDNESS,
         "made": time.time(),
     }
     note.write_text(json.dumps(record))
     return record
+
+
+async def _resound(source, out, part, record):
+    """A copy made with older sound: its picture kept as it is, every
+    soundtrack made again from the library file (STEREO), and no subtitles
+    (copies carry none: see the note by MP4_AUDIO). Minutes, not the hours of a picture."""
+    from .node_executor import NodeError, probe_file, run_media
+
+    before = await probe_file(out)
+    disk = shutil.disk_usage(out.parent)
+    if disk.free - before["size_bytes"] < max(20 * 1024**3, disk.total * 15 // 100):
+        raise NodeError("Not enough free space to make the copy's sound again.")
+    order = record.get("audio_order") or []
+    maps = ["-map", "0:v:0"]
+    for index in order:
+        maps += ["-map", f"1:{index}"]
+    codecs = ["-c:v", "copy"]
+    if order:
+        codecs += ["-filter:a", STEREO, "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                   "-disposition:a", "0", "-disposition:a:0", "default"]
+    try:
+        await run_media(
+            "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
+            "-i", out, "-i", source, *maps, *codecs, "-dn", "-map_chapters", "-1",
+            "-movflags", "+faststart", "-f", "mp4", "-y", part,
+            timeout=max(1800, before["duration"]), background=True,
+        )
+        made = await probe_file(part)
+        if (
+            abs(made["duration"] - before["duration"]) > max(2.0, before["duration"] * 0.005)
+            or made["video_codec"] != before["video_codec"]
+            or len(made["audio_tracks"]) != len(order)
+            or made["subtitle_tracks"]
+        ):
+            raise NodeError("The copy's new sound didn't match it; the copy was kept as it was.")
+        if file_version(source) != record["source"]["version"]:
+            raise NodeError("The file changed while the copy's sound was made.")
+        os.replace(part, out)
+    finally:
+        part.unlink(missing_ok=True)
+    return {**record, "version": file_version(out), "loudness": LOUDNESS, "resounded": time.time()}
 
 
 def prune(executor, folder):
@@ -353,7 +394,11 @@ class PlayableCopies:
             if not facts.get("version") or not wanted(facts, row["path"]):
                 continue
             copy = data.get(kind) or {}
-            if (copy.get("source") or {}).get("version") == facts["version"]:
+            if (copy.get("source") or {}).get("version") == facts["version"] and (
+                # Made with older sound, on a computer that makes today's.
+                copy.get("loudness") == LOUDNESS
+                or online[row["node_id"]]["capabilities"].get("loudness", 0) < LOUDNESS
+            ):
                 continue
             failed = data.get(f"{kind}_failed") or {}
             if failed.get("version") == facts["version"] and time.time() - failed.get("at", 0) < RETRY:

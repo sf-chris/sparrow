@@ -27,13 +27,21 @@ import struct
 import time
 from pathlib import Path
 
-from .node_executor import NodeError, executable, probe_file, file_version, run_media
+from .node_executor import LOUDNESS, NodeError, executable, probe_file, file_version, run_media
 
 VERSION = 2  # What a server can ask this node for; see capabilities()["hls"].
 OPENING = (2, 2, 2)  # Converted pieces at the start: the picture starts sooner.
 SEGMENT = 6  # Every converted piece after the opening.
 COPY_GROUP = 2.0  # A copied piece runs from a keyframe to the first one 2 s on.
 COPY_CODECS = ("h264", "hevc", "av1")  # Video a browser can take as it is, in MP4.
+# Every soundtrack Sparrow makes, in streams and copies alike: stereo at the
+# loudness streaming services play at. A film mixed for the cinema sits near
+# -24 LUFS with its dialogue far below the effects, and was very quiet on a TV.
+# Folded to stereo with the centre (dialogue) channel at full level, then
+# levelled to -16 LUFS with its range narrowed (EBU R128), it's clear at an
+# ordinary volume. Changing it? Count the change in node_executor.LOUDNESS:
+# copies made before have their sound made again.
+STEREO = "aresample=ochl=stereo:clev=1,loudnorm=I=-16:TP=-2:LRA=7,aresample=48000"
 LOOKAHEAD = 6  # Copied pieces prepared ahead of the newest one asked for.
 WAIT = 90.0  # Seconds a request waits for its piece.
 CONVERSIONS = 2  # Converting producers at once on one computer.
@@ -275,7 +283,8 @@ class HLSCache:
         return await self._convert(source, session_id, index, args)
 
     def _audio(self, facts, args):
-        """The chosen soundtrack as stereo AAC-LC, in every stream. Never copied,
+        """The chosen soundtrack as levelled stereo AAC-LC (STEREO), in every
+        stream. Never copied,
         even when it is AAC already: HE-AAC and 5.1 AAC play in some browsers
         and stall others (an iPhone took a 5.1 HE-AAC piece and never asked for
         the next), and stereo AAC-LC plays everywhere for a fraction of a core."""
@@ -286,7 +295,7 @@ class HLSCache:
         if not track:
             raise NodeError("The chosen audio track does not exist.")
         return [
-            "-map", f"0:{audio}", "-c:a", "aac", "-profile:a", "aac_low",
+            "-map", f"0:{audio}", "-filter:a", STEREO, "-c:a", "aac", "-profile:a", "aac_low",
             "-b:a", "160k", "-ac", "2", "-ar", "48000",
         ]
 

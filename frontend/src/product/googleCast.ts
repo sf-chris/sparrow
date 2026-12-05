@@ -107,6 +107,8 @@ let playing: {
 } | null = null;
 let ended = false;
 let failed = false;
+// Subtitle corrections sent to the TV since the last choice (see watch).
+let corrections = 0;
 let saved = 0;
 // The TV's last place: the remote player forgets it as the TV goes.
 let place = 0;
@@ -190,13 +192,30 @@ function adopt() {
   if (!mine || playing?.session === mine.session) return;
   playing = { ...mine, subtitle: mine.subtitle ?? -1 };
   ended = failed = false;
+  corrections = 0;
   watch(media);
   publish();
 }
 
-/** A media session's end: finished, or the TV couldn't play it. */
+/** A media session's end: finished, or the TV couldn't play it. And the
+ * subtitle chosen here, kept on the TV: one it turns on by itself (a TV can
+ * pick a track of its own accord) is put right, a few times at most. */
 function watch(media: any) {
   media?.addUpdateListener?.(() => {
+    if (playing && media.playerState !== "IDLE" && corrections < 3) {
+      const want = trackIds(playing.subtitle);
+      const ours = (media.activeTrackIds || []).filter(
+        (id: number) => id >= 1 && id <= (playing?.subtitles.length ?? 0),
+      );
+      if (ours.join() !== want.join()) {
+        corrections += 1;
+        media.editTracksInfo(
+          new window.chrome.cast.media.EditTracksInfoRequest(want),
+          () => {},
+          () => {},
+        );
+      }
+    }
     if (media.playerState !== "IDLE" || !playing) return;
     const reasons = window.chrome.cast.media.IdleReason;
     if (media.idleReason === reasons.FINISHED) {
@@ -355,6 +374,7 @@ export async function playOnTv(
   playing = next;
   place = playback.position;
   ended = failed = false;
+  corrections = 0;
   watch(session.getMediaSession());
   publish();
 }
@@ -371,18 +391,27 @@ export function seekTv(to: number) {
 export function muteTv() {
   controller?.muteOrUnmute();
 }
-/** Show a subtitle of the session's on the TV, or none (-1). */
+/** The TV's text track ids (1..n, in the session's order) for a subtitle. */
+function trackIds(index: number) {
+  const id = playing ? playing.subtitles.indexOf(index) + 1 : 0;
+  return index === -1 || !id ? [] : [id];
+}
+/** Show a subtitle of the session's on the TV, or none (-1). It counts as
+ * chosen at once, so the watcher keeps the TV to it. */
 export function subtitleOnTv(index: number) {
   const media = context?.getCurrentSession()?.getMediaSession();
   if (!media || !playing) return;
-  const id = playing.subtitles.indexOf(index) + 1;
-  const ids = index === -1 || !id ? [] : [id];
+  const ids = trackIds(index);
+  const before = playing.subtitle;
+  playing.subtitle = ids.length ? index : -1;
+  corrections = 0;
+  publish();
   media.editTracksInfo(
     new window.chrome.cast.media.EditTracksInfoRequest(ids),
+    () => {},
     () => {
-      if (playing) playing.subtitle = ids.length ? index : -1;
+      if (playing) playing.subtitle = before;
       publish();
     },
-    () => {},
   );
 }

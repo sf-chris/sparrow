@@ -182,7 +182,16 @@ Everything new lives in `backend/agents/`:
   keyframes into fragmented MP4 with only the sound made stereo AAC-LC
   (`hls_cache.py`, mode `copy`); otherwise it converts, opening in 2-second
   pieces. Every stream's sound is stereo AAC-LC, never copied (an iPhone
-  stalled on a copied 5.1 HE-AAC soundtrack). Changing soundtrack or format
+  stalled on a copied 5.1 HE-AAC soundtrack), and levelled (`hls_cache.STEREO`:
+  folded to stereo with the dialogue channel at full level, then EBU R128 to
+  -16 LUFS with a narrower range; films sit near -24 LUFS and were very quiet
+  on a TV). The same sound goes into both kinds of copy; changing it means
+  counting the change in `node_executor.LOUDNESS`, and copies made before
+  have only their sound made again (`playable._resound`, minutes, the picture
+  kept). Copies carry no subtitles: Sparrow sends its own, and a TV playing a
+  copy showed one the file marked "default" whatever the viewer chose. On the
+  TV, the "Playing on" screen has the subtitle choice in reach, and
+  `googleCast.ts` puts right a subtitle the TV turns on by itself. Changing soundtrack or format
   opens a new session while the current one plays on: `POST
   /playback/{id}/prepare` makes the piece where it starts, and only then does
   Watch hand over at the place reached (subtitle choice kept by language); a
@@ -194,10 +203,10 @@ Everything new lives in `backend/agents/`:
   remembered for that codec on that browser for two weeks. A computer
   converts two videos at once and prepares eight streams of any kind. Once a
   file is in the library, the computer holding it makes a browser-ready MP4
-  copy in its cache (`playable.py`: video copied, AAC stereo first, other
-  soundtracks MP4 can carry, text subtitles, +faststart) for direct play.
+  copy in its cache (`playable.py`: video copied, levelled AAC stereo first,
+  then every soundtrack MP4 can carry as it is, +faststart) for direct play.
   Video that isn't H.264 also gets a stored H.264 copy (`make_universal`:
-  ≤1080p 8-bit, keyframes every 2 s, every soundtrack AAC stereo), encoded
+  ≤1080p 8-bit, keyframes every 2 s, every soundtrack levelled AAC stereo), encoded
   once at the lowest priority, one at a time, after the quick copies; a
   browser that can't decode the file's video plays it directly (first
   soundtrack) or copied into a stream from it (others), so a live
