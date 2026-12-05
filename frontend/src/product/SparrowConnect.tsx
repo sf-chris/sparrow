@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Globe, RefreshCw } from "lucide-react";
 import { api, post } from "./api";
 import { Tick } from "./Brand";
+import { openSecurely, secureElsewhere, setSecureAddress } from "./secure";
 import { Bar, ErrorNote, Loading, Page, useResource } from "./ui";
 
 type Status = {
@@ -138,6 +139,13 @@ export default function SparrowConnect() {
                         href={status.address!}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={(event) => {
+                          // Opened from elsewhere: move there signed in.
+                          setSecureAddress(status.address);
+                          if (!secureElsewhere()) return;
+                          event.preventDefault();
+                          void openSecurely("/settings/connect");
+                        }}
                       >
                         {host}
                       </a>

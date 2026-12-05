@@ -14,9 +14,10 @@ qualifies. Agents own uncertain discovery/acquisition/curation decisions and
 quality review. Predictable subtitle processing runs automatically under resolved
 policy; tools establish facts and enforce limits. Opt-in Sparrow Connect is
 current work ([issue #38](https://github.com/sf-chris/sparrow/issues/38)).
-Playing on a TV is AirPlay or the browser's own cast from the player (on an
-iPhone, its full-screen player); the Play on TV list with TVs paired by code
-(PR #61) was taken out on 5 December 2026 at the owner's request. The setup agent,
+Playing on a TV is AirPlay (on an iPhone, its full-screen player) or Google
+Cast from Chrome (`googleCast.ts`, on the secure address only); the Play on TV
+list with TVs paired by code (PR #61) was taken out on 5 December 2026 at the
+owner's request. The setup agent,
 Emby and native TV apps stay parked, so don't treat retained TV option notes as
 active implementation requirements. Follow the delivery sequence at the top of ROADMAP.md.
 
@@ -166,7 +167,17 @@ Everything new lives in `backend/agents/`:
   Each playback session also has a signed cast link (`/api/v1/cast/…`) that a
   TV can fetch without a sign-in; it ends with the session, the sign-in that
   started it or the viewer's access. Its converted stream carries the chosen
-  subtitle so AirPlay shows it. A browser that decodes the file's video
+  subtitle so AirPlay shows it. For Google Cast, `cast.tv` names what the TV
+  plays (the MP4 itself, or `hls/tv.m3u8`, a listing with the codecs that
+  Chromecast needs up front) and `cast.poster` the title's poster. Watch opens
+  a session of the TV's own (`supported_video: ["h264"]`, the form every
+  Chromecast plays; the converted stream if the TV refuses it), and its
+  controls, subtitles and soundtrack then drive the TV; `googleCast.ts` keeps
+  saving the TV's place (`claim: true` takes it back from a newer session the
+  page opened) and Play here carries on in the browser from it. Chrome casts
+  only from https pages, so at the server's own address the app offers Sparrow
+  Connect's address (`secure_address` in auth status; `secure.ts` moves there
+  signed in with a one-time device-link code). A browser that decodes the file's video
   (Watch reports H.264, HEVC, AV1) gets it copied as it is, cut at its own
   keyframes into fragmented MP4 with only the sound made stereo AAC-LC
   (`hls_cache.py`, mode `copy`); otherwise it converts, opening in 2-second

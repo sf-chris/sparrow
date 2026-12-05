@@ -8,6 +8,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { api, post, type Auth as AuthState } from "./product/api";
+import { setSecureAddress } from "./product/secure";
 import { ErrorNote, Loading, useResource } from "./product/ui";
 import { Logotype } from "./product/Brand";
 import Auth from "./product/Auth";
@@ -124,6 +125,16 @@ export default function App() {
     // Signed out, the device keeps the last theme it showed.
     if (theme !== undefined) applyTheme(theme);
   }, [theme]);
+  // Already signed in here: a sign-in code brought along isn't needed.
+  const signedIn = !!auth.data?.user;
+  useEffect(() => {
+    if (signedIn && /^#(.*&)?signin=/.test(window.location.hash))
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname + window.location.search,
+      );
+  }, [signedIn]);
   useEffect(() => {
     const signedOut = () => void auth.refresh();
     window.addEventListener("sparrow:signed-out", signedOut);
@@ -143,6 +154,7 @@ export default function App() {
       </main>
     );
   const user = auth.data.user;
+  setSecureAddress(auth.data.secure_address);
   if (!user)
     return (
       <BrowserRouter key="guest">

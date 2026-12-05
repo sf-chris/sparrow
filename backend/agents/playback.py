@@ -45,6 +45,12 @@ CAST_HEADERS = {
 }
 
 
+# What a TV's player (Chromecast) is told the copied video is, before it
+# fetches any of it: the codecs a browser or TV can take as they are.
+CODEC_TAGS = {"h264": "avc1.640028", "hevc": "hvc1.1.6.L120.90", "av1": "av01.0.08M.08"}
+ART = re.compile(r"/art/([A-Za-z0-9_.-]+\.(?:jpg|jpeg|png|webp))")
+
+
 def link_key(data_dir):
     """The server's secret for signing cast links, created once."""
     path = Path(data_dir) / "playback-link-key"
@@ -383,6 +389,10 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         position: float = Field(ge=0, allow_inf_nan=False)
         sequence: int = Field(ge=0)
         ended: bool = False
+        # Where it's being watched now takes the place over: a TV this
+        # person's browser drives keeps it, even after a page that opened its
+        # own session (to show the controls) came back to it.
+        claim: bool = False
 
     class Watched(Input):
         watched: bool
@@ -705,6 +715,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         )
         cast = f"{CAST_PREFIX}{cast_token(identity)}"
         by_id = {t["id"]: t for t in prepared_tracks}
+        played = Path((source or {}).get("path") or asset["path"]).suffix.lower()
         return {
             "id": identity,
             "mode": mode,
@@ -748,8 +759,30 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                     {"index": t["index"], "url": f'{cast}/subtitles/{t["index"]}.vtt'}
                     for t in offered
                 ],
+                # For Google Cast, which is told what it plays before it
+                # fetches: the file, or a stream named with its codecs.
+                "tv": {
+                    "url": f"{cast}/media" if mode == "direct" else f"{cast}/hls/tv.m3u8",
+                    "content_type": (
+                        ("video/webm" if played == ".webm" else "video/mp4")
+                        if mode == "direct"
+                        else "application/vnd.apple.mpegurl"
+                    ),
+                    "segments": None if mode == "direct" else "fmp4" if mode == "copy" else "ts",
+                },
+                "poster": f"{cast}/poster.jpg" if poster_file(user, asset) else None,
             },
         }
+
+    def poster_file(user, asset):
+        """The title's poster, kept on this server, for a TV to show."""
+        item = catalogue.item(user, asset["item_id"])
+        for art in (item.poster_path, item.backdrop_path) if item else ():
+            match = ART.fullmatch(art or "")
+            path = Path(storage.data_dir) / "art" / match.group(1) if match else None
+            if path and path.is_file():
+                return path
+        return None
 
     def plan(data):
         """Where the converted pieces start (seconds)."""
@@ -1054,6 +1087,38 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         lines.extend([f"#EXT-X-STREAM-INF:{info}", "converted.m3u8"])
         return playlist_response(lines)
 
+    @router.api_route("/cast/{token}/hls/tv.m3u8", methods=["GET", "HEAD"])
+    def cast_tv(token: str, request: Request):
+        """The stream as this session plays it, for Google Cast: its player
+        needs the codecs named before it fetches a piece."""
+        _, data, asset, _ = cast_session(request, token)
+        if data["mode"] == "copy":
+            copied = "h264" if data.get("copy_source") else asset["facts"]["video_codec"]
+            video, listing_name, version = CODEC_TAGS.get(copied, CODEC_TAGS["h264"]), "video.m3u8", 7
+        elif data["mode"] == "hls":
+            video, listing_name, version = CODEC_TAGS["h264"], "converted.m3u8", 3
+        else:
+            raise HTTPException(409, "Use the cast link for this video.")
+        codecs = video + (",mp4a.40.2" if data["audio_index"] is not None else "")
+        return playlist_response(
+            [
+                "#EXTM3U",
+                f"#EXT-X-VERSION:{version}",
+                "#EXT-X-INDEPENDENT-SEGMENTS",
+                f'#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS="{codecs}"',
+                listing_name,
+            ]
+        )
+
+    @router.api_route("/cast/{token}/poster.jpg", methods=["GET", "HEAD"])
+    def cast_poster(token: str, request: Request):
+        _, _, asset, _ = cast_session(request, token)
+        path = poster_file(request.state.user, asset)
+        if not path:
+            raise HTTPException(404, "This title has no poster.")
+        kind = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+        return FileResponse(path, media_type=kind)
+
     @router.api_route("/cast/{token}/hls/video.m3u8", methods=["GET", "HEAD"])
     def cast_video(token: str, request: Request):
         """The stream as this session plays it (what Safari and AirPlay fetch)."""
@@ -1123,6 +1188,12 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             or (data["duration"] > 0 and position / data["duration"] >= 0.95)
         )
         with accounts.connect() as db:
+            if body.claim:
+                db.execute(
+                    "UPDATE watch_state SET session_id=?,sequence=-1 "
+                    "WHERE user_id=? AND asset_id=? AND session_id<>?",
+                    (session_id, request.state.user["id"], asset["id"], session_id),
+                )
             cursor = db.execute(
                 "UPDATE watch_state SET position=?,duration=?,watched=?,updated=?,sequence=? "
                 "WHERE user_id=? AND asset_id=? AND session_id=? AND sequence<?",

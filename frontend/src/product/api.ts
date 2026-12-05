@@ -84,6 +84,8 @@ export type Auth = {
   server_setup?: { complete: boolean; deferred: boolean } | null;
   user: User | null;
   preferences: Effective | null;
+  /** Sparrow Connect's https address, once it works (see secure.ts). */
+  secure_address?: string | null;
 };
 export type Track = {
   index: number;

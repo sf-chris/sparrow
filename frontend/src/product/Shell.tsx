@@ -11,6 +11,9 @@ import { post, type User } from "./api";
 import { ErrorNote, useSpatialNavigation } from "./ui";
 import { Logotype } from "./Brand";
 import AddPhone from "./PhoneSignIn";
+import { openSecurely, secureElsewhere } from "./secure";
+
+const SECURE_NOTE = "sparrow.secure-note";
 
 const navigation = [
   { to: "/", label: "Guide", icon: Tv },
@@ -125,6 +128,30 @@ export default function Shell({
       <Link to="/setup">Finish setup</Link>
     </div>
   );
+  // At the server's own address once Connect has a secure one: offer it.
+  const [secureNote, setSecureNote] = useState(
+    () => !!secureElsewhere() && localStorage.getItem(SECURE_NOTE) !== "hidden",
+  );
+  const secureNotice = secureNote && user.welcomed && (
+    <div className="notice secure-notice" role="status">
+      <span>
+        Sparrow has a secure address that works anywhere, and Chrome plays on
+        your TV from it.
+      </span>
+      <button className="link" onClick={() => void openSecurely(pathname + search)}>
+        Switch to it
+      </button>
+      <button
+        className="link"
+        onClick={() => {
+          localStorage.setItem(SECURE_NOTE, "hidden");
+          setSecureNote(false);
+        }}
+      >
+        Not now
+      </button>
+    </div>
+  );
   const signOut = (
     <div className="sign-out">
       <button className="btn quiet" onClick={logout} disabled={signingOut}>
@@ -177,6 +204,7 @@ export default function Shell({
           )}
         </div>
       </header>
+      {!watching && secureNotice}
       {!guide && !watching && notice}
       <div className={settings ? "settings-layout" : "workspace"}>
         {settings && (

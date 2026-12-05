@@ -135,6 +135,15 @@ class Connect:
         os.replace(spare, path)
         return path
 
+    def address(self, state=None):
+        """This server's HTTPS address, once Connect has confirmed it answers
+        there: where Chrome casts from and phones open Sparrow anywhere."""
+        state = self.state() if state is None else state
+        if not (state.get("enabled") and state.get("name") and state.get("reachable")):
+            return None
+        port = state.get("port", OUTSIDE_PORT)
+        return f"https://{state['name']}" + ("" if port == 443 else f":{port}")
+
     def status(self):
         state = self.state()
         cert = self.folder / "cert.pem"
@@ -144,12 +153,7 @@ class Connect:
             "service": self.service,
             "name": state.get("name"),
             "link": state.get("link"),
-            "address": (
-                f"https://{state['name']}"
-                + ("" if state.get("port", OUTSIDE_PORT) == 443 else f":{state.get('port', OUTSIDE_PORT)}")
-                if state.get("name") and state.get("reachable")
-                else None
-            ),
+            "address": self.address(state),
             "port": state.get("port", OUTSIDE_PORT),
             "reachable": bool(state.get("reachable")),
             "problem": state.get("problem"),
