@@ -275,6 +275,8 @@ function Player({
       ? "connecting"
       : tv;
   tvState.current = tvShown;
+  // The top bar's Play on TV button: a TV to play on, or one playing.
+  const tvButton = tvs || tvShown !== "off" || secureTv || (cast.ready && !!cast.devices);
   // On the TV, the clock, play state and sound are the TV's.
   const now = castMedia ? castMedia.time : time;
   const isPlaying = castMedia ? !castMedia.paused : playing;
@@ -1119,7 +1121,7 @@ function Player({
             <span className="num"> {episodeCode(asset)}</span>
           ) : null}
         </h1>
-        {(tvs || tvShown !== "off" || secureTv || (cast.ready && cast.devices)) && (
+        {tvButton && (
           <button
             className={`tv-button${tvShown === "on" ? " on-tv" : ""}`}
             aria-label={
@@ -1136,7 +1138,8 @@ function Player({
             {tvShown === "on" ? "On your TV" : "Play on TV"}
           </button>
         )}
-        <Logotype className="theatre-mark" />
+        {/* Sparrow's mark, where the TV button doesn't stand. */}
+        {!tvButton && <Logotype className="theatre-mark" />}
       </header>
       {ended && upNext && (
         <div className="up-next">

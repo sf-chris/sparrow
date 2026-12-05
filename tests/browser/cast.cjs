@@ -272,9 +272,8 @@ async function signIn(page, origin) {
   await page.keyboard.press("Escape");
   await onTvSubtitles.selectOption({ index: 1 });
   await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[1]");
-  // Sparrow's mark on the controls.
-  const mark = page.locator(".theatre-top .theatre-mark");
-  if (!(await mark.isVisible()) || !(await mark.textContent()).includes("sparrow")) fail("No Sparrow mark on the controls");
+  // Sparrow's mark stands aside for the TV button.
+  if (await page.locator(".theatre-top .theatre-mark").count()) fail("Sparrow's mark showed beside the TV button");
   await page.screenshot({ path: path.join(out, "on-tv-subtitles.png") });
 
   // ── Play here: the browser carries on from the TV's place ───────────────
