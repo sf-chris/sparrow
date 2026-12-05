@@ -4,7 +4,7 @@ import { SubtitleRepair } from "./SubtitleRepair";
 import { Still, Tick } from "./Brand";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { useEffect, useState } from "react";
-import { Link, useParams, useLocation } from "react-router-dom";
+import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { Play } from "lucide-react";
 import {
   api,
@@ -84,6 +84,8 @@ export default function Title({ user }: { user: User }) {
   useWebSocket(() => void resource.refresh());
   const [requestOpen, setRequestOpen] = useState(false);
   const [moving, setMoving] = useState<Item | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const navigate = useNavigate();
   const destinations = useDestinations();
   const moves = useResource(
     async () =>
@@ -228,6 +230,15 @@ export default function Title({ user }: { user: User }) {
                         ? () => setMoving(item)
                         : undefined,
                   }))}
+                  onRemove={user.role === "admin" && !movingNow ? () => setRemoving(true) : undefined}
+                  onTakeOff={
+                    user.role !== "viewer"
+                      ? () =>
+                          void api(`/kept/${title.media_type}/${title.tmdb_id}`, { method: "DELETE" })
+                            .then(() => resource.refresh())
+                            .catch(() => resource.refresh())
+                      : undefined
+                  }
                 />
               </span>
             </div>
@@ -249,6 +260,16 @@ export default function Title({ user }: { user: User }) {
               <p className="hero-note">
                 Moving to {movingNow.to} · {movingNow.copied} of{" "}
                 {movingNow.files} files
+              </p>
+            )}
+            {title.kept && !assets.length && !active && (
+              <p className="hero-note">
+                Saved, not stored. Its files were removed{" "}
+                {new Date(title.kept.removed_at * 1000).toLocaleDateString(undefined, {
+                  day: "numeric",
+                  month: "short",
+                })}
+                .
               </p>
             )}
             {assets.some((a) => a.state === "unavailable") && (
@@ -288,7 +309,7 @@ export default function Title({ user }: { user: User }) {
         </section>
       ) : (
         <Empty
-          title={active ? "Coming up." : "Not in your collection."}
+          title={active ? "Coming up." : title.kept ? "Saved, not stored." : "Not in your collection."}
           action={
             active ? (
               <Link className="btn" to={`/request/${active.id}`} state={from}>
@@ -297,7 +318,9 @@ export default function Title({ user }: { user: User }) {
             ) : undefined
           }
         >
-          {!active &&
+          {!active && title.kept && user.role !== "viewer"
+            ? "Its files were removed. Request it to download it again."
+            : !active &&
             (user.role === "viewer"
               ? "Ask someone who can request it."
               : user.role === "admin"
@@ -321,6 +344,19 @@ export default function Title({ user }: { user: User }) {
             onOffset={() => {}}
           />
         </Dialog>
+      )}
+      {removing && (
+        <RemoveDialog
+          title={title}
+          assets={assets}
+          onClose={() => setRemoving(false)}
+          onRemoved={(left) => {
+            setRemoving(false);
+            // Nothing left: the collection's entry is gone, the title isn't.
+            if (!left && itemId) navigate(`/title/${title.media_type}/${title.tmdb_id}`, { replace: true });
+            else void resource.refresh();
+          }}
+        />
       )}
       {moving && (
         <MoveDialog
@@ -414,6 +450,88 @@ function MoveDialog({
         <p className="meta">
           Now on {storedOn(destinations, item)} ·{" "}
           {bytes(item.assets.reduce((sum, a) => sum + a.facts.size_bytes, 0))}
+        </p>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Remove a title's stored files (or one season's) to free space. It stays
+ * saved, not stored, and can be requested again. */
+function RemoveDialog({
+  title,
+  assets,
+  onClose,
+  onRemoved,
+}: {
+  title: TitleData;
+  assets: Asset[];
+  onClose: () => void;
+  /** With how many files are still stored for the title. */
+  onRemoved: (left: number) => void;
+}) {
+  const tv = title.media_type === "tv";
+  const seasonOf = (a: Asset) => a.season ?? 1;
+  const seasons = [...new Set(assets.map(seasonOf))].sort((a, b) => a - b);
+  const [season, setSeason] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const chosen = season === "all" ? assets : assets.filter((a) => String(seasonOf(a)) === season);
+  const size = (list: Asset[]) => bytes(list.reduce((sum, a) => sum + (a.facts.size_bytes || 0), 0));
+  const count = (list: Asset[]) =>
+    `${list.length} ${tv ? (list.length === 1 ? "episode" : "episodes") : list.length === 1 ? "file" : "files"}`;
+  async function remove() {
+    setBusy(true);
+    setError("");
+    try {
+      const left = assets.length - chosen.length;
+      for (const itemId of new Set(chosen.map((a) => a.item_id))) {
+        await post(`/items/${itemId}/remove-files`, season === "all" ? {} : { season: Number(season) });
+      }
+      onRemoved(Math.max(0, left));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      title={`Remove files · ${title.title}`}
+      onClose={onClose}
+      footer={
+        <button className="btn danger" disabled={busy || !chosen.length} onClick={remove}>
+          {busy ? "Removing…" : `Remove ${size(chosen)}`}
+        </button>
+      }
+    >
+      <div className="form">
+        <ErrorNote error={error} />
+        {tv && seasons.length > 1 && (
+          <Field label="Remove">
+            <select value={season} onChange={(e) => setSeason(e.target.value)}>
+              <option value="all">
+                Every season · {count(assets)} · {size(assets)}
+              </option>
+              {seasons.map((n) => {
+                const these = assets.filter((a) => seasonOf(a) === n);
+                return (
+                  <option key={n} value={String(n)}>
+                    {n === 0 ? "Specials" : `Season ${n}`} · {count(these)} · {size(these)}
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
+        )}
+        <p>
+          {chosen.length === 1
+            ? `This ${tv ? "episode" : "file"} and its copies are deleted from storage.`
+            : `${count(chosen)} and their copies are deleted from storage.`}{" "}
+          {season === "all" || seasons.length === 1
+            ? `${title.title} stays saved, as not stored, and can be requested again.`
+            : "The other seasons stay as they are; these can be requested again."}{" "}
+          Watch progress is kept.
         </p>
       </div>
     </Dialog>

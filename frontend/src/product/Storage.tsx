@@ -838,6 +838,7 @@ export default function Storage({
         </p>
       )}
       {!onboarding && <Placement />}
+      {!onboarding && <PlaybackCopies />}
       {pairing && (
         <PairComputer
           node={pairing.node}
@@ -885,6 +886,73 @@ export default function Storage({
 }
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+type Copies = { available: boolean; on: boolean; count: number; size_bytes: number; waiting: number };
+
+/** Stored H.264 copies of video some devices can't play as it is (AV1 on most
+ *  iPhones, HEVC in some browsers): made once, so those devices start at once
+ *  instead of converting while they watch. Off removes them. */
+function PlaybackCopies() {
+  const copies = useResource(() => api<Copies>("/admin/playback-copies"));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const data = copies.data;
+  // While copies are being made or removed, look again now and then.
+  const changing = !!data && (data.on ? data.waiting > 0 : data.count > 0);
+  useEffect(() => {
+    if (!changing) return;
+    const timer = window.setInterval(() => void copies.refresh(), 15000);
+    return () => window.clearInterval(timer);
+  }, [changing]);
+  if (!data?.available) return null;
+  async function toggle(on: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      await patch("/admin/config", { universal_copies: on });
+      await copies.refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const status = data.on
+    ? [
+        data.count ? `${plural(data.count, "copy")} · ${bytes(data.size_bytes)}` : "",
+        data.waiting ? `${data.waiting} to make` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "None needed yet"
+    : data.count
+      ? `Removing ${plural(data.count, "copy")} · ${bytes(data.size_bytes)}`
+      : "Off";
+  return (
+    <section aria-labelledby="playback-copies" className="placement">
+      <Bar id="playback-copies" title="Playback copies" />
+      <ErrorNote error={error || copies.error} />
+      <div className="form-grid">
+        <Field
+          label="Every device"
+          hint="Video an iPhone or browser can’t play as it is gets a copy that plays everywhere, made once in the background, so it starts at once instead of converting while you watch. Off removes them."
+        >
+          <span className="check">
+            <input
+              type="checkbox"
+              checked={data.on}
+              disabled={busy}
+              onChange={(e) => void toggle(e.target.checked)}
+            />
+            Keep a copy every device plays
+          </span>
+        </Field>
+        <Field label="Now">
+          <span className="meta num">{status}</span>
+        </Field>
+      </div>
+    </section>
+  );
+}
 
 /** Choose one of a computer's folders: where it keeps titles, another place
  *  for them, or where it downloads to. */

@@ -2522,24 +2522,68 @@ class Recommendations:
 
     # Their list: titles kept without downloading -----------------------------
 
+    def requested(self, user: dict) -> set[str]:
+        """Titles with a request under way (or paused) this person can see."""
+        from .models import JobStatus
+
+        service = self.get_service() if self.get_service else None
+        if not service:
+            return set()
+        return {
+            key_of(j.media_type, j.tmdb_id)
+            for j in service.store.get_jobs()
+            if j.status in (JobStatus.ACTIVE, JobStatus.PAUSED) and j.tmdb_id
+            and self.accounts.can_access(user, j.library_id)
+        }
+
     def saved(self, user: dict) -> dict:
-        """Titles they loved, have seen or want to watch that aren't in the
-        library: their list, from title pages and lists they brought over."""
+        """Everything saved: titles they loved, have seen or want to watch
+        (from title pages and lists they brought over), and every title in the
+        collection, as anything downloaded is saved, including one whose files
+        were removed. Each says what is stored for it: stored, requested or
+        not stored."""
+        from .content import Kept
+
         library = self.household(user)
+        requested = self.requested(user)
+        kept = Kept(self.accounts).all(user)
+
+        def content(key):
+            return "stored" if key in library else "requested" if key in requested else "not_stored"
+
         with self.accounts.connect() as db:
             rows = db.execute("SELECT media_type, tmdb_id, verdict, at FROM recommendation_feedback WHERE user_id=? "
                               "AND verdict IN ('liked', 'seen', 'want') ORDER BY at DESC", (user["id"],)).fetchall()
-        titles, counts = [], Counter()
+        titles, counts, contents, listed = [], Counter(), Counter(), set()
+
+        def add(key, media_type, tmdb_id, verdict, title, year, poster_path, at):
+            listed.add(key)
+            state = content(key)
+            if verdict:
+                counts[verdict] += 1
+            contents[state] += 1
+            titles.append({"key": key, "media_type": media_type, "tmdb_id": tmdb_id, "verdict": verdict,
+                           "content": state, "title": title or "", "year": str(year or ""),
+                           "poster_url": poster(poster_path) if poster_path else None, "at": at})
+
         for r in rows:
             key = key_of(r["media_type"], r["tmdb_id"])
-            if key in library:
-                continue  # already in the collection
             t = self.catalog.cached_title(key)
-            counts[r["verdict"]] += 1
-            titles.append({"key": key, "media_type": r["media_type"], "tmdb_id": r["tmdb_id"], "verdict": r["verdict"],
-                           "title": t.title if t else "", "year": t.year if t else "",
-                           "poster_url": poster(t.poster_path) if t else None})
-        return {"titles": titles, "counts": dict(counts), "import": self.row(user["id"]).get("import")}
+            add(key, r["media_type"], r["tmdb_id"], r["verdict"], t.title if t else "", t.year if t else "",
+                t.poster_path if t else None, r["at"])
+        items = {i.id: i for i in self.storage.get_library()}
+        for key, item_id in library.items():
+            if key not in listed and item_id in items:
+                item = items[item_id]
+                add(key, item.media_type.value, item.tmdb_id, None, item.title, item.year, item.poster_path,
+                    item.added_at)
+        for key, record in kept.items():
+            if key not in listed:
+                add(key, record["media_type"], record["tmdb_id"], None, record.get("title"), record.get("year"),
+                    record.get("poster_path"), record["at"])
+        titles.sort(key=lambda t: -(t["at"] or 0))
+        return {"titles": titles, "counts": dict(counts), "contents": dict(contents),
+                "import": self.row(user["id"]).get("import")}
 
     async def import_list(self, user_id: str, text: str, filename: str = "", verdict: str = "liked") -> dict:
         """Bring a list over: read it, match each title in the catalogue, and

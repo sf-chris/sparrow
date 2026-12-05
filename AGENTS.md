@@ -195,7 +195,20 @@ Everything new lives in `backend/agents/`:
   Opening a title calls `POST /assets/{id}/warm`, which reads the opening of
   what Play would start (waking its drive) and its keyframe index. The
   library file is never changed (`SPARROW_PLAYABLE_COPIES=off` stops both
-  kinds of copy).
+  kinds of copy). Computers → Playback copies (`universal_copies` in the
+  config, `GET /admin/playback-copies`) turns the H.264 copies off: the
+  next pass removes them (`playable_remove`) and makes none.
+- `content.py` — saved titles and what is stored for them. Anything
+  downloaded is saved; Your list (`recommendations.saved`) shows every saved
+  title (marks, the collection, kept titles) as stored, requested or not
+  stored. `POST /items/{id}/remove-files` (administrators; `season` for one
+  season) removes each file on its computer (`remove_media`: the exact
+  checked version, its subtitle files, emptied folders, its playback
+  copies), ends streams of it and keeps watch progress. A title with nothing
+  left goes to `kept_titles` and leaves the collection, so a new request
+  starts it afresh; a series keeps its other seasons and its inventory
+  forgets the removed episodes. `DELETE /kept/{type}/{id}` takes a kept
+  title off the list.
 - `connect.py`, `acme.py` — Sparrow Connect on this server (Settings →
   Connections), off until an administrator turns it on. It registers with the
   shared service, gets its own certificate for `<id>.h.streamsparrow.com` by a

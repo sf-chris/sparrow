@@ -5663,9 +5663,35 @@ button.link:hover {
 }
 .list-marks {
   margin-top: 1rem;
+  margin-right: 0.5rem;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.list-marks span {
+  white-space: nowrap;
+}
+@media (max-width: 40rem) {
+  .list-marks span {
+    padding: 0 0.6rem;
+  }
 }
 .list-covers {
   margin-top: 1rem;
+}
+/* What is stored for a saved title: a quiet word, stronger once it's here. */
+.content-state {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: var(--t-meta);
+  font-weight: 750;
+  color: var(--ink-3);
+}
+.content-state.stored {
+  color: var(--ink);
+}
+.content-state.requested {
+  color: var(--blue);
 }
 .list-more {
   margin-top: 1rem;
