@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import secrets
@@ -498,6 +499,91 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         other = await self.start(asset_id=asset, audio_index=facts["audio_tracks"][1]["index"])
         self.assertEqual(other["mode"], "copy")
 
+
+    async def test_video_a_browser_cant_decode_plays_from_a_stored_h264_copy(self):
+        # Moneyball (AV1) on an iPhone was converted live at every play. Video
+        # some browsers can't decode gets an H.264 copy, made once.
+        from backend.agents.playable import PlayableCopies
+
+        mkv = self.library / "older.mkv"
+        await run_media(
+            "ffmpeg", "-v", "error", "-i", self.source,
+            "-map", "0:v", "-map", "0:a:0", "-map", "0:a:1", "-map", "0:s",
+            "-c:v", "mpeg4", "-q:v", "5", "-g", "48",
+            "-c:a:0", "ac3", "-c:a:1", "aac", "-c:s", "srt", "-y", mkv,
+        )
+        facts = await probe_file(mkv)
+        asset = self.catalogue.save_asset("movie", "local", "library", "older.mkv", facts)
+        # Until the copy is made, it converts live.
+        self.assertEqual((await self.start(asset_id=asset))["form"], "hls")
+        copies = PlayableCopies(self.accounts, self.nodes)
+        self.assertEqual([p[0] for p in copies.pending("universal")], [asset])
+        await copies.run_pending()
+        self.assertEqual(copies.pending("universal"), [])
+        record = self.catalogue.asset(self.owner, asset)["universal"]
+        made = self.nodes.local().path("cache", record["path"])
+        copy = await probe_file(made)
+        self.assertEqual(copy["video_codec"], "h264")
+        self.assertEqual(await self.audio_of(made), [("aac", "LC", 2), ("aac", "LC", 2)])
+        self.assertEqual([t["codec"] for t in copy["subtitle_tracks"]], ["mov_text"])
+        head = made.read_bytes()[: 1024 * 1024]
+        self.assertLess(head.find(b"moov"), head.find(b"mdat"))  # +faststart
+        self.assertEqual((await probe_file(mkv))["version"], facts["version"])
+        # Its first soundtrack plays the copy as it is.
+        session = await self.start(asset_id=asset)
+        self.assertEqual((session["mode"], session["form"]), ("direct", "h264"))
+        media = await self.client.get(session["url"], headers={"Range": "bytes=0-99"})
+        self.assertEqual(media.content, made.read_bytes()[:100])
+        # The other is copied into a stream from it: still no live encode.
+        second = facts["audio_tracks"][1]["index"]
+        other = await self.start(asset_id=asset, audio_index=second, position=5)
+        self.assertEqual((other["mode"], other["form"]), ("copy", "h264"))
+        with self.accounts.connect() as db:
+            data = json.loads(
+                db.execute("SELECT data FROM playback_sessions WHERE id=?", (other["id"],)).fetchone()[0]
+            )
+        self.assertEqual(data["copy_source"]["path"], record["path"])
+        self.assertEqual(data["copy_source"]["audio_index"], 2)  # video, then soundtrack 2
+        ready = await self.client.post(f'/api/v1/playback/{other["id"]}/prepare')
+        self.assertEqual(ready.status_code, 200, ready.text)
+        prefix = other["url"].rsplit("/", 1)[0]
+        init = await self.client.get(f"{prefix}/init.mp4")
+        piece = await self.client.get(f"{prefix}/2.m4s")
+        self.assertEqual(piece.status_code, 200, piece.text[:200])
+        joined = await probe_file(await self.joined("stored.mp4", init.content, piece.content))
+        self.assertEqual(joined["video_codec"], "h264")
+        # A browser that couldn't play the copy gets the live conversion.
+        self.assertEqual((await self.start(asset_id=asset, avoid=["h264"]))["form"], "hls")
+
+    async def test_opening_a_title_wakes_what_will_play(self):
+        real = self.nodes.execute
+        calls = []
+
+        async def watch(node_id, kind, args, timeout=30):
+            calls.append((kind, args.get("path"), args.get("offset")))
+            return await real(node_id, kind, args, timeout=timeout)
+
+        with patch.object(self.nodes, "execute", side_effect=watch):
+            first = await self.client.post(
+                f"/api/v1/assets/{self.asset}/warm", json={"supported_video": ["h264"]}
+            )
+            self.assertEqual(first.status_code, 202, first.text)
+            self.assertTrue(first.json()["warming"])
+            for _ in range(100):
+                if any(c[0] == "hls_keyframes" for c in calls):
+                    break
+                await asyncio.sleep(0.05)
+            # Opened again soon after: already warm.
+            again = await self.client.post(f"/api/v1/assets/{self.asset}/warm", json={})
+            self.assertFalse(again.json()["warming"])
+        self.assertIn(("read", "fixture.mp4", 0), calls)
+        self.assertIn(("hls_keyframes", "fixture.mp4", None), calls)
+        stranger = self.accounts.create_user(
+            "guest", "fixture-password-456", "Guest", invitation=self.accounts.invite("viewer", [])
+        )
+        async with self.browser(stranger) as other:
+            hidden = await other.post(f"/api/v1/assets/{self.asset}/warm", json={})
+            self.assertEqual(hidden.status_code, 404)
 
     async def audio_of(self, path):
         stream = json.loads(

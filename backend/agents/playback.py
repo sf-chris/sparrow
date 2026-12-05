@@ -338,20 +338,21 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             return True
         return "420" in pix_fmt and not (codec == "h264" and bit_depth(pix_fmt) > 8)
 
-    async def copy_pieces(asset):
-        """Where a copied stream's pieces start (µs), from the file's keyframes;
-        None if they aren't known within a few seconds (it then converts)."""
+    async def copy_pieces(asset, source=None):
+        """Where a copied stream's pieces start (µs), from the file's keyframes
+        (the library file's, or ``source``'s: a stored copy's); None if they
+        aren't known within a few seconds (it then converts)."""
+        source = source or {
+            "root_id": asset["root_id"],
+            "path": asset["path"],
+            "version": asset["facts"]["version"],
+        }
         try:
             index = await nodes.execute(
                 asset["node_id"],
                 "hls_keyframes",
-                {
-                    "root_id": asset["root_id"],
-                    "path": asset["path"],
-                    "version": asset["facts"]["version"],
-                    # A file never read before is read in the background.
-                    "wait": 6,
-                },
+                # A file never read before is read in the background.
+                {**source, "wait": 6},
                 timeout=10,
             )
         except NodeError:
@@ -371,7 +372,9 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         force_transcode: bool = False
         # Forms this browser has failed to play, most efficient first: the
         # player skips them after a stall (see Watch) and the next form is used.
-        avoid: list[Literal["direct", "copy"]] = Field(default_factory=list, max_length=2)
+        # direct: the file (or its browser-ready copy); copy: its video copied
+        # into a stream; h264: the stored H.264 copy every browser plays.
+        avoid: list[Literal["direct", "copy", "h264"]] = Field(default_factory=list, max_length=3)
         supported_video: list[Literal["h264", "hevc", "vp9", "av1"]] = Field(
             default_factory=lambda: ["h264"]
         )
@@ -395,6 +398,63 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             "title": item.title if item else "Your media",
             "preferences": accounts.resolve(request.state.user["id"]),
         }
+
+    class Warm(Input):
+        supported_video: list[Literal["h264", "hevc", "vp9", "av1"]] = Field(
+            default_factory=lambda: ["h264"]
+        )
+
+    warmed = {}  # asset id -> when it was last warmed (monotonic seconds)
+    warming = set()  # Running warm-ups, kept so they aren't collected.
+
+    async def warm_files(asset, supported):
+        """Wake the disk holding what will play and read its opening, so
+        pressing Play doesn't wait on a sleeping drive; and have the keyframe
+        index of the file a copied stream would come from."""
+        facts = asset["facts"]
+        original = {
+            "root_id": asset["root_id"],
+            "path": asset["path"],
+            "version": facts["version"],
+        }
+
+        def current(record):
+            if (record.get("source") or {}).get("version") != facts["version"]:
+                return None
+            return {k: record[k] for k in ("root_id", "path", "version")}
+
+        if facts["video_codec"] in supported:
+            plays = current(asset.get("playable") or {}) or original
+            streams_from = original
+        else:
+            plays = streams_from = current(asset.get("universal") or {}) or original
+        try:
+            await nodes.execute(
+                asset["node_id"], "read",
+                {**plays, "offset": 0, "length": READ_CHUNK}, timeout=30,
+            )
+            await nodes.execute(
+                asset["node_id"], "hls_keyframes", {**streams_from, "wait": 1}, timeout=10,
+            )
+        except Exception as exc:  # A warm-up is a courtesy: Play still works.
+            log.debug("Warm-up of %s stopped: %s", asset["id"][:8], exc)
+
+    @router.post("/assets/{asset_id}/warm", status_code=202)
+    async def warm(asset_id: str, body: Warm, request: Request):
+        """Opening a title gets its video ready to start (see warm_files)."""
+        asset = catalogue.asset(request.state.user, asset_id)
+        if not asset:
+            raise HTTPException(404, "This media is not available to your account.")
+        now = time.monotonic()
+        if asset["state"] != "ready" or now - warmed.get(asset_id, -1e9) < 300:
+            return {"warming": False}
+        warmed[asset_id] = now
+        while len(warmed) > 500:
+            warmed.pop(next(iter(warmed)))
+        task = asyncio.create_task(warm_files(asset, body.supported_video))
+        warming.add(task)
+        task.add_done_callback(warming.discard)
+        return {"warming": True}
 
     @router.post("/playback")
     async def start(body: Start, request: Request):
@@ -458,11 +518,14 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         compatible_container = suffix in (".mp4", ".m4v") or (
             suffix == ".webm" and facts["video_codec"] in ("vp9", "av1")
         )
-        avoid = set(body.avoid) | ({"direct", "copy"} if body.force_transcode else set())
+        avoid = set(body.avoid) | (
+            {"direct", "copy", "h264"} if body.force_transcode else set()
+        )
+        native = facts["video_codec"] in body.supported_video
         direct = bool(
             "direct" not in avoid
             and compatible_container
-            and facts["video_codec"] in body.supported_video
+            and native
             and (
                 not audio
                 or (
@@ -472,8 +535,9 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             )
         )
         mode = "direct" if direct else "hls"
-        source = pieces = None
-        if not direct and avoid != {"direct", "copy"} and facts["video_codec"] in body.supported_video:
+        form = mode
+        source = pieces = copy_source = None
+        if not direct and native and not {"direct", "copy"} <= avoid:
             # A browser-ready copy made beside the library plays directly.
             ready = asset.get("playable") or {}
             if (
@@ -499,6 +563,38 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 pieces = await copy_pieces(asset)
                 if pieces:
                     mode = "copy"
+            form = mode
+        stored = asset.get("universal") or {}
+        if (
+            mode == "hls"
+            and "h264" not in avoid
+            and (stored.get("source") or {}).get("version") == facts["version"]
+            and stored.get("video_codec") == "h264"
+        ):
+            # The stored H.264 copy: played as it is with its first soundtrack,
+            # any other one copied into a stream from it. Never a live encode.
+            kept = {k: stored[k] for k in ("root_id", "path", "version")}
+            order = stored.get("audio_order") or []
+            try:
+                await nodes.execute(asset["node_id"], "stat", kept, timeout=20)
+                if not audio or chosen == stored.get("audio_source"):
+                    source, mode = kept, "direct"
+                elif (
+                    chosen in order
+                    and converts(asset["node_id"])
+                    and streams(asset["node_id"]) >= 2
+                ):
+                    pieces = await copy_pieces(asset, kept)
+                    if pieces:
+                        # Video first, then the soundtracks in the copy's order.
+                        copy_source = {**kept, "audio_index": 1 + order.index(chosen)}
+                        mode = "copy"
+            except NodeError:
+                source = pieces = copy_source = None
+            if mode != "hls":
+                form = "h264"
+        if mode == "hls":
+            form = "hls"
         if mode == "hls" and not converts(asset["node_id"]):
             report(request, asset, "start", True)
             raise HTTPException(
@@ -560,6 +656,9 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             **({"plan": 2} if streams(asset["node_id"]) >= 2 else {}),
             **({"pieces": pieces} if pieces else {}),
             **({"source": source} if source else {}),
+            # A copied stream made from the stored H.264 copy, not the file.
+            **({"copy_source": copy_source} if copy_source else {}),
+            "form": form,
             "preferences": prefs,
             "position": position,
             # What this session offered, so a cast link resolves the same
@@ -596,6 +695,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 "file": Path(asset["path"]).name,
                 "node": asset["node_id"],
                 "mode": mode,
+                "form": form,
                 "audio": chosen,
                 "video": facts["video_codec"],
                 "browser": ",".join(body.supported_video),
@@ -608,6 +708,9 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         return {
             "id": identity,
             "mode": mode,
+            # Which form plays (see Start.avoid), so a player that can't play
+            # it asks for the next one; "hls" is a live conversion.
+            "form": form,
             "position": position,
             "duration": facts["duration"],
             "audio_index": chosen,
@@ -728,19 +831,25 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             data,
         )
 
+    def piece_source(asset, data, kind):
+        """Which file a piece is made from: a copied stream may come from the
+        stored H.264 copy; converted pieces always come from the library file."""
+        if kind == "copy" and data.get("copy_source"):
+            return dict(data["copy_source"])
+        return {
+            "root_id": asset["root_id"],
+            "path": asset["path"],
+            "version": data["version"],
+            "audio_index": data["audio_index"],
+        }
+
     async def prepared_piece(request, asset, allowed, content_type, args, data):
         session_id = args["session_id"]
         try:
             prepared = await nodes.execute(
                 asset["node_id"],
                 "hls_segment",
-                {
-                    "root_id": asset["root_id"],
-                    "path": asset["path"],
-                    "version": data["version"],
-                    "audio_index": data["audio_index"],
-                    **args,
-                },
+                {**piece_source(asset, data, args.get("kind")), **args},
                 timeout=90,
             )
             report(request, asset, "preparation", False)
@@ -774,10 +883,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         switch only happens once the new stream can actually play."""
         position = data.get("position", 0)
         common = {
-            "root_id": asset["root_id"],
-            "path": asset["path"],
-            "version": data["version"],
-            "audio_index": data["audio_index"],
+            **piece_source(asset, data, "copy" if data["mode"] == "copy" else None),
             "session_id": session_id,
         }
         if data["mode"] == "copy":
