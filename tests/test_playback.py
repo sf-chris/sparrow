@@ -184,6 +184,14 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.catalogue.asset(self.owner, self.asset)["watch"]["position"], 12
         )
+        # A TV this browser drives takes the place back from a newer session.
+        claimed = await self.client.put(
+            endpoint, json={"sequence": 4, "position": 21, "claim": True}
+        )
+        self.assertTrue(claimed.json()["saved"])
+        self.assertEqual(
+            self.catalogue.asset(self.owner, self.asset)["watch"]["position"], 21
+        )
 
     async def test_media_urls_enforce_personal_sessions_scope_and_revocation(self):
         first = await self.start()
@@ -291,6 +299,39 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                 db.execute("UPDATE users SET disabled=1 WHERE id=?", (self.owner["id"],))
             self.assertEqual((await tv.get(second["cast"]["url"])).status_code, 404)
             await other.aclose()
+
+    async def test_google_cast_is_told_what_it_plays_and_shows_the_poster(self):
+        session = await self.start()
+        self.assertIsNone(session["cast"]["poster"])
+        art = Path(self.storage.data_dir) / "art"
+        art.mkdir(exist_ok=True)
+        (art / "poster_7.jpg").write_bytes(b"\xff\xd8poster")
+        await self.storage.update_library_item("movie", poster_path="/art/poster_7.jpg")
+        session = await self.start()
+        tv = session["cast"]["tv"]
+        self.assertEqual(
+            (tv["url"], tv["content_type"], tv["segments"]),
+            (session["cast"]["url"], "video/mp4", None),
+        )
+        async with self.tv() as client:
+            poster = await client.get(session["cast"]["poster"])
+            self.assertEqual(poster.status_code, 200)
+            self.assertEqual(poster.content, b"\xff\xd8poster")
+            self.assertEqual(poster.headers["access-control-allow-origin"], "*")
+            # A file that plays as it is has no stream listing.
+            listing = session["cast"]["url"].replace("/media", "/hls/tv.m3u8")
+            self.assertEqual((await client.get(listing)).status_code, 409)
+            # Converted: H.264 and AAC in MPEG-TS, named before any piece.
+            converted = (await self.start(force_transcode=True))["cast"]["tv"]
+            self.assertEqual(converted["segments"], "ts")
+            named = (await client.get(converted["url"])).text
+            self.assertIn('CODECS="avc1.640028,mp4a.40.2"', named)
+            self.assertEqual(named.splitlines()[-1], "converted.m3u8")
+            base = converted["url"].rsplit("/", 1)[0]
+            self.assertIn("0.ts", (await client.get(f"{base}/converted.m3u8")).text)
+            # The link ends with its session, poster included.
+            await self.client.delete(f'/api/v1/playback/{session["id"]}')
+            self.assertEqual((await client.get(session["cast"]["poster"])).status_code, 404)
 
     async def test_cast_link_ends_with_the_session(self):
         session = await self.start()
@@ -466,6 +507,11 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await tv.get(f"{base}/2.m4s")).status_code, 200)
             self.assertIn("converted.m3u8", (await tv.get(cast["stream"])).text)
             self.assertIn("0.ts", (await tv.get(f"{base}/converted.m3u8")).text)
+            # Google Cast is told the codecs before it fetches a piece.
+            self.assertEqual(cast["tv"]["segments"], "fmp4")
+            named = (await tv.get(cast["tv"]["url"])).text
+            self.assertIn('CODECS="avc1.640028,mp4a.40.2"', named)
+            self.assertEqual(named.splitlines()[-1], "video.m3u8")
         await self.client.delete(f'/api/v1/playback/{session["id"]}')
         self.assertEqual((await self.client.get(f"{prefix}/2.m4s")).status_code, 404)
 

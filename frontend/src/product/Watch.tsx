@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Airplay,
   ArrowLeft,
@@ -21,6 +21,21 @@ import {
 import { api, patch, post, type Asset, type Effective, type Item } from "./api";
 import { type Caption } from "./SubtitleRepair";
 import { NATIVE_HLS, decodes } from "./decodes";
+import {
+  castBrowser,
+  chooseTv as castPicker,
+  muteTv,
+  playOnTv,
+  seekTv,
+  startCast,
+  stopTv,
+  subtitleOnTv,
+  toggleTv,
+  tvPlace,
+  useCast,
+  type TvPlayback,
+} from "./googleCast";
+import { openSecurely, secureElsewhere } from "./secure";
 import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
 
 type Playback = {
@@ -228,8 +243,42 @@ function Player({
   const [tvs, setTvs] = useState(false);
   const [tv, setTv] = useState<"off" | "connecting" | "on">("off");
   const tvState = useRef(tv);
-  tvState.current = tv;
   const applied = useRef("");
+  // Google Cast (Chrome on the secure address): the TV fetches and plays the
+  // video itself, and these controls drive it (see googleCast.ts).
+  const cast = useCast();
+  const onCast = cast.state === "on" && cast.media?.asset === asset.id;
+  const castMedia = onCast ? cast.media : null;
+  // The TV's name while a stream is made ready for it.
+  const [sending, setSending] = useState("");
+  const sendingNow = useRef(false);
+  // While the TV plays, this page saves nothing of its own.
+  const castOn = useRef(false);
+  castOn.current = onCast || !!sending;
+  // At the server's own address Chrome can't cast: offer the secure one.
+  const secureTv =
+    !cast.ready && !window.isSecureContext && castBrowser() && !!secureElsewhere();
+  const [offerSecure, setOfferSecure] = useState(false);
+  // Arrived from that offer (?tv): choose the TV rather than play here.
+  const location = useLocation();
+  const [wantsTv, setWantsTv] = useState(() =>
+    new URLSearchParams(location.search).has("tv"),
+  );
+  const wantsTvRef = useRef(wantsTv);
+  // Connected already: the first stream waits here, paused, for the TV.
+  const tvFirst = useRef(false);
+  tvFirst.current = wantsTvRef.current || cast.state === "on";
+  const tvShown: "off" | "connecting" | "on" = onCast
+    ? "on"
+    : sending || cast.state === "connecting"
+      ? "connecting"
+      : tv;
+  tvState.current = tvShown;
+  // On the TV, the clock, play state and sound are the TV's.
+  const now = castMedia ? castMedia.time : time;
+  const isPlaying = castMedia ? !castMedia.paused : playing;
+  const total = castMedia?.duration || length;
+  const isMuted = castMedia ? castMedia.muted : muted;
   // The controls and title show while the pointer moves, while paused and
   // while the panel is open; otherwise they fade after a moment.
   const [chrome, setChrome] = useState(true);
@@ -251,7 +300,8 @@ function Player({
   const upNext = siblings.data?.assets
     .filter((a) => a.state === "ready" && a.episode && order(a) > order(asset))
     .sort((a, b) => order(a) - order(b))[0];
-  const shown = chrome || !playing || panel || busy || !!switching || tv !== "off";
+  const shown =
+    chrome || !isPlaying || panel || busy || !!switching || tvShown !== "off";
   const navigate = useNavigate();
   const back = () =>
     (window.history.state?.idx ?? 0) > 0
@@ -309,6 +359,7 @@ function Player({
     });
   }
   function toggle() {
+    if (onCast) return toggleTv();
     const element = video.current;
     if (!element) return;
     if (element.paused) play(element);
@@ -318,11 +369,16 @@ function Player({
     }
   }
   function seek(to: number) {
+    if (onCast) return seekTv(to);
     const element = video.current;
     if (!element) return;
     element.currentTime = Math.max(0, Math.min(to, element.duration || to));
     progress.current.at = performance.now();
     setTime(element.currentTime);
+  }
+  function mute() {
+    if (onCast) muteTv();
+    else setMuted(!muted);
   }
   function fullscreen() {
     const element = video.current as TvVideo | null;
@@ -348,7 +404,7 @@ function Player({
     keepalive = false,
   ) => {
     const element = video.current;
-    if (!target || !element || element.readyState < 1) return;
+    if (!target || !element || element.readyState < 1 || castOn.current) return;
     position.current = element.currentTime;
     try {
       await api(`/playback/${target.id}/progress`, {
@@ -399,7 +455,7 @@ function Player({
    * computer holding the file); only then does the picture hand over, at the
    * place it has reached. A next stream that can't be made leaves the current
    * one playing and says why. */
-  async function open(next: Choice, label = "") {
+  async function open(next: Choice, label = "", at?: number, resume?: boolean) {
     const current = ++generation.current;
     attempt.current = { next, label };
     const element = video.current;
@@ -412,7 +468,8 @@ function Player({
     setError("");
     let created: Playback | null = null;
     try {
-      const here = element && element.readyState >= 1 && previous ? element.currentTime : position.current;
+      const here =
+        at ?? (element && element.readyState >= 1 && previous ? element.currentTime : position.current);
       created = await post<Playback>("/playback", {
         asset_id: asset.id,
         audio_index: next.audio,
@@ -427,9 +484,14 @@ function Player({
       }
       choice.current = next;
       let started: Playback = created;
+      if (!previous && tvFirst.current) {
+        started = { ...created, resume: false };
+        intent.current = "pause";
+      }
       if (previous) {
-        const at = element && element.readyState >= 1 ? element.currentTime : created.position;
-        started = { ...created, position: at, resume: intent.current === "play" };
+        const place =
+          at ?? (element && element.readyState >= 1 ? element.currentTime : created.position);
+        started = { ...created, position: place, resume: resume ?? intent.current === "play" };
         void save(previous, false, true).finally(() => close(previous));
       }
       active.current = started;
@@ -679,8 +741,15 @@ function Player({
     return () => names.forEach((name) => remote.removeEventListener(name, update));
   }, []);
   useEffect(() => {
-    const remote = (video.current as TvVideo | null)?.remote;
+    const element = video.current as TvVideo | null;
+    const remote = element?.remote;
     if (AIRPLAY || !remote) return;
+    if (cast.ready) {
+      // Google Cast plays on the TV; Chrome needn't offer the page's video too.
+      element.disableRemotePlayback = true;
+      setTvs(false);
+      return;
+    }
     // A converted stream played through hls.js can't be handed to a TV.
     let live = true,
       id: number | undefined;
@@ -693,11 +762,157 @@ function Player({
       if (id !== undefined)
         void remote.cancelWatchAvailability(id).catch(() => {});
     };
-  }, [source]);
+  }, [source, cast.ready]);
   function chooseTv() {
+    if (cast.ready) {
+      // Chrome's list of TVs; once one connects, the video goes to it.
+      void castPicker().catch(() => {});
+      return;
+    }
+    if (secureTv) return setOfferSecure(true);
     const element = video.current as TvVideo | null;
     if (AIRPLAY) element?.webkitShowPlaybackTargetPicker?.();
     else void element?.remote?.prompt().catch(() => {});
+  }
+  useEffect(() => {
+    void startCast().then((ready) => {
+      if (!ready && wantsTvRef.current) {
+        wantsTvRef.current = false;
+        setWantsTv(false);
+      }
+    });
+    // ?tv is spent once read; a reload plays here.
+    if (wantsTv) navigate(location.pathname, { replace: true });
+  }, []);
+  /** The subtitle chosen here, among a TV session's own. */
+  function subtitleFor(offered: { index: number; language: string }[]) {
+    if (subtitle === -1) return -1;
+    const chosen = session?.subtitles.find((t) => t.index === subtitle);
+    const same =
+      offered.find((t) => t.index === subtitle && t.language === chosen?.language) ??
+      offered.find((t) => t.language === chosen?.language);
+    return same?.index ?? -1;
+  }
+  const tvOffer = useRef<{ index: number; language: string }[]>([]);
+  // The forms the TV was last asked not to play (the converted stream plays anywhere).
+  const tvAvoid = useRef<Form[]>([]);
+  /** Play on the connected TV, from this screen's place (or the one given):
+   * a playback session of its own, in the form every Chromecast plays. A TV
+   * that refuses one form gets the converted stream. */
+  async function sendToTv(
+    options: { at?: number; audio?: number; avoid?: Form[]; autoplay?: boolean } = {},
+  ): Promise<void> {
+    if (sendingNow.current) return;
+    sendingNow.current = true;
+    const element = video.current;
+    const at =
+      options.at ??
+      (element && element.readyState >= 1 ? element.currentTime : (active.current?.position ?? position.current));
+    const autoplay = options.autoplay ?? (wantsTvRef.current || intent.current === "play");
+    wantsTvRef.current = false;
+    setWantsTv(false);
+    if (element && !element.paused) {
+      intent.current = "pause";
+      element.pause();
+    }
+    await save();
+    castOn.current = true;
+    const device = cast.device || "your TV";
+    setSending(device);
+    setError("");
+    const avoid = options.avoid ?? [];
+    let created: (TvPlayback & { mode: string }) | null = null;
+    let retry = false;
+    try {
+      created = await post<TvPlayback & { mode: string }>("/playback", {
+        asset_id: asset.id,
+        audio_index: options.audio ?? choice.current.audio ?? active.current?.audio_index ?? undefined,
+        position: at,
+        avoid,
+        supported_video: ["h264"],
+      });
+      if (created.mode !== "direct") await post(`/playback/${created.id}/prepare`);
+      // Before it plays: the subtitle chosen here is found among these.
+      tvOffer.current = created.subtitles;
+      await playOnTv(created, {
+        asset: asset.id,
+        title,
+        episode: asset.episode
+          ? { series: title, season: asset.season, episode: asset.episode, name: episodeCode(asset) }
+          : undefined,
+        subtitle: subtitleFor(created.subtitles),
+        autoplay,
+      });
+      tvAvoid.current = avoid;
+    } catch (e) {
+      if (created) void api(`/playback/${created.id}`, { method: "DELETE" }).catch(() => {});
+      retry = (e as Error).name === "TvRefused" && avoid.length < 3;
+      if (!retry) setError(`Couldn’t play on ${device}. ${(e as Error).message}`);
+    } finally {
+      sendingNow.current = false;
+      if (!retry) setSending("");
+    }
+    if (retry) return sendToTv({ ...options, at, avoid: ["direct", "copy", "h264"], autoplay });
+  }
+  // A TV connected (the button, or Chrome's own Cast menu): play this there,
+  // once per connection, unless it already plays this.
+  const sentFor = useRef(-1);
+  useEffect(() => {
+    if (cast.state !== "on" || !session || sentFor.current === cast.connection) return;
+    sentFor.current = cast.connection;
+    if (cast.media?.asset === asset.id && !cast.media.ended) {
+      intent.current = "pause";
+      video.current?.pause();
+      return;
+    }
+    void sendToTv();
+  }, [cast.state, cast.connection, !!session]);
+  // The TV stopped playing it partway: the converted stream, else say so.
+  const retriedTv = useRef("");
+  useEffect(() => {
+    if (!castMedia?.failed || retriedTv.current === castMedia.session) return;
+    retriedTv.current = castMedia.session;
+    if (tvAvoid.current.length < 3)
+      void sendToTv({ at: castMedia.time, avoid: ["direct", "copy", "h264"], autoplay: true });
+    else setError(`${cast.device || "Your TV"} stopped playing this. Try again, or play it here.`);
+  }, [castMedia?.failed]);
+  useEffect(() => {
+    if (castMedia?.ended) setEnded(true);
+  }, [castMedia?.ended]);
+  // A subtitle chosen here shows on the TV.
+  useEffect(() => {
+    if (!onCast) return;
+    const target = tvOffer.current.length ? subtitleFor(tvOffer.current) : subtitle;
+    if (target !== castMedia?.subtitle) subtitleOnTv(target);
+  }, [subtitle, onCast]);
+  // Back from the TV (Play here, or it went): carry on here from its place.
+  const wasOnCast = useRef(false);
+  const playHereNext = useRef(false);
+  useEffect(() => {
+    if (onCast) {
+      wasOnCast.current = true;
+      return;
+    }
+    if (!wasOnCast.current || cast.state === "on") return;
+    wasOnCast.current = false;
+    const resume = playHereNext.current;
+    playHereNext.current = false;
+    if (!ended) void open(choice.current, "this screen", tvPlace(), resume);
+  }, [onCast, cast.state]);
+  function playHere() {
+    playHereNext.current = true;
+    stopTv();
+  }
+  /** At the server's own address: move to the secure one, signed in, and
+   * choose the TV there. */
+  async function goSecure() {
+    const element = video.current;
+    if (element && !element.paused) {
+      intent.current = "pause";
+      element.pause();
+    }
+    await save();
+    await openSecurely(`/watch/${asset.id}?tv=1`);
   }
   useEffect(() => {
     const element = video.current;
@@ -733,9 +948,9 @@ function Player({
         const actions: Record<string, () => void> = {
           " ": toggle,
           k: toggle,
-          arrowleft: () => seek(time - 10),
-          arrowright: () => seek(time + 30),
-          m: () => setMuted(!muted),
+          arrowleft: () => seek(now - 10),
+          arrowright: () => seek(now + 30),
+          m: mute,
           f: fullscreen,
           c: () => setPanel(!panel),
         };
@@ -805,13 +1020,57 @@ function Player({
           />
           ))}
       </video>
-      {tv !== "off" && (
+      {tvShown !== "off" && (
         <div className="screen-status on-tv" role="status">
           <Tv size={40} strokeWidth={1.75} aria-hidden="true" />
-          <p>{tv === "on" ? "Playing on your TV" : "Connecting to your TV"}</p>
+          <p>
+            {tvShown === "on"
+              ? `Playing on ${onCast ? cast.device : "your TV"}`
+              : `Connecting to ${sending || cast.device || "your TV"}`}
+          </p>
+          {onCast && (
+            <button className="btn on-screen" onClick={playHere}>
+              Play here instead
+            </button>
+          )}
         </div>
       )}
-      {(busy || waiting) && !switching && tv === "off" && (
+      {wantsTv && cast.ready && tvShown === "off" && (
+        <div className="tv-prompt">
+          <button className="btn primary" onClick={chooseTv}>
+            <Cast size={20} strokeWidth={2.25} aria-hidden="true" />
+            Choose your TV
+          </button>
+          <button
+            className="link"
+            onClick={() => {
+              wantsTvRef.current = false;
+              setWantsTv(false);
+              if (video.current) play(video.current);
+            }}
+          >
+            Play here instead
+          </button>
+        </div>
+      )}
+      {offerSecure && (
+        <div className="theatre-offer" role="dialog" aria-labelledby="tv-offer-title">
+          <h2 id="tv-offer-title">Play on your TV</h2>
+          <p>
+            Chrome sends video to a TV only from Sparrow’s secure address. You
+            stay signed in, and it carries on from here.
+          </p>
+          <div className="offer-actions">
+            <button className="btn primary" autoFocus onClick={() => void goSecure()}>
+              Open the secure address
+            </button>
+            <button className="btn quiet" onClick={() => setOfferSecure(false)}>
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
+      {(busy || waiting) && !switching && tvShown === "off" && (
         <div className="screen-status">
           <Loading label={busy ? "Starting" : "Buffering"} />
         </div>
@@ -831,12 +1090,13 @@ function Player({
             <span className="num"> {episodeCode(asset)}</span>
           ) : null}
         </h1>
-        {(tvs || tv !== "off") && (
+        {(tvs || tvShown !== "off" || secureTv || (cast.ready && cast.devices)) && (
           <button
-            className={`tv-button${tv === "on" ? " on-tv" : ""}`}
+            className={`tv-button${tvShown === "on" ? " on-tv" : ""}`}
             aria-label={
-              tv === "on" ? "On your TV. Choose where to play" : undefined
+              tvShown === "on" ? "On your TV. Choose where to play" : undefined
             }
+            aria-haspopup={secureTv ? "dialog" : undefined}
             onClick={chooseTv}
           >
             {AIRPLAY ? (
@@ -844,7 +1104,7 @@ function Player({
             ) : (
               <Cast size={20} strokeWidth={2.25} aria-hidden="true" />
             )}
-            {tv === "on" ? "On your TV" : "Play on TV"}
+            {tvShown === "on" ? "On your TV" : "Play on TV"}
           </button>
         )}
       </header>
@@ -883,8 +1143,22 @@ function Player({
                 <input
                   type="radio"
                   name="audio"
-                  checked={(audioWanted ?? session.audio_index) === t.index}
+                  checked={
+                    (audioWanted ?? (castMedia ? castMedia.audio : session.audio_index)) === t.index
+                  }
                   onChange={() => {
+                    if (castMedia) {
+                      // The TV plays on until the other soundtrack's stream is ready.
+                      choice.current = { ...choice.current, audio: t.index };
+                      setAudioWanted(t.index);
+                      void sendToTv({
+                        at: castMedia.time,
+                        audio: t.index,
+                        avoid: tvAvoid.current,
+                        autoplay: !castMedia.paused,
+                      }).finally(() => setAudioWanted(undefined));
+                      return;
+                    }
                     // The current soundtrack plays on until the new one is ready.
                     setAudioWanted(t.index);
                     void open(
@@ -957,7 +1231,7 @@ function Player({
           </fieldset>
           <p className="panel-foot meta">
             {session.mode === "hls" ? "Converted for this browser. " : ""}
-            {(session.form ?? session.mode) !== "hls" && (
+            {(session.form ?? session.mode) !== "hls" && !onCast && (
               <button
                 className="link"
                 onClick={() => {
@@ -977,10 +1251,10 @@ function Player({
       <div className="controls" role="group" aria-label="Playback controls">
         <button
           className="control play"
-          aria-label={playing ? "Pause" : "Play"}
+          aria-label={isPlaying ? "Pause" : "Play"}
           onClick={toggle}
         >
-          {playing ? (
+          {isPlaying ? (
             <Pause size={24} fill="currentColor" strokeWidth={0} />
           ) : (
             <Play size={24} fill="currentColor" strokeWidth={0} />
@@ -989,38 +1263,38 @@ function Player({
         <button
           className="control jump"
           aria-label="Back 10 seconds"
-          onClick={() => seek(time - 10)}
+          onClick={() => seek(now - 10)}
         >
           <RotateCcw size={20} strokeWidth={2.25} />
         </button>
         <button
           className="control jump"
           aria-label="Forward 30 seconds"
-          onClick={() => seek(time + 30)}
+          onClick={() => seek(now + 30)}
         >
           <RotateCw size={20} strokeWidth={2.25} />
         </button>
         <span className="clock num" aria-hidden="true">
-          {stamp(time)}
+          {stamp(now)}
         </span>
         <input
           className="scrubber"
           type="range"
           min={0}
-          max={Math.max(1, Math.floor(length))}
+          max={Math.max(1, Math.floor(total))}
           step={1}
-          value={Math.floor(Math.min(time, length || time))}
+          value={Math.floor(Math.min(now, total || now))}
           aria-label="Position"
-          aria-valuetext={`${stamp(time)} of ${stamp(length)}`}
+          aria-valuetext={`${stamp(now)} of ${stamp(total)}`}
           style={
             {
-              "--played": `${(100 * time) / Math.max(1, length)}%`,
+              "--played": `${(100 * now) / Math.max(1, total)}%`,
             } as React.CSSProperties
           }
           onChange={(e) => seek(Number(e.target.value))}
         />
         <span className="clock total num" aria-hidden="true">
-          {stamp(length)}
+          {stamp(total)}
         </span>
         <button
           className="control"
@@ -1033,11 +1307,11 @@ function Player({
         </button>
         <button
           className="control"
-          aria-label={muted ? "Unmute" : "Mute"}
-          aria-pressed={muted}
-          onClick={() => setMuted(!muted)}
+          aria-label={isMuted ? "Unmute" : "Mute"}
+          aria-pressed={isMuted}
+          onClick={mute}
         >
-          {muted ? (
+          {isMuted ? (
             <VolumeX size={20} strokeWidth={2.25} />
           ) : (
             <Volume2 size={20} strokeWidth={2.25} />

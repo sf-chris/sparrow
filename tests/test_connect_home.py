@@ -275,6 +275,22 @@ class ConnectHomeTests(unittest.IsolatedAsyncioTestCase):
                 headers={"Host": name},
             )
         self.assertEqual(served.status_code, 200)
+        # Everyone signed in learns the address, and moves there signed in: a
+        # one-time code made here is spent there, for a cookie of its own.
+        signed = (await self.browser.get("/api/v1/auth/status")).json()
+        self.assertEqual(signed["secure_address"], f"https://{name}:8382")
+        code = (await self.browser.post("/api/v1/auth/device-link")).json()
+        self.assertEqual(code["address"], f"https://{name}:8382")
+        async with httpx.AsyncClient(transport=transport) as tls:
+            moved = await tls.post(
+                f"https://127.0.0.1:{self.port}/api/v1/auth/device-link/redeem",
+                json={"code": code["code"]},
+                extensions={"sni_hostname": name},
+                headers={"Host": name, "X-Sparrow-Request": "1"},
+            )
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()["user"]["id"], self.owner["id"])
+        self.assertIn("secure", moved.headers["set-cookie"].lower())
         # The key never left this server, and nothing private reached the status.
         folder = Path(self.temp.name) / "server" / "connect"
         self.assertEqual(oct((folder / "key.pem").stat().st_mode & 0o777), "0o600")
@@ -295,6 +311,7 @@ class ConnectHomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(status["enabled"])
         self.assertFalse(status["reachable"])
         self.assertIsNone(status["address"])
+        self.assertIsNone((await self.browser.get("/api/v1/auth/status")).json()["secure_address"])
         self.assertIn("port 8382", status["problem"])
         self.assertIn("UPnP", status["problem"])
         self.assertNotIn((status["name"], "A"), self.dns.records)

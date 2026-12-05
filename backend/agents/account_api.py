@@ -145,7 +145,14 @@ def install_accounts(app, storage, get_service):
             "user": user,
             "preferences": accounts.resolve(user["id"]),
             "server_setup": server_setup(user),
+            "secure_address": secure_address(request),
         }
+
+    def secure_address(request):
+        """Sparrow Connect's HTTPS address, when this server has a working one:
+        the app offers to move there (see openSecurely in the frontend)."""
+        connect = getattr(request.app.state, "connect", None)
+        return connect.address() if connect else None
 
     def server_setup(user):
         if not user or user["role"] != "admin":
@@ -168,7 +175,8 @@ def install_accounts(app, storage, get_service):
         connect = getattr(request.app.state, "connect", None)
         state = connect.state() if connect else {}
         link = state.get("link") if state.get("enabled") and state.get("reachable") else None
-        return {"code": code, "expires": expires, "link": link}
+        # address: the HTTPS address itself, which keeps the page's path.
+        return {"code": code, "expires": expires, "link": link, "address": secure_address(request)}
 
     @router.post("/auth/device-link/redeem")
     def redeem_device_link(body: DeviceCode, request: Request, response: Response):
@@ -187,6 +195,7 @@ def install_accounts(app, storage, get_service):
             "user": user,
             "preferences": accounts.resolve(user["id"]) if user else None,
             "server_setup": server_setup(user),
+            "secure_address": secure_address(request) if user else None,
         }
 
     @router.post("/auth/bootstrap")

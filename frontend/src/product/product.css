@@ -365,7 +365,8 @@ time {
   font-size: var(--t-small);
   font-weight: 600;
 }
-.notice a {
+.notice a,
+.notice .link {
   color: var(--reverse-accent);
 }
 
@@ -3213,6 +3214,86 @@ a.tonight-art:hover .still img {
   margin: 0;
   font-size: 1.125rem;
   font-weight: 600;
+}
+/* On a TV through Google Cast: back to this screen in one press. */
+.screen-status.on-tv .btn {
+  pointer-events: auto;
+}
+.theatre .btn.on-screen {
+  border-color: var(--on-screen);
+  background: oklch(0% 0 0 / 0.35);
+  color: var(--on-screen);
+}
+.theatre .btn.on-screen:hover {
+  background: var(--on-screen);
+  color: #000;
+}
+/* Arrived to play on a TV: choose it first, or play here. */
+.tv-prompt {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  background: oklch(0% 0 0 / 0.5);
+}
+.tv-prompt .btn.primary,
+.theatre-offer .btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tv-prompt .btn.primary {
+  min-height: 3.25rem;
+  padding: 0 1.6rem;
+  font-size: 1.125rem;
+}
+.tv-prompt .btn.primary svg,
+.theatre-offer .btn.primary svg {
+  color: currentColor;
+}
+.tv-prompt .link {
+  color: var(--on-screen);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+/* At the server's own address: Chrome casts from the secure one. */
+.theatre-offer {
+  position: absolute;
+  top: 4.75rem;
+  right: max(1.25rem, env(safe-area-inset-right));
+  z-index: 20;
+  display: grid;
+  gap: 0.6rem;
+  width: min(24rem, calc(100% - 2.5rem));
+  padding: 1.1rem 1.25rem 1rem;
+  border: 1px solid var(--screen-rule);
+  border-radius: 10px;
+  background: oklch(14% 0.005 75 / 0.94);
+  backdrop-filter: blur(10px);
+  color: var(--on-screen);
+}
+.theatre-offer h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.theatre-offer p {
+  margin: 0;
+  color: var(--on-screen-2);
+  line-height: 1.45;
+}
+.offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+.theatre-offer .btn.quiet {
+  color: var(--on-screen);
+}
+.theatre-offer .btn.quiet:hover {
+  background: oklch(100% 0 0 / 0.1);
 }
 /* Play on TV sits top right, where people look for it, with its name. */
 .tv-button {
