@@ -36,6 +36,7 @@ import {
   type TvPlayback,
 } from "./googleCast";
 import { openSecurely, secureElsewhere } from "./secure";
+import { Logotype } from "./Brand";
 import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
 
 type Playback = {
@@ -785,6 +786,15 @@ function Player({
     if (wantsTv) navigate(location.pathname, { replace: true });
   }, []);
   /** The subtitle chosen here, among a TV session's own. */
+  /** A subtitle chosen (an index of the session's, or -1 for none), here and
+   * on the TV, and kept by language for the next episode. */
+  function pickSubtitle(index: number) {
+    const track = session?.subtitles.find((t) => t.index === index);
+    wantedSubtitle.current = track
+      ? { index: track.index, language: track.language, title: track.title }
+      : null;
+    setSubtitle(track ? track.index : -1);
+  }
   function subtitleFor(offered: { index: number; language: string }[]) {
     if (subtitle === -1) return -1;
     const chosen = session?.subtitles.find((t) => t.index === subtitle);
@@ -1028,6 +1038,25 @@ function Player({
               ? `Playing on ${onCast ? cast.device : "your TV"}`
               : `Connecting to ${sending || cast.device || "your TV"}`}
           </p>
+          {onCast && !!session?.subtitles.length && (
+            // On the TV, in reach: what this screen chose shows there.
+            <label className="tv-subtitles">
+              <Captions size={20} strokeWidth={2.25} aria-hidden="true" />
+              <span>Subtitles</span>
+              <select
+                className="bar-select"
+                value={subtitle}
+                onChange={(e) => pickSubtitle(Number(e.target.value))}
+              >
+                <option value={-1}>Off</option>
+                {session.subtitles.map((t) => (
+                  <option key={t.index} value={t.index}>
+                    {trackLabel(t, "Subtitles")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {onCast && (
             <button className="btn on-screen" onClick={playHere}>
               Play here instead
@@ -1107,6 +1136,7 @@ function Player({
             {tvShown === "on" ? "On your TV" : "Play on TV"}
           </button>
         )}
+        <Logotype className="theatre-mark" />
       </header>
       {ended && upNext && (
         <div className="up-next">
@@ -1181,10 +1211,7 @@ function Player({
                 type="radio"
                 name="subtitles"
                 checked={subtitle === -1}
-                onChange={() => {
-                  wantedSubtitle.current = null;
-                  setSubtitle(-1);
-                }}
+                onChange={() => pickSubtitle(-1)}
               />
               <span>Off</span>
             </label>
@@ -1194,14 +1221,7 @@ function Player({
                   type="radio"
                   name="subtitles"
                   checked={subtitle === t.index}
-                  onChange={() => {
-                    wantedSubtitle.current = {
-                      index: t.index,
-                      language: t.language,
-                      title: t.title,
-                    };
-                    setSubtitle(t.index);
-                  }}
+                  onChange={() => pickSubtitle(t.index)}
                 />
                 <span>{trackLabel(t, "Subtitles")}</span>
               </label>

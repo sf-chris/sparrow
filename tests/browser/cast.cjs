@@ -31,9 +31,11 @@ const SENDER = `(() => {
   let castState = "NOT_CONNECTED";
   let session = null;
   const cast = (value) => { castState = value; emit(on.context, "caststatechanged", { castState: value }); };
-  const media = { playerState: "IDLE", idleReason: null, media: null, listeners: [],
+  const media = { playerState: "IDLE", idleReason: null, media: null, listeners: [], activeTrackIds: [],
     addUpdateListener(f) { this.listeners.push(f); },
-    editTracksInfo(request, ok) { tv.tracks.push(request.activeTrackIds); ok(); } };
+    editTracksInfo(request, ok) { tv.tracks.push(request.activeTrackIds); media.activeTrackIds = request.activeTrackIds; ok(); } };
+  // The TV turning a subtitle on of its own accord (one marked to show).
+  tv.ownTracks = (ids) => { media.activeTrackIds = ids; media.listeners.forEach((f) => f(true)); };
   const connect = () => ({
     getCastDevice: () => ({ friendlyName: "Living Room TV" }),
     getMediaSession: () => (media.media ? media : null),
@@ -44,6 +46,7 @@ const SENDER = `(() => {
         return Promise.reject("load_media_failed");
       }
       media.media = request.media;
+      media.activeTrackIds = request.activeTrackIds || [];
       media.playerState = request.autoplay ? "PLAYING" : "PAUSED";
       Object.assign(player, { isMediaLoaded: true, currentTime: request.currentTime, duration: request.media.duration, isPaused: !request.autoplay, playerState: media.playerState });
       setTimeout(changed, 0);
@@ -255,6 +258,24 @@ async function signIn(page, origin) {
   if (ended !== 404) fail("The replaced stream's link still works: " + ended);
   await page.keyboard.press("Escape");
   await page.screenshot({ path: path.join(out, "on-tv-controls.png") });
+  // Subtitles in reach on the TV screen itself.
+  const onTvSubtitles = page.getByRole("combobox", { name: "Subtitles", exact: true });
+  await onTvSubtitles.selectOption({ label: "Off" });
+  await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[]");
+  // A TV that turns one on by itself is put right.
+  const sent = await page.evaluate(() => window.__tv.tracks.length);
+  await page.evaluate(() => window.__tv.ownTracks([1]));
+  await page.waitForFunction((n) => window.__tv.tracks.length > n && JSON.stringify(window.__tv.tracks.at(-1)) === "[]", sent);
+  // The panel agrees, and a subtitle chosen there shows again.
+  await page.getByRole("button", { name: "Audio and subtitles", exact: true }).click();
+  if (!(await page.getByRole("group", { name: "Subtitles", exact: true }).getByRole("radio").nth(0).isChecked())) fail("The panel didn't show subtitles off");
+  await page.keyboard.press("Escape");
+  await onTvSubtitles.selectOption({ index: 1 });
+  await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[1]");
+  // Sparrow's mark on the controls.
+  const mark = page.locator(".theatre-top .theatre-mark");
+  if (!(await mark.isVisible()) || !(await mark.textContent()).includes("sparrow")) fail("No Sparrow mark on the controls");
+  await page.screenshot({ path: path.join(out, "on-tv-subtitles.png") });
 
   // ── Play here: the browser carries on from the TV's place ───────────────
   const here = started.length;

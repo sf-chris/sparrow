@@ -140,6 +140,9 @@ def sha256_file(path):
     return result.hexdigest()
 
 
+# Counts changes to the sound Sparrow makes (hls_cache.STEREO): copies made
+# with an older count have their sound made again.
+LOUDNESS = 1
 # Background encodes running now, stopped when Sparrow Node restarts (an
 # update) rather than left running on their own.
 BACKGROUND = set()
@@ -468,6 +471,8 @@ class Executor:
             # Removes a title's files on request, and stored copies (remove_media,
             # playable_remove).
             "media_remove": True,
+            # The sound copies and streams are made with (see LOUDNESS).
+            "loudness": LOUDNESS,
             "subtitle_model": (
                 __import__(
                     "backend.agents.subtitle_node", fromlist=["model_path"]

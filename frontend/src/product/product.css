@@ -3204,6 +3204,8 @@ a.tonight-art:hover .still img {
   align-content: center;
   justify-items: center;
   gap: 0.75rem;
+  /* The paused picture dimmed, so what's on the TV reads over any frame. */
+  background: oklch(0% 0 0 / 0.55);
   color: var(--on-screen);
   text-align: center;
 }
@@ -3227,6 +3229,34 @@ a.tonight-art:hover .still img {
 .theatre .btn.on-screen:hover {
   background: var(--on-screen);
   color: #000;
+}
+/* On the TV: its subtitles chosen right there. */
+.tv-subtitles {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  pointer-events: auto;
+  font-weight: 650;
+}
+.tv-subtitles .bar-select {
+  min-height: 2.25rem;
+  padding-right: 2.2rem;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-repeat: no-repeat;
+  background-position:
+    right 1.05rem center,
+    right 0.7rem center;
+  background-size: 0.36rem 0.36rem;
+  border-color: oklch(100% 0 0 / 0.55);
+  background-color: oklch(0% 0 0 / 0.35);
+  color: var(--on-screen);
+  font-size: 1rem;
+}
+.tv-subtitles option {
+  background: #111;
+  color: var(--on-screen);
 }
 /* Arrived to play on a TV: choose it first, or play here. */
 .tv-prompt {
@@ -3320,6 +3350,30 @@ a.tonight-art:hover .still img {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
+}
+/* Sparrow's mark in the corner of the controls. */
+.theatre-mark {
+  flex: none;
+  font-size: 1.45rem;
+  color: var(--on-screen);
+  opacity: 0.9;
+  pointer-events: none;
+  user-select: none;
+}
+.theatre-mark .bird {
+  color: var(--accent);
+}
+.theatre-top h1 + .theatre-mark {
+  margin-left: auto;
+}
+@media (max-width: 30rem) {
+  /* A phone: the bird alone, beside the title and the TV button. */
+  .theatre-mark > span {
+    display: none;
+  }
+  .theatre-mark .bird {
+    width: 1.6rem;
+  }
 }
 /* The end of an episode: the next one, one press away. */
 .up-next {

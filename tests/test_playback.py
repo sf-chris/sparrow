@@ -15,7 +15,7 @@ from backend.agents.account_api import install_accounts, COOKIE
 from backend.agents.nodes import Nodes
 from backend.agents.catalogue import Catalogue
 from backend.agents.playback import install_playback, byte_range
-from backend.agents.node_executor import NodeError, executable, run_media, probe_file
+from backend.agents.node_executor import LOUDNESS, NodeError, executable, run_media, probe_file
 
 
 async def make_video(folder, seconds=24):
@@ -529,10 +529,13 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         copy = await probe_file(made)
         self.assertIn("mp4", copy["format"])
         self.assertEqual(copy["video_codec"], "h264")
-        # AAC stereo first, made from the AC-3; every soundtrack still there.
+        # Levelled AAC stereo first, made from the AC-3; every soundtrack still there.
         self.assertEqual([t["codec"] for t in copy["audio_tracks"]], ["aac", "ac3", "aac"])
         self.assertTrue(copy["audio_tracks"][0]["default"])
-        self.assertEqual([t["codec"] for t in copy["subtitle_tracks"]], ["mov_text"])
+        self.assertAlmostEqual(await self.loudness_of(made), -16, delta=2)
+        self.assertEqual(record["loudness"], LOUDNESS)
+        # No subtitles of its own: Sparrow sends them, as chosen.
+        self.assertEqual(copy["subtitle_tracks"], [])
         head = made.read_bytes()[: 1024 * 1024]
         self.assertLess(head.find(b"moov"), head.find(b"mdat"))  # +faststart
         self.assertEqual((await probe_file(mkv))["version"], facts["version"])
@@ -590,7 +593,25 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         copy = await probe_file(made)
         self.assertEqual(copy["video_codec"], "h264")
         self.assertEqual(await self.audio_of(made), [("aac", "LC", 2), ("aac", "LC", 2)])
-        self.assertEqual([t["codec"] for t in copy["subtitle_tracks"]], ["mov_text"])
+        # At streaming loudness. No subtitles of its own: a TV playing the
+        # copy showed one the viewer had turned off.
+        self.assertAlmostEqual(await self.loudness_of(made), -16, delta=2)
+        self.assertEqual(copy["subtitle_tracks"], [])
+        # A copy made with older sound has only its sound made again.
+        note = made.with_suffix(".json")
+        older = {k: v for k, v in json.loads(note.read_text()).items() if k != "loudness"}
+        note.write_text(json.dumps(older))
+        copies._save(asset, "universal", older)
+        picture = await self.picture_of(made)
+        self.assertEqual([p[0] for p in copies.pending("universal")], [asset])
+        await copies.run_pending()
+        self.assertEqual(copies.pending("universal"), [])
+        record = self.catalogue.asset(self.owner, asset)["universal"]
+        self.assertEqual(record["loudness"], LOUDNESS)
+        self.assertIn("resounded", record)
+        self.assertEqual(await self.picture_of(made), picture)
+        self.assertAlmostEqual(await self.loudness_of(made), -16, delta=2)
+        self.assertEqual(await self.audio_of(made), [("aac", "LC", 2), ("aac", "LC", 2)])
         head = made.read_bytes()[: 1024 * 1024]
         self.assertLess(head.find(b"moov"), head.find(b"mdat"))  # +faststart
         self.assertEqual((await probe_file(mkv))["version"], facts["version"])
@@ -658,6 +679,19 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         async with self.browser(stranger) as other:
             hidden = await other.post(f"/api/v1/assets/{self.asset}/warm", json={})
             self.assertEqual(hidden.status_code, 404)
+
+    async def loudness_of(self, path):
+        """The first soundtrack's integrated loudness (LUFS)."""
+        process = await asyncio.create_subprocess_exec(
+            executable("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0",
+            "-af", "ebur128", "-f", "null", "-",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        _, report = await process.communicate()
+        return float(report.decode().rsplit(" I:", 1)[1].split("LUFS")[0])
+
+    async def picture_of(self, path):
+        return await run_media("ffmpeg", "-v", "error", "-i", path, "-map", "0:v", "-c", "copy", "-f", "md5", "-")
 
     async def audio_of(self, path):
         stream = json.loads(
