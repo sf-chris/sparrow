@@ -10,7 +10,9 @@ as MP4 text, the index at the front (+faststart). Direct play reads that copy.
 
 Video some browsers can't decode at all (AV1 on most iPhones, HEVC in
 Firefox and on older computers, anything else that isn't H.264) also gets an
-H.264 copy, encoded once in the background at the lowest priority: at most
+H.264 copy, encoded once in the background at the lowest priority (one at a
+time on each computer, every computer at once, HEVC last as most phones and
+browsers decode it already): at most
 1080p, 8-bit, keyframes every 2 s, every soundtrack as AAC stereo, text
 subtitles. Every browser plays it directly, so a play never waits on a live
 conversion. HDR video is left to the live conversion for now (no tone mapping
@@ -292,6 +294,7 @@ class PlayableCopies:
     def __init__(self, accounts, nodes):
         self.accounts, self.nodes = accounts, nodes
         self.wake = asyncio.Event()
+        self.quick = asyncio.Lock()  # One pass over quick copies at a time.
 
     def _save(self, asset_id, key, value):
         with self.accounts.connect() as db:
@@ -333,11 +336,22 @@ class PlayableCopies:
 
     async def run_pending(self):
         await self.run_quick()
-        # One encode at a time; quick copies for files that landed meanwhile
-        # are made between encodes.
-        for item in self.pending("universal"):
-            await self.make_universal(*item)
-            await self.run_quick()
+        # One encode at a time on each computer, every computer at once; video
+        # the fewest browsers decode first (HEVC plays on Apple devices and in
+        # most Chrome). Quick copies for files that landed meanwhile are made
+        # between encodes.
+        queues = {}
+        for item in sorted(
+            self.pending("universal"), key=lambda i: i[4].get("video_codec") == "hevc"
+        ):
+            queues.setdefault(item[1], []).append(item)
+
+        async def encode(items):
+            for item in items:
+                await self.make_universal(*item)
+                await self.run_quick()
+
+        await asyncio.gather(*(encode(items) for items in queues.values()))
 
     async def make_universal(self, asset_id, node_id, root_id, path, facts):
         from .node_executor import NodeError
@@ -367,6 +381,10 @@ class PlayableCopies:
         log.info("Copy every browser plays made for %s in %.0f s", asset_id, time.time() - started)
 
     async def run_quick(self):
+        async with self.quick:
+            await self._run_quick()
+
+    async def _run_quick(self):
         from .node_executor import NodeError
 
         for asset_id, node_id, root_id, path, facts in self.pending():

@@ -516,9 +516,28 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         asset = self.catalogue.save_asset("movie", "local", "library", "older.mkv", facts)
         # Until the copy is made, it converts live.
         self.assertEqual((await self.start(asset_id=asset))["form"], "hls")
+        # HEVC plays on most phones already: AV1 and older video go first.
+        hevc = dict(facts, video_codec="hevc")
+        later = self.catalogue.save_asset("movie", "local", "library", "fixture.mp4", hevc)
         copies = PlayableCopies(self.accounts, self.nodes)
-        self.assertEqual([p[0] for p in copies.pending("universal")], [asset])
+        self.assertEqual(
+            [p[0] for p in sorted(copies.pending("universal"), key=lambda i: i[4]["video_codec"] == "hevc")],
+            [asset, later],
+        )
+        made_order = []
+        real = copies.make_universal
+
+        async def noted(*item):
+            made_order.append(item[0])
+            if item[0] == asset:
+                await real(*item)
+
+        copies.make_universal = noted
         await copies.run_pending()
+        self.assertEqual(made_order, [asset, later])
+        copies.make_universal = real
+        # (The relabelled MP4 is a stand-in: it is no HEVC file to encode.)
+        self.catalogue.save_asset("movie", "local", "library", "fixture.mp4", self.facts)
         self.assertEqual(copies.pending("universal"), [])
         record = self.catalogue.asset(self.owner, asset)["universal"]
         made = self.nodes.local().path("cache", record["path"])
