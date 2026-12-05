@@ -313,6 +313,12 @@ def install_product(app, storage, accounts, nodes, get_service):
                 if e.get("name")
             },
             "items": items,
+            # Saved, with nothing stored (its files were removed): when, and how much.
+            "kept": (
+                None
+                if items or not getattr(request.app.state, "kept", None)
+                else request.app.state.kept.all(user).get(f"{media_type}:{tmdb_id}")
+            ),
             "jobs": [
                 {**public_job(j, by_job.get(j.id, [])), "requested_by": requester(j)}
                 for j in jobs(user)
@@ -574,6 +580,15 @@ def install_product(app, storage, accounts, nodes, get_service):
         administrator(request)
         return suggested_media_folders()
 
+    @router.get("/admin/playback-copies")
+    def playback_copies(request: Request):
+        """Computers → Playback copies: on or off, and the space they take."""
+        administrator(request)
+        copies = getattr(request.app.state, "playable", None)
+        if not copies:
+            return {"available": False, "on": False, "count": 0, "size_bytes": 0, "waiting": 0}
+        return {"available": True, **copies.usage()}
+
     @router.get("/admin/config")
     def config(request: Request):
         administrator(request)
@@ -593,6 +608,9 @@ def install_product(app, storage, accounts, nodes, get_service):
             await storage.save_config(config)
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
+        copies = getattr(request.app.state, "playable", None)
+        if copies and config.universal_copies != before.universal_copies:
+            copies.wake.set()  # Start making, or removing, copies now.
         return public_config(config)
 
     app.include_router(router)

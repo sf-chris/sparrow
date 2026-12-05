@@ -276,6 +276,7 @@ def apply_config_update(
         "prefer_season_packs",
         "season_pack_size_limit_gb",
         "preferred_search_engines",
+        "universal_copies",
     )
     if values.get("preferred_search_engines") is not None and values[
         "preferred_search_engines"

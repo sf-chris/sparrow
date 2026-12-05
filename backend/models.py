@@ -120,6 +120,8 @@ class SparrowConfig:
     prefer_season_packs: bool = True    # prefer full-season packs when they score well
     season_pack_size_limit_gb: float = 0.0  # 0 = automatic size sanity by quality/episode count
     max_active_transfers: int = 3       # hard cap on concurrent agent-managed transfers
+    # A stored H.264 copy of video some devices can't play (see playable.py).
+    universal_copies: bool = True
     smart_model: str = "glm-5.3"
     cheap_model: str = "glm-5.3-flash"
 
@@ -143,6 +145,7 @@ class SparrowConfig:
             "prefer_season_packs": self.prefer_season_packs,
             "season_pack_size_limit_gb": self.season_pack_size_limit_gb,
             "max_active_transfers": self.max_active_transfers,
+            "universal_copies": self.universal_copies,
             "smart_model": self.smart_model,
             "cheap_model": self.cheap_model,
         }
@@ -162,6 +165,7 @@ class SparrowConfig:
         d.setdefault("prefer_season_packs", True)
         d.setdefault("season_pack_size_limit_gb", 0.0)
         d.setdefault("max_active_transfers", 3)
+        d.setdefault("universal_copies", True)
         d.setdefault("extra_library_dirs", [])
         # A model saved by an older release that GLM cannot run is dropped, so the
         # GLM default is what runs and what Settings shows.

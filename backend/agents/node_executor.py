@@ -465,6 +465,9 @@ class Executor:
             "playable": bool(executable("ffmpeg")),
             # A stored H.264 copy for video some browsers can't decode.
             "universal": bool(executable("ffmpeg")),
+            # Removes a title's files on request, and stored copies (remove_media,
+            # playable_remove).
+            "media_remove": True,
             "subtitle_model": (
                 __import__(
                     "backend.agents.subtitle_node", fromlist=["model_path"]
@@ -706,6 +709,12 @@ class Executor:
             return await self._receive(root_id, args, operation_id)
         if kind == "link":
             return await self._link(root_id, args)
+        if kind == "remove_media":
+            # A file already gone (removed by hand) counts as removed, as long
+            # as its storage is connected (path() checks the volume).
+            return await self._remove_media(
+                root_id, self.path(root_id, args.get("path", ""), write=True), args
+            )
         path = self.path(root_id, args.get("path", ""))
         if kind in ("checksum", "companions", "release"):
             return await self._library_file(kind, root_id, path, args)
@@ -751,6 +760,15 @@ class Executor:
             if path.suffix.lower() not in VIDEO_EXTENSIONS or root_id == "cache":
                 raise NodeError("Choose a supported video file.")
             return await make_copy(self, root_id, args["path"], path, args)
+        if kind == "playable_remove":
+            # A stored copy and its note; nothing outside the copies folder.
+            if root_id != "cache" or not re.fullmatch(
+                r"playable/[0-9a-f]{32}\.mp4", str(args.get("path", ""))
+            ):
+                raise NodeError("Choose a stored playback copy.")
+            path.unlink(missing_ok=True)
+            path.with_suffix(".json").unlink(missing_ok=True)
+            return {"removed": True}
         if kind == "playable_universal":
             from .playable import make_universal
 
@@ -999,6 +1017,48 @@ class Executor:
         async with self._mutation_lock:
             path.unlink()
         return {"removed": True}
+
+    async def _remove_media(self, root_id, path, args):
+        """Remove a library video someone chose to stop storing: the file, the
+        subtitle files named after it, the folders that leaves empty (never the
+        library folder itself) and the playback copies made from it. Only the
+        exact file that was checked: a changed file is kept."""
+        if not is_library(root_id) or path.is_symlink() or (
+            path.exists() and not path.is_file()
+        ):
+            raise NodeError("Choose a file in a library folder.")
+        if not path.exists():
+            return {"removed": False, "absent": True, "bytes": 0}
+        if path.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise NodeError("Choose a video file.")
+        if args.get("version") != file_version(path):
+            raise NodeError("This file changed since it was checked, so it was kept. Refresh it first.")
+        root = self.roots[root_id]
+        freed = path.stat().st_size
+        async with self._mutation_lock:
+            sidecars = [
+                s for s in path.parent.iterdir()
+                if s.name.startswith(path.stem + ".")
+                and s.suffix.lower() in SUBTITLE_EXTENSIONS
+                and s.is_file() and not s.is_symlink()
+            ]
+            path.unlink()
+            for sidecar in sidecars:
+                freed += sidecar.stat().st_size
+                sidecar.unlink()
+            folder = path.parent
+            while folder != root and root in folder.parents:
+                try:
+                    folder.rmdir()  # Only when nothing else is in it.
+                except OSError:
+                    break
+                folder = folder.parent
+        from .playable import prune
+
+        copies = Path(self.cache_root) / "playable"
+        if copies.is_dir():
+            prune(self, copies)
+        return {"removed": True, "bytes": freed, "sidecars": len(sidecars)}
 
     async def _link(self, root_id, args):
         """Move a library file to another library folder on the same disk by

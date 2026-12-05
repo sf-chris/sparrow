@@ -4,6 +4,8 @@ import { api, post } from "./api";
 import { Cover, Page } from "./ui";
 
 type Mark = "liked" | "seen" | "want";
+/** What is stored for a saved title. */
+type Content = "stored" | "requested" | "not_stored";
 type Saved = {
   key: string;
   media_type: "movie" | "tv";
@@ -11,7 +13,9 @@ type Saved = {
   title: string;
   year: string;
   poster_url?: string | null;
-  verdict: Mark;
+  /** Their mark; none for a title saved by being downloaded. */
+  verdict: Mark | null;
+  content: Content;
 };
 type Import = {
   state: "running" | "done" | "failed";
@@ -21,7 +25,12 @@ type Import = {
   missed: string[];
   message?: string;
 };
-type List = { titles: Saved[]; counts: Partial<Record<Mark, number>>; import?: Import | null };
+type List = {
+  titles: Saved[];
+  counts: Partial<Record<Mark, number>>;
+  contents?: Partial<Record<Content, number>>;
+  import?: Import | null;
+};
 
 const MARKS: [Mark | "", string][] = [
   ["", "All"],
@@ -30,15 +39,29 @@ const MARKS: [Mark | "", string][] = [
   ["seen", "Seen"],
 ];
 const MARK_NAME: Record<Mark, string> = { liked: "Loved", want: "To watch", seen: "Seen" };
+const CONTENTS: [Content | "", string][] = [
+  ["", "Any"],
+  ["stored", "Stored"],
+  ["requested", "Requested"],
+  ["not_stored", "Not stored"],
+];
+const CONTENT_NAME: Record<Content, string> = {
+  stored: "Stored",
+  requested: "Requested",
+  not_stored: "Not stored",
+};
 const SHOW = 120;
 
-/** Your list: titles kept without downloading. What you loved, have seen or
- *  want to watch, from title pages or a list you brought over; all of it
- *  shapes For you. Nothing downloads until you request it on its page. */
+/** Your list: everything saved. What you loved, have seen or want to watch,
+ *  from title pages or a list you brought over, and everything downloaded
+ *  (still saved when its files are removed). Each title says what is stored
+ *  for it: stored, requested or not stored. Nothing downloads until it is
+ *  requested on its page. */
 export default function YourList() {
   const [list, setList] = useState<List>();
   const [error, setError] = useState("");
   const [mark, setMark] = useState<Mark | "">("");
+  const [content, setContent] = useState<Content | "">("");
   const [shown, setShown] = useState(SHOW);
   const [bringing, setBringing] = useState(false);
   const location = useLocation();
@@ -62,8 +85,11 @@ export default function YourList() {
   }, [running]);
 
   const titles = useMemo(
-    () => (list?.titles || []).filter((t) => !mark || t.verdict === mark),
-    [list, mark],
+    () =>
+      (list?.titles || []).filter(
+        (t) => (!mark || t.verdict === mark) && (!content || t.content === content),
+      ),
+    [list, mark, content],
   );
   const total = list?.titles.length || 0;
   const empty = list && !total && !running;
@@ -73,8 +99,9 @@ export default function YourList() {
       className="your-list for-you"
       lede={
         <>
-          {total ? `${total.toLocaleString()} titles you love, have seen or want to watch` : "Titles you love, have seen or want to watch"},
-          kept without downloading. They shape For you; request one on its page when you want it.
+          {total ? `${total.toLocaleString()} saved titles` : "Saved titles"}: what you love, have
+          seen or want to watch, and everything downloaded. Each shows whether it’s stored; request
+          one on its page when you want it.
         </>
       }
       action={
@@ -112,6 +139,27 @@ export default function YourList() {
           ))}
         </div>
       )}
+      {total > 0 && (
+        <div className="segmented list-marks" role="radiogroup" aria-label="Stored">
+          {CONTENTS.map(([value, label]) => (
+            <label key={value || "everything"}>
+              <input
+                type="radio"
+                name="content"
+                checked={content === value}
+                onChange={() => {
+                  setContent(value);
+                  setShown(SHOW);
+                }}
+              />
+              <span>
+                {label}
+                {value && list?.contents?.[value] ? ` ${list.contents[value]}` : ""}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       {titles.length > 0 && (
         <ul className="covers list-covers">
           {titles.slice(0, shown).map((t) => (
@@ -127,10 +175,11 @@ export default function YourList() {
                 </span>
                 <span className="cover-title">{t.title || "Untitled"}</span>
                 <span className="meta num">
-                  {[t.year, t.media_type === "tv" ? "Series" : "Film", MARK_NAME[t.verdict]]
+                  {[t.year, t.media_type === "tv" ? "Series" : "Film", t.verdict && MARK_NAME[t.verdict]]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
+                <span className={`content-state ${t.content}`}>{CONTENT_NAME[t.content]}</span>
               </Link>
             </li>
           ))}

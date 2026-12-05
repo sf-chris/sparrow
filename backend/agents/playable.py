@@ -291,18 +291,43 @@ def prune(executor, folder):
 
 
 class PlayableCopies:
-    def __init__(self, accounts, nodes):
+    def __init__(self, accounts, nodes, settings=None):
         self.accounts, self.nodes = accounts, nodes
+        self.settings = settings  # The server's config, read each pass.
         self.wake = asyncio.Event()
         self.quick = asyncio.Lock()  # One pass over quick copies at a time.
 
+    def everywhere(self):
+        """Whether H.264 copies are kept (Computers → Playback copies)."""
+        return bool(getattr(self.settings(), "universal_copies", True)) if self.settings else True
+
+    def usage(self):
+        """What the H.264 copies take, for the setting."""
+        count = size = 0
+        with self.accounts.connect() as db:
+            for row in db.execute("SELECT data FROM assets"):
+                copy = json.loads(row["data"]).get("universal")
+                if copy:
+                    count += 1
+                    size += (copy.get("version") or {}).get("size_bytes", 0)
+        return {
+            "on": self.everywhere(),
+            "count": count,
+            "size_bytes": size,
+            "waiting": len(self.pending("universal")),
+        }
+
     def _save(self, asset_id, key, value):
+        """Set (or, with None, remove) one entry of an asset's record."""
         with self.accounts.connect() as db:
             row = db.execute("SELECT data FROM assets WHERE id=?", (asset_id,)).fetchone()
             if not row:
                 return
             data = json.loads(row["data"])
-            data[key] = value
+            if value is None:
+                data.pop(key, None)
+            else:
+                data[key] = value
             from .node_executor import canonical
 
             db.execute("UPDATE assets SET data=? WHERE id=?", (canonical(data), asset_id))
@@ -310,6 +335,8 @@ class PlayableCopies:
     def pending(self, kind="playable"):
         """Assets on a computer that can make copies, still needing one:
         ``playable`` the quick browser-ready copy, ``universal`` the H.264 one."""
+        if kind == "universal" and not self.everywhere():
+            return []
         wanted = needs_copy if kind == "playable" else (lambda facts, path: needs_universal(facts))
         online = {
             n["id"]: n for n in self.nodes.list()
@@ -334,7 +361,41 @@ class PlayableCopies:
             out.append((row["id"], row["node_id"], row["root_id"], row["path"], facts))
         return out
 
+    async def forget_universal(self):
+        """Playback copies switched off: remove the H.264 copies there are, on
+        each computer that is on (the rest when they're back)."""
+        from .node_executor import NodeError
+
+        online = {
+            n["id"] for n in self.nodes.list()
+            if n["online"] and n["capabilities"].get("media_remove")
+        }
+        with self.accounts.connect() as db:
+            rows = db.execute("SELECT id,node_id,data FROM assets").fetchall()
+        for row in rows:
+            data = json.loads(row["data"])
+            copy = data.get("universal")
+            if not copy:
+                if "universal_failed" in data:
+                    self._save(row["id"], "universal_failed", None)
+                continue
+            if row["node_id"] not in online:
+                continue
+            try:
+                await self.nodes.execute(
+                    row["node_id"], "playable_remove",
+                    {"root_id": "cache", "path": copy["path"]}, timeout=60,
+                )
+            except (NodeError, OSError) as exc:
+                log.info("Copy of %s not removed: %s", row["id"], exc)
+                continue
+            self._save(row["id"], "universal", None)
+            self._save(row["id"], "universal_failed", None)
+            log.info("Copy every browser plays removed for %s", row["id"])
+
     async def run_pending(self):
+        if not self.everywhere():
+            await self.forget_universal()
         await self.run_quick()
         # One encode at a time on each computer, every computer at once; video
         # the fewest browsers decode first (HEVC plays on Apple devices and in
@@ -348,6 +409,8 @@ class PlayableCopies:
 
         async def encode(items):
             for item in items:
+                if not self.everywhere():
+                    return  # Switched off meanwhile: the next pass removes them.
                 await self.make_universal(*item)
                 await self.run_quick()
 

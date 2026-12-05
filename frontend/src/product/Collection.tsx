@@ -159,14 +159,17 @@ type Saved = {
   title: string;
   year: string;
   poster_url?: string | null;
-  verdict: "liked" | "seen" | "want";
+  /** None for a title saved by being downloaded. */
+  verdict: "liked" | "seen" | "want" | null;
+  content: "stored" | "requested" | "not_stored";
 };
 
-/** Titles you saved or loved that aren't downloaded, as guide entries:
- *  listed with the collection, flagged Saved, opening their title page. */
+/** Saved titles with nothing stored (loved, to watch, or whose files were
+ *  removed), as guide entries: listed with the collection, flagged Saved,
+ *  opening their title page. Stored ones are in the collection already. */
 const asItems = (saved: Saved[]): Item[] =>
   saved
-    .filter((title) => title.verdict !== "seen")
+    .filter((title) => title.content !== "stored" && title.verdict !== "seen")
     .map((title) => ({
       id: `saved:${title.key}`,
       title: title.title || "Untitled",

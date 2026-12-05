@@ -631,6 +631,7 @@ class ConfigUpdate(BaseModel):
     prefer_season_packs: Optional[bool] = None
     season_pack_size_limit_gb: Optional[float] = Field(default=None, ge=0, le=10000, allow_inf_nan=False)
     max_active_transfers: Optional[int] = Field(default=None, ge=1, le=50)
+    universal_copies: Optional[bool] = None
     preferred_search_engines: Optional[list[str]] = None
     smart_model: Optional[str] = None
     cheap_model: Optional[str] = None
@@ -1387,6 +1388,10 @@ from .agents.placement import install_placement
 placement = install_placement(app, accounts, nodes, storage, lambda: agent_service)
 from .agents.moves import install_moves
 moves = install_moves(app, accounts, nodes, storage, catalogue, placement, lambda: agent_service)
+app.state.moves = moves
+from .agents.content import install_content
+# Saved titles and removing what is stored for them.
+kept = install_content(app, storage, accounts, nodes, catalogue, broadcast)
 from .agents.found import install_found
 found = install_found(app, accounts, nodes, storage, catalogue, lambda: agent_service)
 # A folder that changes is looked in straight away.
@@ -1398,8 +1403,10 @@ subtitles = install_subtitles(app, accounts, nodes, catalogue, lambda: agent_ser
 from .agents.playback import install_playback
 playback = install_playback(app, storage, accounts, nodes, catalogue)
 from .agents.playable import PlayableCopies
-# Browser-ready copies beside the library (SPARROW_PLAYABLE_COPIES=off to stop).
-playable = PlayableCopies(accounts, nodes)
+# Browser-ready copies beside the library (SPARROW_PLAYABLE_COPIES=off to stop),
+# and H.264 copies while Computers → Playback copies is on.
+playable = PlayableCopies(accounts, nodes, storage.get_config)
+app.state.playable = playable
 from .agents.connect import install_connect
 connect = install_connect(app, DATA_DIR)
 from .agents.discovery import install_discovery

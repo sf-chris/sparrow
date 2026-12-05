@@ -370,10 +370,16 @@ export function TitleInfo({
   title,
   assets,
   places,
+  onRemove,
+  onTakeOff,
 }: {
   title: TitleData;
   assets: Asset[];
   places: Place[];
+  /** Remove the stored files (administrators); it stays saved. */
+  onRemove?: () => void;
+  /** Take a saved title with nothing stored off the list. */
+  onTakeOff?: () => void;
 }) {
   const [shown, setShown] = useState(false);
   const tv = title.media_type === "tv";
@@ -434,7 +440,37 @@ export function TitleInfo({
                           ? "copy"
                           : "copies"
                     } · ${bytes(total)}`
-                  : "Nothing yet"}
+                  : title.kept
+                    ? `Not stored · files removed ${day(title.kept.removed_at)}`
+                    : "Nothing yet"}
+                {onRemove && !!assets.length && (
+                  <>
+                    {" "}
+                    <button
+                      className="link"
+                      onClick={() => {
+                        setShown(false);
+                        onRemove();
+                      }}
+                    >
+                      Remove files
+                    </button>
+                  </>
+                )}
+                {onTakeOff && !assets.length && title.kept && (
+                  <>
+                    {" "}
+                    <button
+                      className="link"
+                      onClick={() => {
+                        setShown(false);
+                        onTakeOff();
+                      }}
+                    >
+                      Take off your list
+                    </button>
+                  </>
+                )}
               </dd>
             </div>
             {!!places.length && (

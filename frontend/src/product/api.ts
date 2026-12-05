@@ -178,6 +178,8 @@ export type Title = {
   makers?: string[];
   episode_names?: Record<string, string>;
   items: Item[];
+  /** Saved with nothing stored: its files were removed. */
+  kept?: { removed_at: number; removed_by: string; size_bytes: number } | null;
   jobs: Job[];
   preferences?: Effective;
   runtime?: number;

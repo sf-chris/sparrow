@@ -573,6 +573,15 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(joined["video_codec"], "h264")
         # A browser that couldn't play the copy gets the live conversion.
         self.assertEqual((await self.start(asset_id=asset, avoid=["h264"]))["form"], "hls")
+        # Computers → Playback copies switched off: the copy goes, none is made.
+        self.assertEqual(copies.usage()["count"], 1)
+        copies.settings = lambda: SimpleNamespace(universal_copies=False)
+        await copies.run_pending()
+        self.assertFalse(made.exists())
+        self.assertNotIn("universal", self.catalogue.asset(self.owner, asset))
+        self.assertEqual(copies.pending("universal"), [])
+        self.assertEqual(copies.usage(), {"on": False, "count": 0, "size_bytes": 0, "waiting": 0})
+        self.assertEqual((await self.start(asset_id=asset))["form"], "hls")
 
     async def test_opening_a_title_wakes_what_will_play(self):
         real = self.nodes.execute

@@ -123,10 +123,15 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         page = [p["key"] for p in view["titles"]] + [c["key"] for s in view["shelves"] for c in s["titles"]]
         self.assertNotIn("movie:9", page)
         mine = (await self.client.get("/api/v1/recommendations/list")).json()
-        self.assertEqual([t["key"] for t in mine["titles"]], ["movie:9"])
-        # In the library already: it's in the collection, not on their list.
+        listed = {t["key"]: (t["verdict"], t["content"]) for t in mine["titles"]}
+        self.assertEqual(listed["movie:9"], ("want", "not_stored"))
+        # Everything downloaded is saved too, stored.
+        self.assertEqual(listed["movie:1"], (None, "stored"))
+        # Downloaded later: still on their list, now stored.
         await self.watch("movie", 9, finished=False)
-        self.assertEqual((await self.client.get("/api/v1/recommendations/list")).json()["titles"], [])
+        mine = (await self.client.get("/api/v1/recommendations/list")).json()
+        self.assertEqual({t["key"]: (t["verdict"], t["content"]) for t in mine["titles"]}["movie:9"],
+                         ("want", "stored"))
 
     async def test_setup_says_what_is_missing(self):
         config = self.storage.get_config()
