@@ -12,6 +12,7 @@ import { ErrorNote, useSpatialNavigation } from "./ui";
 import { Logotype } from "./Brand";
 import AddPhone from "./PhoneSignIn";
 import { openSecurely, secureElsewhere } from "./secure";
+import TvMini from "./TvMini";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
@@ -230,6 +231,7 @@ export default function Shell({
         )}
         <Outlet context={{ notice: guide ? notice : null }} />
       </div>
+      <TvMini watching={watching} />
       {user.welcomed && (
         <nav className="tabbar" aria-label="Mobile navigation">
           {[

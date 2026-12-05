@@ -276,6 +276,34 @@ async function signIn(page, origin) {
   if (await page.locator(".theatre-top .theatre-mark").count()) fail("Sparrow's mark showed beside the TV button");
   await page.screenshot({ path: path.join(out, "on-tv-subtitles.png") });
 
+  // ── Browse while it plays: the mini player ──────────────────────────────
+  const sentBefore = await page.evaluate(() => window.__tv.loads.length);
+  const stopsBefore = () => page.evaluate(() => window.__tv.calls.filter((c) => c === "endCurrentSession:true").length);
+  const stops = await stopsBefore();
+  await page.getByRole("button", { name: "Back to title", exact: true }).click();
+  const mini = page.getByRole("complementary", { name: "Playing on Living Room TV" });
+  await mini.waitFor();
+  if (!(await mini.innerText()).includes("The Quiet Planet")) fail("The mini player doesn't name it: " + (await mini.innerText()));
+  if ((await stopsBefore()) !== stops) fail("Leaving the film stopped the TV");
+  await mini.getByRole("button", { name: "Pause on the TV", exact: true }).click();
+  await mini.getByRole("button", { name: "Play on the TV", exact: true }).click();
+  await mini.getByRole("button", { name: "Pause on the TV", exact: true }).waitFor();
+  if (!(await page.evaluate(() => window.__tv.calls.filter((c) => c === "playOrPause").length >= 2))) fail("The mini player didn't drive the TV");
+  await page.screenshot({ path: path.join(out, "tv-mini.png") });
+  // Back to it: the film's page, still on the TV, nothing sent again.
+  await mini.getByRole("button", { name: /The Quiet Planet/ }).click();
+  await page.getByText("Playing on Living Room TV", { exact: true }).waitFor();
+  if (await mini.count()) fail("The mini player stayed on the film's page");
+  await page.waitForTimeout(800);
+  if ((await page.evaluate(() => window.__tv.loads.length)) !== sentBefore) fail("Going back sent it to the TV again");
+  // Hidden: it goes, and the TV plays on.
+  await page.getByRole("button", { name: "Back to title", exact: true }).click();
+  await mini.getByRole("button", { name: "Hide this player", exact: true }).click();
+  await mini.waitFor({ state: "detached" });
+  if ((await stopsBefore()) !== stops) fail("Hiding the mini player stopped the TV");
+  await page.goBack();
+  await page.getByText("Playing on Living Room TV", { exact: true }).waitFor();
+
   // ── Play here: the browser carries on from the TV's place ───────────────
   const here = started.length;
   await page.getByRole("button", { name: "Play here instead", exact: true }).click();
@@ -323,9 +351,13 @@ async function signIn(page, origin) {
   await loads(before + 1);
   if (!(await lastLoad()).autoplay) fail("The chosen TV didn't start playing");
   await page.getByText("Playing on Living Room TV", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Play here instead", exact: true }).click();
-  await playing();
-  await video.evaluate((v) => v.pause());
+  // Stopped from the mini player: the TV ends and the player goes (a new
+  // TV session shows it again after Hide).
+  const finished = await stopsBefore();
+  await page.getByRole("button", { name: "Back to title", exact: true }).click();
+  await mini.getByRole("button", { name: "Stop playing on the TV", exact: true }).click();
+  await page.waitForFunction((n) => window.__tv.calls.filter((c) => c === "endCurrentSession:true").length > n, finished);
+  await mini.waitFor({ state: "detached" });
   if (errors.length) fail("Page errors: " + errors.join(" | "));
 
   // ── At the server's own address: offered the secure one ─────────────────

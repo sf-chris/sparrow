@@ -875,6 +875,10 @@ function Player({
     if (cast.media?.asset === asset.id && !cast.media.ended) {
       intent.current = "pause";
       video.current?.pause();
+      // Back from the mini player (or a reload): the TV's soundtrack and
+      // subtitle are this page's choice, for anything sent next or Play here.
+      if (cast.media.audio != null) choice.current = { ...choice.current, audio: cast.media.audio };
+      pickSubtitle(cast.media.subtitle);
       return;
     }
     void sendToTv();
