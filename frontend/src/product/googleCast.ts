@@ -31,6 +31,10 @@ export type TvPlayback = {
 export type CastMedia = {
   asset: string;
   session: string;
+  /** What it is, for the mini player: the film or series, the episode, the poster. */
+  title: string;
+  detail: string;
+  poster: string | null;
   audio: number | null;
   /** The subtitle showing on the TV: an index of the session's, or -1. */
   subtitle: number;
@@ -100,6 +104,9 @@ let loading: Promise<boolean> | null = null;
 let playing: {
   asset: string;
   session: string;
+  title: string;
+  detail: string;
+  poster: string | null;
   audio: number | null;
   subtitles: number[];
   subtitle: number;
@@ -112,6 +119,14 @@ let corrections = 0;
 let saved = 0;
 // The TV's last place: the remote player forgets it as the TV goes.
 let place = 0;
+
+// Set while something of this app's plays on a TV, so any page loaded meanwhile
+// joins it (resumeCast) and shows the mini player.
+const ON_TV = "sparrow.on-tv";
+/** On a page other than Watch: join the TV this app was playing on, if any. */
+export function resumeCast() {
+  if (localStorage.getItem(ON_TV)) void startCast();
+}
 
 /** Load Google's sender library once, where it can work. */
 export function startCast(): Promise<boolean> {
@@ -190,7 +205,7 @@ function adopt() {
   const media = context.getCurrentSession()?.getMediaSession();
   const mine = media?.media?.customData?.sparrow;
   if (!mine || playing?.session === mine.session) return;
-  playing = { ...mine, subtitle: mine.subtitle ?? -1 };
+  playing = { title: "", detail: "", poster: null, ...mine, subtitle: mine.subtitle ?? -1 };
   ended = failed = false;
   corrections = 0;
   watch(media);
@@ -238,6 +253,9 @@ function publish() {
     media: playing && {
       asset: playing.asset,
       session: playing.session,
+      title: playing.title,
+      detail: playing.detail,
+      poster: playing.poster,
       audio: playing.audio,
       subtitle: playing.subtitle,
       time: player?.currentTime || 0,
@@ -271,6 +289,7 @@ const closeSession = (id: string) =>
 async function finish() {
   const last = playing;
   playing = null;
+  localStorage.removeItem(ON_TV);
   set({ media: null, state: "off" });
   if (last) {
     await save(ended, last);
@@ -342,9 +361,17 @@ export async function playOnTv(
     if (offered?.language && offered.language !== "und") track.language = offered.language;
     return track;
   });
+  const episode = details.episode;
   const next = {
     asset: details.asset,
     session: playback.id,
+    title: episode ? episode.series : details.title,
+    detail: episode
+      ? [`${episode.season != null ? `S${episode.season} ` : ""}E${episode.episode}`, episode.name]
+          .filter(Boolean)
+          .join(" · ")
+      : "",
+    poster: playback.cast.poster ? absolute(playback.cast.poster) : null,
     audio: playback.audio_index,
     subtitles: indexes,
     subtitle: indexes.includes(details.subtitle) ? details.subtitle : -1,
@@ -372,6 +399,7 @@ export async function playOnTv(
     void closeSession(previous.session);
   }
   playing = next;
+  localStorage.setItem(ON_TV, "1");
   place = playback.position;
   ended = failed = false;
   corrections = 0;

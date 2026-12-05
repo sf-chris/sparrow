@@ -191,7 +191,12 @@ Everything new lives in `backend/agents/`:
   kept). Copies carry no subtitles: Sparrow sends its own, and a TV playing a
   copy showed one the file marked "default" whatever the viewer chose. On the
   TV, the "Playing on" screen has the subtitle choice in reach, and
-  `googleCast.ts` puts right a subtitle the TV turns on by itself. Changing soundtrack or format
+  `googleCast.ts` puts right a subtitle the TV turns on by itself. Leaving
+  Watch while the TV plays keeps it playing: `TvMini.tsx` (in the shell) shows
+  it in the corner on every other page (back to it, play/pause, stop on the
+  TV, hide), and a page loaded meanwhile joins the TV (`resumeCast`, flagged
+  in localStorage `sparrow.on-tv`). Back on Watch, the TV's soundtrack and
+  subtitle become the page's choice. Changing soundtrack or format
   opens a new session while the current one plays on: `POST
   /playback/{id}/prepare` makes the piece where it starts, and only then does
   Watch hand over at the place reached (subtitle choice kept by language); a
