@@ -2061,19 +2061,30 @@ a.tonight-art:hover .still img {
   align-items: center;
   gap: 0.4rem;
 }
+/* A search result: its title, dots, year and bookmark on one line, level
+   with the middle of the cover. */
 .results .entry {
   flex: 1;
   min-width: 0;
+  grid-template-rows: auto;
 }
-/* Save to your list, at the end of a search result. */
+.results .entry .cover {
+  grid-row: 1;
+}
+/* In the collection, no bookmark: the year stays in line with the rest. */
+.results .entry:only-child {
+  margin-right: calc(2.25rem + 0.4rem + 0.45rem);
+}
+/* Save to your list, at the end of a search result: the same round button
+   saved or not, filled once saved (as on a For you cover). */
 .entry-save {
   display: grid;
   flex: none;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  margin-right: 0.2rem;
-  border: 1.5px solid transparent;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-right: 0.45rem;
+  border: 1.5px solid var(--rule);
   border-radius: 50%;
   background: transparent;
   color: var(--ink-2);
@@ -2084,8 +2095,13 @@ a.tonight-art:hover .still img {
   color: var(--ink);
 }
 .entry-save[aria-pressed="true"] {
-  background: var(--reverse);
-  color: var(--reverse-accent);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.entry-save[aria-pressed="true"]:hover,
+.entry-save[aria-pressed="true"]:focus-visible {
+  border-color: var(--ink);
 }
 .results {
   border-bottom: 2px solid var(--ink);
