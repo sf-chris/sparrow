@@ -2585,6 +2585,28 @@ class Recommendations:
         return {"titles": titles, "counts": dict(counts), "contents": dict(contents),
                 "import": self.row(user["id"]).get("import")}
 
+    async def name_saved(self, user, keys=None, wait: float = 8.0) -> int:
+        """Fetch the details of saved titles the catalogue cache doesn't hold
+        yet, so their list shows each one's name, year and poster. A title
+        saved from Find (searched, never recommended) wasn't fetched, and
+        showed as Untitled. ``keys``: those just saved; else every saved one
+        still missing. Waits ``wait`` seconds at most; the rest come next time."""
+        if not self._tmdb_key():
+            return 0
+        if keys is None:
+            with self.accounts.connect() as db:
+                rows = db.execute("SELECT media_type, tmdb_id FROM recommendation_feedback WHERE user_id=? "
+                                  "AND verdict IN ('liked', 'seen', 'want')", (user["id"],)).fetchall()
+            keys = [key_of(r["media_type"], r["tmdb_id"]) for r in rows]
+        missing = [k for k in keys if not self.catalog.cached_title(k)][:40]
+        if not missing:
+            return 0
+        try:
+            found = await asyncio.wait_for(self.catalog.titles(missing), wait)
+        except asyncio.TimeoutError:
+            return 0
+        return len(found)
+
     async def import_list(self, user_id: str, text: str, filename: str = "", verdict: str = "liked") -> dict:
         """Bring a list over: read it, match each title in the catalogue, and
         mark each on their taste (nothing downloads). Progress is kept on
@@ -2819,6 +2841,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
 
     @router.get("/list")
     async def their_list(request: Request):
+        await recs.name_saved(request.state.user)
         return recs.saved(request.state.user)
 
     @router.post("/import")
@@ -2868,6 +2891,9 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
     @router.post("/feedback")
     async def feedback(body: Feedback, request: Request):
         recs.feedback(request.state.user["id"], body)
+        if body.verdict in ("liked", "seen", "want"):
+            # On their list: named there (see name_saved).
+            await recs.name_saved(request.state.user, [key_of(body.media_type, body.tmdb_id)])
         return recs.view(request.state.user)
 
     @router.get("/verdict/{media_type}/{tmdb_id}")
