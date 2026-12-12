@@ -31,8 +31,9 @@ import bisect
 import math
 import re
 import time
+import weakref
 from array import array
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Iterable, Optional
@@ -44,11 +45,11 @@ from rapidfuzz.distance import OSA
 from .title_index import allowance, plain, words
 
 WEIGHTS = {
-    "typo": 1.5,  # one typo, in fame: about thirty times fewer votes
+    "typo": 1.56,  # one typo, in fame: about thirty times fewer votes
     "lead": 1.0,  # a lead role, directing or creating, over a small part
-    "support": 0.5,  # a supporting role, writing it, the book it's from, its music
+    "support": 0.42,  # a supporting role, writing it, the book it's from, its music
     "main_genre": 0.5,  # the title's first genre is the one asked for
-    "main_studio": 0.3,  # the studio is named first
+    "main_studio": 0.09,  # the studio is named first
     "main_keyword": 0.5,  # the subject is among the title's first few keywords
     "best": 0.7,  # "best" and "classic": per rating point over 6.5
     "reading": 1.0,  # how well the words named the section's things
@@ -57,7 +58,7 @@ WEIGHTS = {
     "personal": 1.2,  # taste fit within a section, times confidence
     "section_fame": 1.0,  # fame's share of the order within a section, for someone with a taste
     "personal_titles": 0.4,  # taste fit among titles named: a tie-break
-    "history": 0.8,  # watching, saved or in Sparrow; turned down
+    "history": 0.94,  # watching, saved or in Sparrow; turned down
     "limit": 1.0,  # a genre they keep out, within a section
 }
 # How surely each kind of word names its thing (0..1), before WEIGHTS["reading"].
@@ -203,6 +204,7 @@ GROWN_UP_BITS = sum(1 << GENRE_BIT[g] for g in (27, 53, 80, 10752))
 
 LEAD, SUPPORT, MINOR = 0, 1, 2  # how much a title is someone's or something's
 NAMED = ("person", "surname", "studio", "franchise", "keyword")  # forms from the catalogue's names
+ROLES = {"a": 0, "c": 1, "d": 2, "w": 3, "n": 4, "m": 5}  # acted, created, directed, wrote, the book, the music
 
 
 def _fold(token: str) -> list[str]:
@@ -313,14 +315,19 @@ class Lexicon:
         """Forms that are exactly these words in this order: (form, typos)."""
         n = len(span)
         expansions = [self.expand(t, typing and i == n - 1, n == 1) for i, t in enumerate(span)]
-        if not all(expansions):
+        # A last word still being typed can begin too many words to list ("tom h"):
+        # then the words before it find the forms, and it's checked against those.
+        last = span[-1]
+        open_end = (typing and n > 1 and not (len(last) >= 4 and last in self.word_id)
+                    and len(self._span(last)) > PREFIX_MOST)
+        if not all(e or (open_end and i == n - 1) for i, e in enumerate(expansions)):
             return []
         sizes = [sum(len(self.postings[w]) for w in e) for e in expansions]
-        lead = min(range(n), key=sizes.__getitem__)
+        lead = min(range(n - 1) if open_end else range(n), key=sizes.__getitem__)
         if sizes[lead] > 200000:
             return []
         found: dict[int, float] = {}
-        flat, offsets, length = self.flat, self.offsets, self.length
+        flat, offsets, length, vocab = self.flat, self.offsets, self.length, self.vocab
         for w, cost in expansions[lead].items():
             for f in self.postings[w]:
                 if length[f] != n or f in found:
@@ -331,6 +338,8 @@ class Lexicon:
                 total = 0.0
                 for i in range(n):
                     c = expansions[i].get(flat[start + i])
+                    if c is None and open_end and i == n - 1 and vocab[flat[start + i]].startswith(last):
+                        c = PREFIX
                     if c is None:
                         break
                     total += c
@@ -339,7 +348,41 @@ class Lexicon:
         return list(found.items())
 
 
-@dataclass
+class Members:
+    """The titles each concept holds and how much each is its own, kept as
+    ranges of a few shared arrays (a quarter of a million small arrays would
+    cost far more than the titles in them)."""
+
+    EMPTY = (np.zeros(0, np.int32), np.zeros(0, np.uint8))
+
+    def __init__(self):
+        self.arrays: list[tuple[np.ndarray, np.ndarray]] = []
+        self.src, self.lo, self.hi = array("i"), array("i"), array("i")
+
+    def add(self):
+        self.src.append(-1)
+        self.lo.append(0)
+        self.hi.append(0)
+
+    def source(self, nums: np.ndarray, strength: np.ndarray) -> int:
+        self.arrays.append((nums, strength))
+        return len(self.arrays) - 1
+
+    def set(self, c: int, source: int, lo: int, hi: int):
+        self.src[c], self.lo[c], self.hi[c] = source, lo, hi
+
+    def __getitem__(self, c: int) -> tuple[np.ndarray, np.ndarray]:
+        source = self.src[c]
+        if source < 0:
+            return self.EMPTY
+        nums, strength = self.arrays[source]
+        return nums[self.lo[c]:self.hi[c]], strength[self.lo[c]:self.hi[c]]
+
+    def __len__(self) -> int:
+        return len(self.src)
+
+
+@dataclass(slots=True)
 class Concept:
     kind: str  # person studio franchise keyword genre language country kind quality
     key: str  # stable: p31, s.ghibli, f10, k9951, g.scifi, l.ko, c.GB, t.movie, q.best
@@ -403,7 +446,9 @@ class ConceptIndex:
     """The facts of every title in the title index, laid out by the index's
     title numbers (best known first), with the vocabulary that reads queries."""
 
-    def __init__(self, index, facts: Iterable, people: dict, names: dict[str, dict]):
+    def __init__(self, index, facts: Iterable, people, names: dict[str, dict]):
+        """``people`` is {person id: (name, popularity, department)}, or a
+        function giving that for a set of ids (only the people kept are asked for)."""
         self.index = index
         n = index.size
         self.size = n
@@ -426,7 +471,7 @@ class ConceptIndex:
                 country_bit[c] |= 1 << list(COUNTRIES).index(code)
         # Raw links: (thing, title number, strength), collected per kind of thing.
         raw = {k: (array("i"), array("i"), array("B")) for k in ("p", "s", "n", "f", "k")}
-        roles: dict[int, Counter] = defaultdict(Counter)
+        roles = array("B")  # each person link's role (ROLES), alongside raw["p"]
         kw_flat, kw_off = array("i"), array("I", [0])
         pp_flat, pp_off = array("i"), array("I", [0])
         number = index.number
@@ -462,7 +507,7 @@ class ConceptIndex:
                 p_ids.append(pid)
                 p_num.append(i)
                 p_str.append(LEAD if billed < 3 else SUPPORT if billed < 6 else MINOR)
-                roles[pid]["a"] += 1
+                roles.append(ROLES["a"])
             tv = row["media_type"] == "tv"
             for pid, role in crew:
                 if tv and role not in ("c", "m"):
@@ -470,7 +515,7 @@ class ConceptIndex:
                 p_ids.append(pid)
                 p_num.append(i)
                 p_str.append(LEAD if role in ("d", "c") else SUPPORT)
-                roles[pid][role] += 1
+                roles.append(ROLES.get(role, ROLES["w"]))
             for kind, field_ in (("s", "companies"), ("n", "networks")):
                 ids, nums, strength = raw[kind]
                 for pos, cid in enumerate(json.loads(row[field_])):
@@ -511,14 +556,14 @@ class ConceptIndex:
         self.form_quality: list[str] = []
         self.targets: list[tuple[int, ...]] = []
         target_of: dict[tuple, int] = {}
-        members: list[tuple[np.ndarray, np.ndarray]] = []
+        members = Members()
 
         def concept(kind, key, name, label="", prior=0.0, size=0) -> int:
             if key in self.by_key:
                 return self.by_key[key]
             self.concepts.append(Concept(kind, key, name, prior, label, size))
             self.by_key[key] = len(self.concepts) - 1
-            members.append((np.zeros(0, np.int32), np.zeros(0, np.uint8)))
+            members.add()
             return len(self.concepts) - 1
 
         plain: set[str] = set()  # the written vocabulary's words, once it's made
@@ -588,27 +633,40 @@ class ConceptIndex:
         plain.update(FILLERS, COMPANY_WORDS)
 
         # People: anyone with a few credits or one well-known title.
+        role_counts = np.zeros((0, len(ROLES)), dtype=np.int32)
+        if len(raw["p"][0]):
+            every, inverse = np.unique(np.frombuffer(raw["p"][0], dtype=np.int32), return_inverse=True)
+            role_counts = np.zeros((len(every), len(ROLES)), dtype=np.int32)
+            np.add.at(role_counts, (inverse, np.frombuffer(roles, dtype=np.uint8)), 1)
+        del roles
         ids, nums, strength, things, starts, ends = links("p")
+        source = members.source(nums, strength)
+        if len(things):
+            counts = ends - starts
+            best_fame = np.maximum.reduceat(self.fame[nums], starts)
+            known = (counts >= MIN_CREDITS) | (best_fame >= 4.5)
+        else:
+            counts = best_fame = known = np.zeros(0)
+        # Names only for the people kept (most of the catalogue's half million aren't).
+        if callable(people):
+            people = people({int(p) for p in things[known.astype(bool)]})
         surnames: dict[str, list[tuple[float, int]]] = defaultdict(list)
-        for pid, a, b in zip(things.tolist(), starts.tolist(), ends.tolist()):
+        for k in np.flatnonzero(known).tolist():
+            pid, a, b = int(things[k]), int(starts[k]), int(ends[k])
             person = people.get(pid)
             if not person or not person[0]:
                 continue
             count = b - a
-            best = float(self.fame[nums[a:b]].max())
-            if count < MIN_CREDITS and best < 4.5:
-                continue
             prior = weight_of(nums[a:b])
             led = nums[a:b][strength[a:b] == LEAD]
             lead_prior = weight_of(led) if len(led) else 0.0
-            r = roles.get(pid, Counter())
-            acted = r["a"]
-            label = ("Creator" if r["c"] >= max(1, r["d"]) and r["c"] * 2 >= acted else
-                     "Director" if r["d"] >= 2 and r["d"] * 2 >= acted else
-                     "Writer" if (r["w"] + r["n"]) > acted and r["w"] + r["n"] >= r["m"] else
-                     "Composer" if r["m"] > acted else "Actor")
+            acted, created, directed, wrote, novel, scored = role_counts[k].tolist()
+            label = ("Creator" if created >= max(1, directed) and created * 2 >= acted else
+                     "Director" if directed >= 2 and directed * 2 >= acted else
+                     "Writer" if (wrote + novel) > acted and wrote + novel >= scored else
+                     "Composer" if scored > acted else "Actor")
             c = concept("person", f"p{pid}", person[0], label, prior, count)
-            members[c] = (nums[a:b], strength[a:b])
+            members.set(c, source, a, b)
             ws = words(person[0])
             add_form(" ".join(ws), (c,), "person")
             if len(ws) >= 2:
@@ -659,7 +717,7 @@ class ConceptIndex:
             nums_all, str_all = union(parts)
             name = parts[0][1]
             c = concept("studio", "s." + alias.replace(" ", "-"), name, "Studio", weight_of(nums_all), len(nums_all))
-            members[c] = (nums_all, str_all)
+            members.set(c, members.source(nums_all, str_all), 0, len(nums_all))
             if alias in BRANDS:
                 continue  # the brand answers its own word
             add_form(alias, (c,), "studio")
@@ -670,7 +728,7 @@ class ConceptIndex:
             nums_all, str_all = union(parts)
             c = concept("studio", "s.brand-" + brand.replace(" ", "-"), BRANDS[brand], "Studio",
                         weight_of(nums_all), len(nums_all))
-            members[c] = (nums_all, str_all)
+            members.set(c, members.source(nums_all, str_all), 0, len(nums_all))
             add_form(brand, (c,), "studio")
         for alias, target in STUDIO_ALIASES.items():
             c = self.by_key.get(target if target.startswith("s.") else "s.brand-" + target.replace(" ", "-"))
@@ -679,6 +737,7 @@ class ConceptIndex:
 
         # Film series.
         ids, nums, strength, things, starts, ends = links("f")
+        source = members.source(nums, strength)
         table = names.get("collections", {})
         for fid, a, b in zip(things.tolist(), starts.tolist(), ends.tolist()):
             name = re.sub(r"\s*[-:]?\s*(?:the\s+)?(?:collection|film series|saga|trilogy)\s*$", "",
@@ -686,7 +745,7 @@ class ConceptIndex:
             if not name or b - a < 2:
                 continue
             c = concept("franchise", f"f{fid}", name, "Film series", weight_of(nums[a:b]), b - a)
-            members[c] = (nums[a:b], strength[a:b])
+            members.set(c, source, a, b)
             add_form(name, (c,), "franchise")
             ws = words(name)
             if len(ws) > 1 and ws[0] == "the":
@@ -694,6 +753,7 @@ class ConceptIndex:
 
         # Catalogue keywords with enough titles to be a subject.
         ids, nums, strength, things, starts, ends = links("k")
+        source = members.source(nums, strength)
         table = names.get("keywords", {})
         self.keyword_names = table
         for kid, a, b in zip(things.tolist(), starts.tolist(), ends.tolist()):
@@ -701,7 +761,7 @@ class ConceptIndex:
             if b - a < MIN_KEYWORD or not name or name in META_KEYWORDS or " ".join(words(name)) in written_words:
                 continue
             c = concept("keyword", f"k{kid}", name[:1].upper() + name[1:], "Subject", weight_of(nums[a:b]), b - a)
-            members[c] = (nums[a:b], strength[a:b])
+            members.set(c, source, a, b)
             add_form(name, (c,), "keyword")
 
         self.members = members
@@ -735,6 +795,10 @@ class ConceptIndex:
                     spans[s].append((s + length, t, self.form_quality[t], typos))
         # Partial readings: (score, concepts, years, year quality, typos, fillers)
         BEAM = 8
+
+        def rank(state):  # equal readings ("tom h": hundreds of Toms): the better known first
+            return -round(state[0], 6), -sum(self.concepts[c].prior for c, _ in state[1])
+
         states: list[list[tuple]] = [[] for _ in range(n + 1)]
         states[0] = [(0.0, (), None, "", 0.0, 0)]
         for i in range(n):
@@ -770,10 +834,10 @@ class ConceptIndex:
                     push(end, add_concepts=tuple((c, quality) for c in self.targets[t]), add_typos=cost, gain=gain)
             for j in range(i + 1, n + 1):
                 if len(states[j]) > BEAM * 4:
-                    states[j] = sorted(states[j], key=lambda s: -s[0])[:BEAM]
+                    states[j] = sorted(states[j], key=rank)[:BEAM]
         out, seen = [], set()
         fewest = min((s[4] for s in states[n]), default=0.0)
-        for score, concepts, years, yq, typos, fillers in sorted(states[n], key=lambda s: -s[0]):
+        for score, concepts, years, yq, typos, fillers in sorted(states[n], key=rank):
             if not concepts and years is None or typos > fewest + 0.6:
                 continue
             uniq = tuple(dict.fromkeys(concepts))
@@ -1208,18 +1272,19 @@ class PersonalSource:
     def __init__(self, search, recommendations):
         self.search = search
         self.recs = recommendations
-        self.cache: dict[str, tuple[object, Personal]] = {}
+        # (A weak reference: an old index isn't kept alive for a cached person.)
+        self.cache: dict[str, tuple[weakref.ref, Personal]] = {}
 
     def __call__(self, user: dict) -> Optional[Personal]:
         concepts = self.search.concepts
         if concepts is None or not user or not user.get("id"):
             return None
         hit = self.cache.get(user["id"])
-        if hit and hit[0] is concepts and time.time() - hit[1].built < self.TTL:
+        if hit and hit[0]() is concepts and time.time() - hit[1].built < self.TTL:
             return hit[1]
         made = build_personal(concepts, self.search.facts, self.recs.signals(user),
                               self.recs.row(user["id"]).get("stated"), self.recs.household(user))
         if len(self.cache) > 256:
             self.cache.clear()
-        self.cache[user["id"]] = (concepts, made)
+        self.cache[user["id"]] = (weakref.ref(concepts), made)
         return made

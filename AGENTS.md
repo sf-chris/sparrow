@@ -88,7 +88,7 @@ Everything new lives in `backend/agents/`:
   each indexed title's genres, language, countries, studios, channels, film
   series, subjects, leading cast and makers (director, writer, author,
   composer; a series' creators, not its episode directors), fetched once in
-  the background (about 30 a second, a few hours for the whole index) and
+  the background (best known first, about two hours for the whole index) and
   refetched when TMDB's daily changes list names it. Concepts are rebuilt as
   facts arrive; until there are any, Find is titles alone.
 - `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,

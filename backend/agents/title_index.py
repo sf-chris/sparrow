@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import ctypes
+import gc
 import heapq
 import logging
 import math
@@ -73,6 +75,16 @@ def plain(text: str) -> str:
     text = "".join(c for c in text if not unicodedata.combining(c)).casefold()
     text = text.replace("&", " and ").replace("'", "").replace("’", "")
     return re.sub(r"[\W_]+", " ", text).strip()
+
+
+def give_back():
+    """Return the memory a build freed to the system: glibc keeps it
+    otherwise, and the build's working space is larger than what it keeps."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # not glibc (Windows, macOS, musl)
+        pass
 
 
 def words(text: str) -> list[str]:
@@ -490,13 +502,15 @@ class TitleSearch:
         concepts = self._concepts(index)
         self.index, self.concepts = index, concepts
         self.built_at = time.time()
+        del concepts
+        give_back()
 
     def _concepts(self, index: Optional[TitleIndex]):
         if index is None or not self.facts.count():
             return None
         from .title_concepts import ConceptIndex
 
-        built = ConceptIndex(index, self.facts.rows(), self.facts.people(), {
+        built = ConceptIndex(index, self.facts.rows(), self.facts.people, {
             table: self.facts.names(table) for table in ("companies", "networks", "collections", "keywords")})
         self.concepts_at = time.time()
         return built
@@ -507,6 +521,8 @@ class TitleSearch:
         concepts = self._concepts(index)
         if index is self.index:
             self.concepts = concepts
+        del concepts
+        give_back()
 
     def _cards(self, keys: list[tuple[str, int]]) -> list[dict]:
         if not keys:

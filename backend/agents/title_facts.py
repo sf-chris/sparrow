@@ -213,9 +213,11 @@ class TitleFacts:
         with self._connect() as db:
             return {r[0]: r[1] for r in db.execute(f"SELECT id, name FROM {table}")}
 
-    def people(self) -> dict[int, tuple[str, float, str]]:
+    def people(self, ids: Optional[set] = None) -> dict[int, tuple[str, float, str]]:
+        """Everyone's name, popularity and department, or only these ids'."""
         with self._connect() as db:
-            return {r[0]: (r[1], r[2], r[3]) for r in db.execute("SELECT id, name, popularity, department FROM people")}
+            rows = db.execute("SELECT id, name, popularity, department FROM people")
+            return {r[0]: (r[1], r[2], r[3]) for r in rows if ids is None or r[0] in ids}
 
     # Fetching --------------------------------------------------------------
 
