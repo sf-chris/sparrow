@@ -1,0 +1,6 @@
+Sparrow.xcodeproj/
+Sparrow.xcworkspace/
+Sparrow/Info.plist
+Pods/
+build/
+*.p8

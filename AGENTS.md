@@ -15,7 +15,10 @@ quality review. Predictable subtitle processing runs automatically under resolve
 policy; tools establish facts and enforce limits. Opt-in Sparrow Connect is
 current work ([issue #38](https://github.com/sf-chris/sparrow/issues/38)).
 Playing on a TV is AirPlay (on an iPhone, its full-screen player) or Google
-Cast from Chrome (`googleCast.ts`, on the secure address only); the Play on TV
+Cast from Chrome (`googleCast.ts`, on the secure address only) or from the
+iPhone app (`ios/`: the site in a web view with Google's iOS sender behind the
+same calls, `nativeApp.ts` and `ios/Sparrow/CastBridge.swift`; see
+`ios/README.md`); the Play on TV
 list with TVs paired by code (PR #61) was taken out on 5 December 2026 at the
 owner's request. The setup agent,
 Emby and native TV apps stay parked, so don't treat retained TV option notes as
@@ -161,7 +164,16 @@ Everything new lives in `backend/agents/`:
   runs eighteen synthetic viewers (common viewing habits) through it with
   checks read by code and a judge model.
 - `curation.py` — personal subscriptions, versioned authority and changed-fact
-  checks that wake the Librarian only for eligible work.
+  checks that wake the Librarian only for eligible work. Following (a
+  subscription) is for administrators only.
+- `asks.py` — requests that wait for an administrator's OK. Someone who can
+  request (`requester`) asks: `POST /api/v1/jobs` answers 202 with the ask
+  instead of starting; more episodes of the same show (same storage) join the
+  waiting ask. An administrator approves it (`POST /asks/{id}/approve`: the job
+  starts as the person who asked, through the same path as their own request)
+  or declines it with a note; the person can withdraw it while it waits.
+  Administrators' own requests start at once. Settings › Requests lists them,
+  a notice says when some wait, and title pages show what's waiting.
 - `accounts.py`, `nodes.py`, `node_executor.py`, `catalogue.py`, `playback.py` —
   household preferences/permissions, durable portable storage and media delivery.
   Each playback session also has a signed cast link (`/api/v1/cast/…`) that a

@@ -10,11 +10,13 @@
  *   state   {castState, device}                      TVs in reach, connecting…
  *   session {sessionState, device}                   started, resumed, ended
  *   media   {media}                                  what the TV plays, ~1/s
- *   result  {id, ok, error, media}                   a load or a track change */
+ *   result  {id, ok, error, media}                   a load or a track change
+ * and is asked with {op: "cast.start" | "cast.choose" | "cast.end" (stop) |
+ * "cast.load" (id, request) | "cast.play" | "cast.pause" | "cast.seek" (to) |
+ * "cast.mute" (muted) | "cast.tracks" (id, ids)} or {op: "server"}. */
 
 type Handler = { postMessage: (message: unknown) => void };
 type NativeMedia = {
-  sessionId: number;
   playerState: string;
   idleReason: string | null;
   currentTime: number;
@@ -66,7 +68,6 @@ export function installNativeCast(): Promise<void> {
   let connected = false;
   // One per load, as Google's: a listener hears only the media it was added to.
   type Media = {
-    id: number;
     media: { customData: unknown } | null;
     playerState: string;
     idleReason: string | null;
@@ -76,17 +77,19 @@ export function installNativeCast(): Promise<void> {
     editTracksInfo: (request: { activeTrackIds: number[] }, ok: () => void, fail: () => void) => void;
   };
   let media: Media | null = null;
-  const waiting = new Map<number, { ok: () => void; fail: (reason: string) => void }>();
+  const waiting = new Map<
+    number,
+    { op: string; customData?: unknown; ok: () => void; fail: (reason: string) => void }
+  >();
   let asked = 0;
-  const ask = (op: string, args: Record<string, unknown>) =>
+  const ask = (op: string, args: Record<string, unknown>, customData?: unknown) =>
     new Promise<void>((ok, fail) => {
       asked += 1;
-      waiting.set(asked, { ok, fail });
+      waiting.set(asked, { op, customData, ok, fail });
       send(op, { ...args, id: asked });
     });
-  function newMedia(id: number): Media {
+  function newMedia(): Media {
     return {
-      id,
       media: null,
       playerState: "IDLE",
       idleReason: null,
@@ -107,7 +110,7 @@ export function installNativeCast(): Promise<void> {
       emit("anyChanged", {});
       return;
     }
-    if (!media || media.id !== status.sessionId) media = newMedia(status.sessionId);
+    media ||= newMedia();
     media.media = { customData: status.customData };
     media.playerState = status.playerState;
     media.idleReason = status.idleReason;
@@ -127,8 +130,8 @@ export function installNativeCast(): Promise<void> {
   const session = {
     getCastDevice: () => ({ friendlyName: device }),
     getMediaSession: () => (media?.media ? media : null),
-    loadMedia: (request: unknown) =>
-      ask("load", { request: JSON.parse(JSON.stringify(request)) }),
+    loadMedia: (request: { media: { customData?: unknown } }) =>
+      ask("load", { request: JSON.parse(JSON.stringify(request)) }, request.media.customData),
   };
   const context = {
     setOptions() {},
@@ -264,9 +267,14 @@ export function installNativeCast(): Promise<void> {
       } else if (event.type === "media") {
         took(event.media);
       } else if (event.type === "result") {
-        if (event.media !== undefined) took(event.media);
         const call = waiting.get(event.id);
         waiting.delete(event.id);
+        // Loaded: new media, heard from here on (what was playing goes quiet).
+        if (call?.op === "load" && event.ok) {
+          media = newMedia();
+          media.media = { customData: call.customData };
+        }
+        if (event.media) took(event.media);
         if (event.ok) call?.ok();
         else call?.fail(event.error || "load_media_failed");
       }

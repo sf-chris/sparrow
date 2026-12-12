@@ -128,8 +128,11 @@ const APP = `(() => {
   await waitSent("cast.pause");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await waitSent("cast.play");
-  await page.getByRole("slider", { name: "Position" }).fill("15");
-  await waitSent("cast.seek", "Math.abs(m.to - 15) < 0.5");
+  // Somewhere else than the place it resumed from (an earlier run saves one).
+  const position = page.getByRole("slider", { name: "Position" });
+  const to = Number(await position.inputValue()) >= 12 ? 4 : 18;
+  await position.fill(String(to));
+  await waitSent("cast.seek", `Math.abs(m.to - ${to}) < 0.5`);
   await page.getByRole("button", { name: "Audio and subtitles", exact: true }).click();
   const subtitles = page.getByRole("group", { name: "Subtitles", exact: true }).getByRole("radio");
   await subtitles.nth(0).check();
