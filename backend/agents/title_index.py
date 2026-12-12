@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import ctypes
+import gc
 import heapq
 import logging
 import math
@@ -73,6 +75,16 @@ def plain(text: str) -> str:
     text = "".join(c for c in text if not unicodedata.combining(c)).casefold()
     text = text.replace("&", " and ").replace("'", "").replace("’", "")
     return re.sub(r"[\W_]+", " ", text).strip()
+
+
+def give_back():
+    """Return the memory a build freed to the system: glibc keeps it
+    otherwise, and the build's working space is larger than what it keeps."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # not glibc (Windows, macOS, musl)
+        pass
 
 
 def words(text: str) -> list[str]:
@@ -128,6 +140,10 @@ class TitleIndex:
         self.kinds = bytes(1 if r[0] == "tv" else 0 for r in ranked)
         self.ids = array("I", (int(r[1]) for r in ranked))
         self.fame = array("d", (fame(r[6], r[7], r[5]) for r in ranked))
+        self.years = array("H", (int(r[4]) if str(r[4] or "").isdigit() else 0 for r in ranked))
+        self.votes = array("I", (int(r[6] or 0) for r in ranked))
+        self.ratings = array("f", (float(r[7] or 0) for r in ranked))
+        self._numbers = {int(r[1]) * 2 + (r[0] == "tv"): i for i, r in enumerate(ranked)}
         self.names = [" ".join(words(r[2])) for r in ranked]
         title_words: list[list[str]] = []
         postings: dict[str, list[int]] = defaultdict(list)
@@ -174,6 +190,10 @@ class TitleIndex:
     def key(self, i: int) -> tuple[str, int]:
         return ("tv" if self.kinds[i] else "movie", self.ids[i])
 
+    def number(self, kind: str, tmdb_id: int) -> Optional[int]:
+        """A title's number (its rank by fame), or None if it isn't held."""
+        return self._numbers.get(int(tmdb_id) * 2 + (kind == "tv"))
+
     def _span(self, start: str) -> range:
         """Word numbers of every word beginning with ``start``."""
         lo = bisect.bisect_left(self.vocab, start)
@@ -217,6 +237,12 @@ class TitleIndex:
     def search(self, query: str, limit: int = RESULTS) -> tuple[list[tuple[int, int]], int]:
         """Best matches as (title number, typos), and how many trailing words had
         to be left out to find any ("breaking bad season 2" → "breaking bad")."""
+        found, dropped = self.scored(query, limit)
+        return [(i, typos) for i, typos, _ in found], dropped
+
+    def scored(self, query: str, limit: int = RESULTS) -> tuple[list[tuple[int, int, float]], int]:
+        """As ``search``, with each match's score: fame, less 1.5 a typo, plus
+        the lift for the exact title or one that starts with the query."""
         typing = not query[-1:].isspace()  # a trailing space finishes the word
         tokens = words(query)
         if not tokens:
@@ -329,7 +355,7 @@ class TitleIndex:
 
     def _rank(
         self, found: dict[int, int], tokens: list[str], limit: int, respaced: frozenset | set = frozenset()
-    ) -> list[tuple[int, int]]:
+    ) -> list[tuple[int, int, float]]:
         if len(found) > CANDIDATES:
             found = {i: found[i] for i in heapq.nsmallest(CANDIDATES, found)}
         query = " ".join(tokens)
@@ -343,7 +369,7 @@ class TitleIndex:
             elif name.startswith(query) or name.replace(" ", "").startswith(squashed):
                 score += 0.6
             scored.append((-score, i, typos))
-        return [(i, typos) for _, i, typos in heapq.nsmallest(limit, scored)]
+        return [(i, typos, -negative) for negative, i, typos in heapq.nsmallest(limit, scored)]
 
 
 def _smallest(lists: Iterable[array], n: int) -> list[int]:
@@ -395,13 +421,21 @@ class TitleSearch:
         self.tmdb_key = tmdb_key
         self.transport = transport
         self.index: Optional[TitleIndex] = None
+        self.concepts = None  # title_concepts.ConceptIndex over the same titles
         self.built_at = 0.0
+        self.concepts_at = 0.0
         self.changed = False  # remembered titles not yet in the index
         self._client: Optional[httpx.AsyncClient] = None
         self._limit = asyncio.Semaphore(CONCURRENCY)
         self._task: Optional[asyncio.Task] = None
+        self._facts_task: Optional[asyncio.Task] = None
         self._live_cache: dict[str, tuple[float, list[dict]]] = {}
         self._schema()
+        from .title_facts import TitleFacts
+
+        self.facts = TitleFacts(Path(data_dir) / "title_facts.sqlite3")
+        # Set once For you is installed: a person's taste and history for ranking.
+        self.personal: Optional[Callable[[dict], object]] = None
 
     # Stored copy -----------------------------------------------------------
 
@@ -460,46 +494,152 @@ class TitleSearch:
             return db.execute("SELECT COUNT(*) FROM titles").fetchone()[0]
 
     def rebuild(self):
-        """Load the stored copy into a fresh index and swap it in."""
+        """Load the stored copy into a fresh index (and the facts laid out by
+        its numbers) and swap them in together."""
         rows = self._rows()
         self.changed = False
-        self.index = TitleIndex(rows) if rows else None
+        index = TitleIndex(rows) if rows else None
+        concepts = self._concepts(index)
+        self.index, self.concepts = index, concepts
         self.built_at = time.time()
+        del concepts
+        give_back()
+
+    def _concepts(self, index: Optional[TitleIndex]):
+        if index is None or not self.facts.count():
+            return None
+        from .title_concepts import ConceptIndex
+
+        built = ConceptIndex(index, self.facts.rows(), self.facts.people, {
+            table: self.facts.names(table) for table in ("companies", "networks", "collections", "keywords")})
+        self.concepts_at = time.time()
+        return built
+
+    def rebuild_concepts(self):
+        """Lay out facts fetched since the last build."""
+        index = self.index
+        concepts = self._concepts(index)
+        if index is self.index:
+            self.concepts = concepts
+        del concepts
+        give_back()
 
     def _cards(self, keys: list[tuple[str, int]]) -> list[dict]:
         if not keys:
             return []
+        rows = {}
         with self._connect() as db:
-            rows = {
-                (r["media_type"], r["tmdb_id"]): r
+            for start in range(0, len(keys), 400):  # within SQLite's variable limit
+                part = keys[start:start + 400]
                 for r in db.execute(
-                    "SELECT * FROM titles WHERE " + " OR ".join(["(media_type=? AND tmdb_id=?)"] * len(keys)),
-                    [part for key in keys for part in key],
-                )
-            }
+                    "SELECT * FROM titles WHERE " + " OR ".join(["(media_type=? AND tmdb_id=?)"] * len(part)),
+                    [v for key in part for v in key],
+                ):
+                    rows[(r["media_type"], r["tmdb_id"])] = r
         return [card(rows[k]) for k in keys if k in rows]
 
     # Searching -------------------------------------------------------------
 
-    def search(self, query: str) -> tuple[list[dict], bool]:
-        """Index matches, and whether the live catalogue might know better
-        (the index isn't built, or nothing matched cleanly)."""
-        index = self.index
-        if index is None:
-            return [], True
-        found, dropped = index.search(query)
-        cards = self._cards([index.key(i) for i, _ in found])
-        clean = 0 if dropped else sum(1 for _, typos in found if typos == 0)
-        return cards, clean == 0 or len(found) < 3
+    def _personal(self, user: Optional[dict]):
+        if not (self.personal and user):
+            return None
+        try:
+            return self.personal(user)
+        except Exception as exc:  # ranking for them is a nicety; search still answers
+            log.info("Personal ranking unavailable: %s", exc)
+            return None
 
-    async def suggest(self, query: str, wide: bool = False) -> dict:
+    def search(self, query: str, user: Optional[dict] = None) -> dict:
+        """Index matches and the query's sections (people, studios, genres,
+        years…), in the order Find shows them, and whether the live catalogue
+        might know better (nothing matched cleanly and no section explains
+        the words)."""
+        index, concepts = self.index, self.concepts
+        if index is None:
+            return {"titles": [], "sections": [], "titles_at": 0, "more": True}
+        from .title_concepts import SECTIONS, WEIGHTS
+
+        personal = self._personal(user)
+        found, dropped = index.scored(query)
+        title_score = (found[0][2] - (WEIGHTS["titles_dropped"] if dropped else 0)) if found else -99.0
+        sections = []
+        if concepts is not None:
+            tokens = words(query)
+            typing = not query[-1:].isspace()
+            groups = concepts.sections(tokens, typing, personal)
+            best = max([title_score] + [g[0]["score"] for g in groups])
+            groups = [g for g in groups if g[0]["score"] >= best - WEIGHTS["gap"]][:SECTIONS]
+            sections = [s for g in groups for s in g]
+        # A section that mostly repeats the titles found ("alien" and the Alien
+        # films) adds nothing.
+        named = {i for i, _, _ in found[:10]}
+        # A title called exactly what was typed outranks a studio that only
+        # shares the word ("dune" is the films, not Dune Entertainment).
+        exact = bool(found) and found[0][1] == 0 and index.names[found[0][0]] == " ".join(words(query))
+        kept = []
+        for s in sections:
+            if exact and s["score"] < title_score and s["key"].startswith("s.") and "+" not in s["key"]:
+                continue
+            shown = set(s["numbers"])
+            if sum(i in named for i in shown) >= min(0.75 * len(shown), len(shown) - 1):
+                continue  # (a section of three adding one title isn't worth a row)
+            if any(len(shown & set(k["numbers"])) >= 0.75 * len(shown) for k in kept):
+                continue  # another section already shows these ("pixar" the studio and the subject)
+            kept.append(s)
+        sections = kept
+        clean_section = any(s["typos"] == 0 and s["score"] >= title_score for s in sections)
+        if clean_section:
+            # A section names exactly what was typed: titles only near it go.
+            found = [f for f in found if f[1] == 0]
+        if personal is not None and found and concepts is not None:
+            found = sorted(found, key=lambda f: -(f[2] + concepts.personal_fit(f[0], personal, section=False)))
+        titles_at = sum(1 for s in sections if s["score"] > title_score)
+        keys = [index.key(i) for i, _, _ in found]
+        for s in sections:
+            keys += [index.key(i) for i in s["numbers"]]
+        cards = {(c["media_type"], c["tmdb_id"]): c for c in self._cards(list(dict.fromkeys(keys)))}
+        clean = 0 if dropped else sum(1 for _, typos, _ in found if typos == 0)
+        return {
+            "titles": [cards[index.key(i)] for i, _, _ in found if index.key(i) in cards],
+            "sections": [{
+                "key": s["key"], "name": s["name"], "label": s["label"], "total": s["total"],
+                "titles": [cards[index.key(i)] for i in s["numbers"] if index.key(i) in cards],
+            } for s in sections],
+            "titles_at": titles_at,
+            "more": (clean == 0 or len(found) < 3) and not clean_section,
+        }
+
+    async def suggest(self, query: str, wide: bool = False, user: Optional[dict] = None) -> dict:
         """What Find shows. ``more`` asks the page to follow up with ``wide``,
         which adds the live catalogue's matches below the index's."""
-        cards, more = await asyncio.to_thread(self.search, query)
+        answer = await asyncio.to_thread(self.search, query, user)
+        more = answer["more"]
+        cards = answer["titles"]
         if wide and more:
             have = {(c["media_type"], c["tmdb_id"]) for c in cards}
             cards += [c for c in await self.live(query) if (c["media_type"], c["tmdb_id"]) not in have]
-        return {"titles": cards[:RESULTS], "more": more and not wide}
+        return {**answer, "titles": cards[:RESULTS], "more": more and not wide}
+
+    def section(self, key: str, sort: str = "", user: Optional[dict] = None) -> Optional[dict]:
+        """One section's own page: up to its first ALL titles, in the order
+        chosen (for you, popular, best rated, newest)."""
+        index, concepts = self.index, self.concepts
+        if index is None or concepts is None:
+            return None
+        from .title_concepts import ALL
+
+        cons = concepts.parse_key(key)
+        if cons is None:
+            return None
+        personal = self._personal(user)
+        found = concepts.section(cons, personal if sort in ("", "for_you") else None, limit=ALL, sort=sort)
+        if not found:
+            return None
+        keys = [index.key(i) for i in found["numbers"]]
+        cards = {(c["media_type"], c["tmdb_id"]): c for c in self._cards(keys)}
+        return {"key": found["key"], "name": found["name"], "label": found["label"], "total": found["total"],
+                "titles": [cards[k] for k in keys if k in cards],
+                "personal": bool(personal and (personal.weight > 0 or personal.history))}
 
     async def live(self, query: str) -> list[dict]:
         """The catalogue's own search, for titles the index doesn't hold yet.
@@ -551,8 +691,14 @@ class TitleSearch:
                 continue
             break
         assert response is not None
+        if response.status_code == 404:
+            raise LookupError(path)
         response.raise_for_status()
         return response.json()
+
+    async def facts_get(self, path: str, params: dict) -> dict:
+        """A catalogue call for the facts fill, within the shared allowance."""
+        return await self._get(path, params)
 
     async def _pages(self, path: str, params: dict, kind: str, most: int = 0, first: Optional[dict] = None) -> list[tuple]:
         first = first or await self._get(path, {**params, "page": 1})
@@ -644,6 +790,42 @@ class TitleSearch:
         elif self.changed and now - self.built_at > 600:
             await asyncio.to_thread(self.rebuild)
 
+    async def facts_loop(self, delay: float = 60):
+        """Keep every title's facts: the first fill (best known first, laid
+        out every few minutes as it goes), then each day the titles the
+        catalogue changed and the ones the index newly holds."""
+        from .title_facts import BATCH
+
+        await asyncio.sleep(delay)
+        failures = 0
+        while True:
+            try:
+                index = self.index
+                if index is None or not self.tmdb_key():
+                    await asyncio.sleep(60)
+                    continue
+                if time.time() - float(self.facts.meta("checked", "0") or 0) > DAY and self.facts.count():
+                    known = {index.key(i) for i in range(index.size)}
+                    await self.facts.changed(self.facts_get, known)
+                    self.facts.set_meta("checked", str(time.time()))
+                wanted = [index.key(i) for i in range(index.size)]
+                fetched = 0
+                for start in range(0, len(wanted), BATCH * 10):
+                    fetched += await self.facts.fill(self.facts_get, wanted[start:start + BATCH * 10])
+                    if fetched and time.time() - self.concepts_at > 600:
+                        await asyncio.to_thread(self.rebuild_concepts)
+                if fetched or (self.concepts is None and self.facts.count()):
+                    await asyncio.to_thread(self.rebuild_concepts)
+                    log.info("Title facts: %d fetched, %d held", fetched, self.facts.count())
+                failures = 0
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                failures += 1
+                log.warning("Title facts fill failed (%s); trying again later.", exc)
+                await asyncio.sleep(min(3600, 300 * failures))
+
     async def run(self, delay: float = 20):
         if self.count():
             await asyncio.to_thread(self.rebuild)
@@ -663,14 +845,16 @@ class TitleSearch:
 
     def start(self):
         self._task = asyncio.create_task(self.run())
+        self._facts_task = asyncio.create_task(self.facts_loop())
 
     async def stop(self):
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
+        for task in (self._task, self._facts_task):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
         if self._client:
             await self._client.aclose()
             self._client = None

@@ -218,12 +218,23 @@ def install_product(app, storage, accounts, nodes, get_service):
                 503, "Connect TMDB in Server settings to search for titles."
             )
         try:
-            return await titles.suggest(q, wide=wide)
+            return await titles.suggest(q, wide=wide, user=request.state.user)
         except Exception as exc:
             raise HTTPException(
                 503,
                 "Title search is unavailable. Check the catalogue connection and try again.",
             ) from exc
+
+    @router.get("/suggest/section")
+    async def suggest_section(
+        request: Request, key: str = Query(min_length=1, max_length=300),
+        sort: str = Query("", pattern="^(|for_you|popular|rating|newest)$"),
+    ):
+        """One of Find's sections (a person, a studio, "80s sci-fi") in full."""
+        found = await asyncio.to_thread(titles.section, key, sort, request.state.user)
+        if not found:
+            raise HTTPException(404, "Nothing to show for that.")
+        return found
 
     @router.get("/catalogue")
     def library(request: Request, q: str = "", media_type: str = "", state: str = ""):

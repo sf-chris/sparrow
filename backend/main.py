@@ -1418,6 +1418,11 @@ recommendations = install_recommendations(app, accounts, storage, lambda: agent_
 from .agents.asks import install_asks
 # Watch-only people ask for titles; people who can request answer on the Guide.
 install_asks(app, accounts, storage, lambda: agent_service, recommendations, broadcast)
+from .agents import title_index as _title_index
+from .agents.title_concepts import PersonalSource
+if _title_index.current():
+    # Find ranks within its sections by each person's taste and history.
+    _title_index.current().personal = PersonalSource(_title_index.current(), recommendations)
 
 # ─── Static file serving ──────────────────────────────────────────────────────
 
