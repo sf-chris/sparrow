@@ -2527,14 +2527,24 @@ class Recommendations:
         from .models import JobStatus
 
         service = self.get_service() if self.get_service else None
-        if not service:
-            return set()
-        return {
-            key_of(j.media_type, j.tmdb_id)
-            for j in service.store.get_jobs()
-            if j.status in (JobStatus.ACTIVE, JobStatus.PAUSED) and j.tmdb_id
-            and self.accounts.can_access(user, j.library_id)
-        }
+        found = set()
+        if service:
+            found = {
+                key_of(j.media_type, j.tmdb_id)
+                for j in service.store.get_jobs()
+                if j.status in (JobStatus.ACTIVE, JobStatus.PAUSED) and j.tmdb_id
+                and self.accounts.can_access(user, j.library_id)
+            }
+        # Asked for, waiting for an administrator's OK (asks.py): requested too.
+        try:
+            with self.accounts.connect() as db:
+                rows = db.execute(
+                    "SELECT media_type, tmdb_id FROM asks WHERE state='waiting' AND (?=1 OR user_id=?)",
+                    (int(user["role"] == "admin"), user["id"]),
+                ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []  # Asks not installed (tests).
+        return found | {key_of(r["media_type"], r["tmdb_id"]) for r in rows}
 
     def saved(self, user: dict) -> dict:
         """Everything saved: titles they loved, have seen or want to watch

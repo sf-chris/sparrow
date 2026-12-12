@@ -50,6 +50,7 @@ export function SeasonEpisodes({
   start,
   onSubtitles,
   canRequest = false,
+  approval = false,
   onRequested,
 }: {
   title: TitleData;
@@ -57,6 +58,8 @@ export function SeasonEpisodes({
   start?: number;
   onSubtitles: (asset: Asset) => void;
   canRequest?: boolean;
+  /** Requests wait for an administrator's OK (a requester's). */
+  approval?: boolean;
   onRequested?: () => void;
 }) {
   const seasons = useMemo(
@@ -90,6 +93,10 @@ export function SeasonEpisodes({
   const wanted = new Map<number, Job>();
   for (const job of title.jobs.filter(open))
     for (const n of job.wanted_episodes[String(season)] || []) wanted.set(n, job);
+  // Asked for, waiting for an administrator's OK.
+  const asked = new Set(
+    (title.asks || []).flatMap((a) => a.wanted_episodes?.[String(season)] || []),
+  );
   const episodes: SeasonEpisode[] = listing.data?.length
     ? listing.data
     : [...owned.keys()]
@@ -135,6 +142,8 @@ export function SeasonEpisodes({
               episode={episode}
               asset={owned.get(episode.episode_number)}
               job={wanted.get(episode.episode_number)}
+              asked={asked.has(episode.episode_number)}
+              approval={approval}
               today={today}
               onSubtitles={onSubtitles}
               onRequest={
@@ -172,6 +181,8 @@ function EpisodeRow({
   episode,
   asset,
   job,
+  asked = false,
+  approval = false,
   today,
   onSubtitles,
   onRequest,
@@ -180,6 +191,8 @@ function EpisodeRow({
   episode: SeasonEpisode;
   asset?: Asset;
   job?: Job;
+  asked?: boolean;
+  approval?: boolean;
   today: string;
   onSubtitles: (asset: Asset) => void;
   onRequest?: () => Promise<void>;
@@ -196,7 +209,7 @@ function EpisodeRow({
     ? "ready"
     : asset
       ? "held"
-      : job
+      : job || asked
         ? "coming"
         : aired
           ? "missing"
@@ -274,6 +287,8 @@ function EpisodeRow({
             <Flag value={asset.state} />
           ) : job ? (
             transferLine(job)
+          ) : asked ? (
+            "Requested · waiting for approval"
           ) : asking ? (
             "Requesting…"
           ) : askError ? (
@@ -306,8 +321,8 @@ function EpisodeRow({
           <button
             className="icon-button"
             disabled={asking}
-            aria-label={`Download ${code}`}
-            title={`Download ${code}`}
+            aria-label={`${approval ? "Request" : "Download"} ${code}`}
+            title={approval ? `Request ${code} (an administrator approves it)` : `Download ${code}`}
             onClick={async () => {
               setAsking(true);
               setAskError("");

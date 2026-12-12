@@ -11,6 +11,7 @@
  * and a reload picks it up again from the TV (customData). */
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
+import { inApp, installNativeCast } from "./nativeApp";
 
 const SDK = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1";
 const SAVE_EVERY_MS = 5000;
@@ -86,8 +87,10 @@ const subscribe = (listener: () => void) => {
 };
 export const useCast = () => useSyncExternalStore(subscribe, () => state);
 
-/** Chrome and Chromium browsers, not iPhones and iPads (which AirPlay). */
+/** Chrome and Chromium browsers, and Sparrow's iPhone app; not iPhones' and
+ * iPads' browsers (which AirPlay). */
 export function castBrowser() {
+  if (inApp()) return true;
   const agent = navigator.userAgent;
   return (
     /Chrome\/|Chromium\//.test(agent) &&
@@ -132,6 +135,15 @@ export function resumeCast() {
 export function startCast(): Promise<boolean> {
   if (loading) return loading;
   if (!window.isSecureContext || !castBrowser()) return (loading = Promise.resolve(false));
+  // In the iPhone app, the app's own sender stands in for Google's web one.
+  if (inApp())
+    return (loading = installNativeCast().then(
+      () => {
+        setUp();
+        return !!context;
+      },
+      () => false,
+    ));
   loading = new Promise<boolean>((resolve) => {
     const timer = window.setTimeout(() => resolve(false), 15000);
     window.__onGCastApiAvailable = (available) => {
