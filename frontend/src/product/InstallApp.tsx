@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Section } from "./ui";
+import { changeServer, inApp } from "./nativeApp";
 type InstallEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: string }>;
@@ -25,6 +26,17 @@ export default function InstallApp() {
       removeEventListener("appinstalled", done);
     };
   }, []);
+  if (inApp())
+    return (
+      <Section title="App">
+        <div className="row">
+          <p className="muted">Sparrow’s iPhone app, connected to {location.host}.</p>
+          <button className="btn" onClick={changeServer}>
+            Change server
+          </button>
+        </div>
+      </Section>
+    );
   return (
     <Section title="App">
       <div className="row">

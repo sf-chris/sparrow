@@ -766,8 +766,10 @@ function Player({
         void remote.cancelWatchAvailability(id).catch(() => {});
     };
   }, [source, cast.ready]);
+  // In the iPhone app both: Google Cast when a Chromecast is in reach, else AirPlay.
+  const castFirst = cast.ready && (!!cast.devices || !AIRPLAY || cast.state !== "off");
   function chooseTv() {
-    if (cast.ready) {
+    if (castFirst) {
       // Chrome's list of TVs; once one connects, the video goes to it.
       void castPicker().catch(() => {});
       return;
@@ -1134,7 +1136,7 @@ function Player({
             aria-haspopup={secureTv ? "dialog" : undefined}
             onClick={chooseTv}
           >
-            {AIRPLAY ? (
+            {AIRPLAY && !castFirst ? (
               <Airplay size={20} strokeWidth={2.25} aria-hidden="true" />
             ) : (
               <Cast size={20} strokeWidth={2.25} aria-hidden="true" />
