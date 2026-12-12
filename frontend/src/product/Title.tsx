@@ -38,6 +38,7 @@ import {
 } from "./ui";
 import { scope } from "./Collection";
 import { CastRow, SeasonEpisodes, TitleInfo } from "./TitleParts";
+import { AskRow } from "./Requests";
 import { Liked } from "./ForYou";
 import { decodes } from "./decodes";
 import {
@@ -137,6 +138,8 @@ export default function Title({ user }: { user: User }) {
       </Page>
     );
   const tv = title.media_type === "tv";
+  // A film already waiting on this person's request needs no second one.
+  const filmWaiting = !tv && user.role !== "admin" && !!title.asks?.some((a) => a.user_id === user.id);
   const shown = [...assets]
     .sort(
       (a, b) =>
@@ -190,7 +193,7 @@ export default function Title({ user }: { user: User }) {
                   {next.episode ? ` ${episodeCode(next)}` : ""}
                 </Link>
               )}
-              {user.role !== "viewer" && title.tmdb_id && (
+              {user.role !== "viewer" && title.tmdb_id && !filmWaiting && (
                 <button
                   className={`btn ${next ? "" : "primary"} big`}
                   data-nav
@@ -207,7 +210,7 @@ export default function Title({ user }: { user: User }) {
                     title={title.title}
                   />
                 )}
-                {user.role !== "viewer" && title.tmdb_id && (
+                {user.role === "admin" && title.tmdb_id && (
                   <CollectionCare
                     mediaType={title.media_type}
                     tmdbId={title.tmdb_id}
@@ -242,6 +245,27 @@ export default function Title({ user }: { user: User }) {
                 />
               </span>
             </div>
+            {!!title.asks?.length && (
+              // Asked for: the administrator answers here; the person who asked can withdraw.
+              <div className="hero-status hero-asks">
+                {user.role !== "admin" && (
+                  <p>
+                    <strong>Requested.</strong> Waiting for an administrator’s OK.
+                  </p>
+                )}
+                <ul className="ask-list">
+                  {title.asks.map((ask) => (
+                    <AskRow
+                      key={ask.id}
+                      ask={ask}
+                      admin={user.role === "admin"}
+                      compact
+                      onAnswered={() => void resource.refresh()}
+                    />
+                  ))}
+                </ul>
+              </div>
+            )}
             {active && (
               <div className="hero-status">
                 <p>
@@ -289,6 +313,7 @@ export default function Title({ user }: { user: User }) {
           start={next?.season}
           onSubtitles={setSubtitleAsset}
           canRequest={user.role !== "viewer"}
+          approval={user.role === "requester"}
           onRequested={() => void resource.refresh()}
         />
       ) : assets.length > 0 ? (
@@ -325,7 +350,7 @@ export default function Title({ user }: { user: User }) {
               ? "Ask someone who can request it."
               : user.role === "admin"
                 ? "Request it, or import your own copy in Computers."
-                : undefined)}
+                : "Request it: an administrator approves it before it downloads.")}
         </Empty>
       )}
       <CastRow cast={title.cast || []} />
@@ -372,6 +397,7 @@ export default function Title({ user }: { user: User }) {
       {requestOpen && (
         <RequestSheet
           title={title}
+          approval={user.role === "requester"}
           onClose={() => setRequestOpen(false)}
           onRequested={() => {
             setRequestOpen(false);
@@ -615,10 +641,13 @@ function Episode({
 }
 function RequestSheet({
   title,
+  approval = false,
   onClose,
   onRequested,
 }: {
   title: TitleData;
+  /** It waits for an administrator's OK (a requester's request). */
+  approval?: boolean;
   onClose: () => void;
   onRequested: () => void;
 }) {
@@ -710,11 +739,12 @@ function RequestSheet({
       .filter((a) => (a.season ?? 1) === season && a.episode)
       .map((a) => a.episode!),
   );
-  const asked = new Set(
-    title.jobs
+  const asked = new Set([
+    ...title.jobs
       .filter((j) => ["active", "paused"].includes(j.status))
       .flatMap((j) => j.wanted_episodes[String(season)] || []),
-  );
+    ...(title.asks || []).flatMap((a) => a.wanted_episodes?.[String(season)] || []),
+  ]);
   const aired = episodes.filter(
     (e) =>
       e.air_date &&
@@ -760,6 +790,11 @@ function RequestSheet({
           </div>
         </div>
         <ErrorNote error={error || destinations.error} />
+        {approval && (
+          <p className="muted">
+            An administrator approves your request before anything downloads.
+          </p>
+        )}
         {title.jobs.some((j) => ["active", "paused"].includes(j.status)) && (
           <p className="muted">Adds to the open request.</p>
         )}

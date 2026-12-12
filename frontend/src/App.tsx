@@ -27,6 +27,7 @@ import { Defaults, People, ServerSettings } from "./product/Administration";
 import Discover from "./product/Discover";
 import ThemePage from "./product/ThemePage";
 import YourList from "./product/YourList";
+import Requests from "./product/Requests";
 import Watch from "./product/Watch";
 import Onboarding from "./product/Onboarding";
 import "./product/product.css";
@@ -228,6 +229,9 @@ export default function App() {
               />
               <Route path="/settings/logs" element={<Logs user={user} />} />
               {user.role !== "viewer" && (
+                <Route path="/settings/requests" element={<Requests user={user} />} />
+              )}
+              {user.role === "admin" && (
                 <Route path="/settings/following" element={<Following />} />
               )}
               {user.role === "admin" && (

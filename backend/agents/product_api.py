@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import replace
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request, Query
+from fastapi import APIRouter, HTTPException, Request, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .account_api import administrator
@@ -324,6 +324,8 @@ def install_product(app, storage, accounts, nodes, get_service):
                 for j in jobs(user)
                 if j.tmdb_id == tmdb_id and j.media_type == media_type
             ],
+            # Asked for, waiting for an administrator's OK (see asks.py).
+            "asks": asks.waiting_for(user, media_type, tmdb_id),
             "preferences": accounts.resolve(user["id"]),
         }
 
@@ -436,12 +438,29 @@ def install_product(app, storage, accounts, nodes, get_service):
         monitoring: Literal["", "exact", "keep_current", "seasons", "backfill"] = ""
 
     @router.post("/jobs")
-    async def create_job(body: NewJob, request: Request):
+    async def create_job(body: NewJob, request: Request, response: Response):
         user = request.state.user
         if user["role"] not in ("admin", "requester"):
             raise HTTPException(
                 403, "Your account can watch; ask an administrator for request access."
             )
+        if user["role"] == "requester":
+            # Waits for an administrator's OK (see asks.py); nothing downloads yet.
+            check_storage(user, body)
+            if body.media_type == "tv" and not any((body.wanted_episodes or {}).values()):
+                raise HTTPException(422, "Choose the episodes you want.")
+            details = await title(body.media_type, body.tmdb_id)
+            response.status_code = 202
+            return {
+                "ask": asks.ask(
+                    user,
+                    body.model_dump(),
+                    {**details, "poster_url": image_url(details.get("poster_path"))},
+                )
+            }
+        return (await start_job(user, body)).to_dict()
+
+    def check_storage(user, body):
         storage_choice = body.storage or body.node_id
         computer = (storage_choice or "").partition("/")[0]
         if storage_choice and ":" not in storage_choice and computer not in ("auto", "ask"):
@@ -452,6 +471,13 @@ def install_product(app, storage, accounts, nodes, get_service):
             node = nodes.info(computer)
             if not node or node["disabled"]:
                 raise HTTPException(422, "Choose a paired storage destination.")
+
+    async def start_job(user, body):
+        """A request started as this person: theirs, or an ask approved."""
+        if isinstance(body, dict):
+            body = NewJob(**body)
+        check_storage(user, body)
+        storage_choice = body.storage or body.node_id
         overrides = dict(body.preferences)
         if storage_choice:
             overrides["storage"] = storage_choice
@@ -468,7 +494,11 @@ def install_product(app, storage, accounts, nodes, get_service):
                 )
             except (ValueError, ToolError) as exc:
                 raise HTTPException(422, str(exc)) from exc
-        return job.to_dict()
+        return job
+
+    from .asks import install_asks
+
+    asks = install_asks(app, accounts, start_job)
 
     @router.post("/jobs/{job_id}/{action}")
     async def control(

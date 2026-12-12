@@ -183,8 +183,32 @@ export type Title = {
   /** Saved with nothing stored: its files were removed. */
   kept?: { removed_at: number; removed_by: string; size_bytes: number } | null;
   jobs: Job[];
+  /** Asked for, waiting for an administrator's OK. */
+  asks?: Ask[];
   preferences?: Effective;
   runtime?: number;
+};
+/** A requester's request: nothing downloads until an administrator approves. */
+export type Ask = {
+  id: string;
+  user_id: string;
+  by: string;
+  media_type: "movie" | "tv";
+  tmdb_id: number;
+  state: "waiting" | "approved" | "declined";
+  at: number;
+  title: string;
+  year: string;
+  poster_url?: string | null;
+  /** "S1 E1–E3 · S2 E1", or empty for a film. */
+  episodes: string;
+  wanted_episodes: Record<string, number[]> | null;
+  /** "keep_current": new episodes follow as they air. */
+  following: string;
+  decided_at?: number | null;
+  decided_by: string;
+  note: string;
+  job_id: string;
 };
 /** A computer's jobs: what the household wants it to do. */
 export type JobKey = "storage" | "downloads" | "subtitles";

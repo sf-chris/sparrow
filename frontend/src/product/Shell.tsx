@@ -13,6 +13,7 @@ import { Logotype } from "./Brand";
 import AddPhone from "./PhoneSignIn";
 import { openSecurely, secureElsewhere } from "./secure";
 import TvMini from "./TvMini";
+import { useAsks } from "./asks";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
@@ -20,19 +21,21 @@ const navigation = [
   { to: "/", label: "Guide", icon: Tv },
   { to: "/discover", label: "Find", icon: Search },
 ];
-/** `requests`: only for people who can request (viewers don't follow titles). */
+/** `requests`: only for people who can request; `admin`: administrators only. */
 const settingsGroups: {
   label: string;
   admin: boolean;
-  items: { to: string; label: string; requests?: boolean }[];
+  items: { to: string; label: string; requests?: boolean; admin?: boolean }[];
 }[] = [
   {
     label: "You",
     admin: false,
     items: [
       { to: "/your-list", label: "Your list" },
+      { to: "/settings/requests", label: "Requests", requests: true },
       { to: "/settings", label: "Preferences" },
-      { to: "/settings/following", label: "Following", requests: true },
+      // It downloads by itself: an administrator's to set.
+      { to: "/settings/following", label: "Following", admin: true },
       { to: "/settings/security", label: "Account" },
       { to: "/settings/logs", label: "Logs" },
     ],
@@ -153,6 +156,19 @@ export default function Shell({
       </button>
     </div>
   );
+  // Requests waiting for an administrator's OK, on every page but Requests.
+  const asks = useAsks(user.role === "admin" && user.welcomed);
+  const waiting = asks?.asks.filter((a) => a.state === "waiting") || [];
+  const asksNotice = waiting.length > 0 && pathname !== "/settings/requests" && (
+    <div className="notice asks-notice" role="status">
+      <span>
+        {waiting.length === 1
+          ? `${waiting[0].by} requested ${waiting[0].title}.`
+          : `${waiting.length} requests are waiting for your OK.`}
+      </span>
+      <Link to="/settings/requests">Review</Link>
+    </div>
+  );
   const signOut = (
     <div className="sign-out">
       <button className="btn quiet" onClick={logout} disabled={signingOut}>
@@ -206,6 +222,7 @@ export default function Shell({
         </div>
       </header>
       {!watching && secureNotice}
+      {!watching && asksNotice}
       {!guide && !watching && notice}
       <div className={settings ? "settings-layout" : "workspace"}>
         {settings && (
@@ -217,7 +234,11 @@ export default function Shell({
                   <div className="settings-group" key={group.label}>
                     <span className="settings-group-label">{group.label}</span>
                     {group.items
-                      .filter((item) => !item.requests || user.role !== "viewer")
+                      .filter(
+                        (item) =>
+                          (!item.requests || user.role !== "viewer") &&
+                          (!item.admin || user.role === "admin"),
+                      )
                       .map(({ to, label }) => (
                         <NavLink key={to} to={to} end>
                           {label}

@@ -2511,6 +2511,40 @@ a.tonight-art:hover .still img {
 .hero .hero-actions > .btn.primary svg {
   color: currentColor;
 }
+/* Asked for, on the title: the administrator answers right here. */
+.hero-asks {
+  width: min(100%, 34rem);
+}
+.hero .ask-list {
+  border: 0;
+}
+.hero .ask {
+  padding: 0.5rem 0;
+  border-color: rgb(255 255 255 / 0.25);
+}
+.hero .ask-what {
+  color: var(--hero-ink);
+}
+.hero .ask .meta,
+.hero .ask-note {
+  color: var(--hero-ink-2);
+}
+.hero .ask .btn {
+  border-color: rgb(255 255 255 / 0.8);
+  background: transparent;
+  color: var(--hero-ink);
+  box-shadow: none;
+}
+.hero .ask .btn.primary {
+  border-color: var(--hero-ink);
+  background: var(--hero-ink);
+  color: var(--hero-bg);
+}
+.hero .ask-decline input {
+  border-color: rgb(255 255 255 / 0.6);
+  background: rgb(0 0 0 / 0.25);
+  color: var(--hero-ink);
+}
 .hero-icons {
   display: flex;
   gap: 0.1rem;
@@ -5138,6 +5172,88 @@ button.link:hover {
   display: block;
   height: 100%;
   background: var(--accent);
+}
+
+/* Requests: what people asked for, approved or declined by an administrator. */
+.ask-list {
+  border-bottom: 2px solid var(--ink);
+}
+.ask {
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+  padding: 0.7rem 0.45rem;
+}
+.ask + .ask {
+  border-top: 1px solid var(--rule);
+}
+.ask-cover {
+  flex: none;
+  width: 2.7rem;
+}
+.ask-body {
+  display: grid;
+  flex: 1;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.ask-title {
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: 750;
+  font-stretch: 80%;
+  line-height: 1.15;
+  text-decoration: none;
+}
+.ask-title:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+}
+.ask-what {
+  font-weight: 650;
+}
+.ask-note {
+  font-style: italic;
+  color: var(--ink-2);
+}
+.ask-actions {
+  display: flex;
+  flex: none;
+  gap: 0.4rem;
+}
+.ask-decline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+.ask-decline input {
+  flex: 1 1 12rem;
+  min-height: 2.5rem;
+  padding: 0 0.8rem;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.ask[data-state="declined"] .ask-what,
+.ask[data-state="declined"] .ask-title {
+  color: var(--ink-2);
+}
+.ask.compact {
+  padding-inline: 0;
+}
+@media (max-width: 40rem) {
+  /* A phone: the answers go under what was asked. */
+  .ask {
+    flex-wrap: wrap;
+  }
+  .ask:not(.compact) .ask-actions {
+    width: 100%;
+    padding-left: calc(2.7rem + 0.95rem);
+  }
+  .ask.compact .ask-actions {
+    width: 100%;
+  }
 }
 
 /* ─── Phones and tablets ────────────────────────────────────────── */

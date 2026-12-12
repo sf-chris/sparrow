@@ -692,9 +692,12 @@ def install_curation(app, accounts, get_service):
     @router.put("")
     async def save(body: Settings, request: Request):
         user = request.state.user
-        if user["role"] not in ("admin", "requester") or not accounts.can_access(
-            user, body.node_id
-        ):
+        if user["role"] == "requester":
+            # It downloads by itself: an administrator's to turn on (asks.py).
+            raise HTTPException(
+                403, "Ask for the episodes you want; an administrator sets what follows."
+            )
+        if user["role"] != "admin" or not accounts.can_access(user, body.node_id):
             raise HTTPException(403, "Request access to this storage is required.")
         node = components(care().service.toolbox)[0].info(body.node_id)
         if not node or node["disabled"]:
