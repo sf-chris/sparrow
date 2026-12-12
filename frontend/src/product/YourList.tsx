@@ -4,17 +4,23 @@ import { api, post } from "./api";
 import { Cover, Page } from "./ui";
 
 type Mark = "liked" | "seen" | "want";
-/** What is stored for a saved title. */
-type Content = "stored" | "requested" | "not_stored";
-type Saved = {
+type Status = "watching" | "watched" | "want" | "dropped" | "not_for_me";
+/** What is stored for it here. */
+type Content = "stored" | "coming" | "asked" | "not_stored";
+type Entry = {
   key: string;
   media_type: "movie" | "tv";
   tmdb_id: number;
   title: string;
   year: string;
   poster_url?: string | null;
-  /** Their mark; none for a title saved by being downloaded. */
-  verdict: Mark | null;
+  status: Status;
+  rating: "loved" | "disliked" | null;
+  /** Their own mark; none when it's here from watching, a request or following. */
+  verdict: string | null;
+  episodes: number;
+  requested: boolean;
+  following: boolean;
   content: Content;
 };
 type Import = {
@@ -26,42 +32,63 @@ type Import = {
   message?: string;
 };
 type List = {
-  titles: Saved[];
-  counts: Partial<Record<Mark, number>>;
+  titles: Entry[];
+  counts: Partial<Record<Status | "loved", number>>;
   contents?: Partial<Record<Content, number>>;
   import?: Import | null;
 };
 
-const MARKS: [Mark | "", string][] = [
+const SHOWS: [Status | "loved" | "", string][] = [
   ["", "All"],
-  ["liked", "Loved"],
+  ["watching", "Watching"],
+  ["watched", "Watched"],
+  ["loved", "Loved"],
   ["want", "To watch"],
-  ["seen", "Seen"],
+  ["dropped", "Dropped"],
+  ["not_for_me", "Not for me"],
 ];
-const MARK_NAME: Record<Mark, string> = { liked: "Loved", want: "To watch", seen: "Seen" };
-const CONTENTS: [Content | "", string][] = [
+const MARK_NAME: Record<Mark, string> = { liked: "Loved", want: "To watch", seen: "Watched" };
+const CONTENTS: ["stored" | "coming" | "not_stored" | "", string][] = [
   ["", "Any"],
   ["stored", "Stored"],
-  ["requested", "Requested"],
+  ["coming", "Coming"],
   ["not_stored", "Not stored"],
 ];
 const CONTENT_NAME: Record<Content, string> = {
   stored: "Stored",
-  requested: "Requested",
+  coming: "Coming",
+  asked: "Asked for",
   not_stored: "Not stored",
+};
+/** One title's status, as its menu offers it, and the mark each sends. */
+const CHOICES: [string, string, string][] = [
+  ["watching", "Watching", "watching"],
+  ["watched", "Watched", "seen"],
+  ["loved", "Loved", "liked"],
+  ["disliked", "Didn’t like", "disliked"],
+  ["want", "To watch", "want"],
+  ["dropped", "Dropped", "dropped"],
+  ["not_for_me", "Not for me", "dismiss"],
+];
+const STATUS_OF: Record<string, [Status, Entry["rating"]]> = {
+  watching: ["watching", null],
+  watched: ["watched", null],
+  loved: ["watched", "loved"],
+  disliked: ["watched", "disliked"],
+  want: ["want", null],
+  dropped: ["dropped", null],
+  not_for_me: ["not_for_me", null],
 };
 const SHOW = 120;
 
-/** Your list: everything saved. What you loved, have seen or want to watch,
- *  from title pages or a list you brought over, and everything downloaded
- *  (still saved when its files are removed). Each title says what is stored
- *  for it: stored, requested or not stored. Nothing downloads until it is
- *  requested on its page. */
+/** Your list: what you watch, rate and want to watch. Watching in Sparrow
+ *  adds to it by itself; you can change any title's status or take it off.
+ *  For you is made from exactly this list. Nothing downloads from here. */
 export default function YourList() {
   const [list, setList] = useState<List>();
   const [error, setError] = useState("");
-  const [mark, setMark] = useState<Mark | "">("");
-  const [content, setContent] = useState<Content | "">("");
+  const [show, setShow] = useState<Status | "loved" | "">("");
+  const [content, setContent] = useState<"stored" | "coming" | "not_stored" | "">("");
   const [shown, setShown] = useState(SHOW);
   const [bringing, setBringing] = useState(false);
   const location = useLocation();
@@ -84,24 +111,57 @@ export default function YourList() {
     return () => clearInterval(timer);
   }, [running]);
 
+  function change(entry: Entry, value: string) {
+    if (!list) return;
+    const verdict = value === "remove" ? "remove" : CHOICES.find(([v]) => v === value)?.[2];
+    if (!verdict) return;
+    const titles =
+      value === "remove"
+        ? list.titles.filter((t) => t.key !== entry.key)
+        : list.titles.map((t) =>
+            t.key === entry.key
+              ? { ...t, status: STATUS_OF[value][0], rating: STATUS_OF[value][1], verdict }
+              : t,
+          );
+    setList({ ...list, titles });
+    post("/recommendations/feedback", {
+      media_type: entry.media_type,
+      tmdb_id: entry.tmdb_id,
+      verdict,
+      reason: "",
+    }).then(load, (e) => {
+      setError((e as Error).message);
+      load();
+    });
+  }
+
   const titles = useMemo(
     () =>
       (list?.titles || []).filter(
-        (t) => (!mark || t.verdict === mark) && (!content || t.content === content),
+        (t) =>
+          (show === "loved"
+            ? t.rating === "loved"
+            : show
+              ? t.status === show
+              : t.status !== "not_for_me") &&
+          (!content ||
+            t.content === content ||
+            (content === "not_stored" && t.content === "asked")),
       ),
-    [list, mark, content],
+    [list, show, content],
   );
-  const total = list?.titles.length || 0;
-  const empty = list && !total && !running;
+  const total = (list?.titles || []).filter((t) => t.status !== "not_for_me").length;
+  const empty = list && !list.titles.length && !running;
+  const counts = list?.counts || {};
+  const contents = list?.contents || {};
   return (
     <Page
       title="Your list"
       className="your-list for-you"
       lede={
         <>
-          {total ? `${total.toLocaleString()} saved titles` : "Saved titles"}: what you love, have
-          seen or want to watch, and everything downloaded. Each shows whether it’s stored; request
-          one on its page when you want it.
+          {total ? `${total.toLocaleString()} titles` : "Titles"} you’ve watched, rated or saved.
+          For you is made from these.
         </>
       }
       action={
@@ -118,28 +178,28 @@ export default function YourList() {
       {(bringing || empty) && <Bring onStarted={setList} />}
       {list?.import && <ImportNote state={list.import} />}
       {error && <p className="muted for-you-note">{error}</p>}
-      {total > 0 && (
+      {list && list.titles.length > 0 && (
         <div className="segmented list-marks" role="radiogroup" aria-label="Show">
-          {MARKS.map(([value, label]) => (
+          {SHOWS.map(([value, label]) => (
             <label key={value || "all"}>
               <input
                 type="radio"
-                name="mark"
-                checked={mark === value}
+                name="show"
+                checked={show === value}
                 onChange={() => {
-                  setMark(value);
+                  setShow(value);
                   setShown(SHOW);
                 }}
               />
               <span>
                 {label}
-                {value && list?.counts[value] ? ` ${list.counts[value]}` : ""}
+                {value && counts[value] ? ` ${counts[value]}` : ""}
               </span>
             </label>
           ))}
         </div>
       )}
-      {total > 0 && (
+      {list && list.titles.length > 0 && (
         <div className="segmented list-marks" role="radiogroup" aria-label="Stored">
           {CONTENTS.map(([value, label]) => (
             <label key={value || "everything"}>
@@ -154,11 +214,20 @@ export default function YourList() {
               />
               <span>
                 {label}
-                {value && list?.contents?.[value] ? ` ${list.contents[value]}` : ""}
+                {value === "not_stored"
+                  ? (contents.not_stored || 0) + (contents.asked || 0)
+                    ? ` ${(contents.not_stored || 0) + (contents.asked || 0)}`
+                    : ""
+                  : value && contents[value]
+                    ? ` ${contents[value]}`
+                    : ""}
               </span>
             </label>
           ))}
         </div>
+      )}
+      {list && list.titles.length > 0 && !titles.length && (
+        <p className="muted for-you-note">Nothing here yet.</p>
       )}
       {titles.length > 0 && (
         <ul className="covers list-covers">
@@ -175,12 +244,31 @@ export default function YourList() {
                 </span>
                 <span className="cover-title">{t.title || "Untitled"}</span>
                 <span className="meta num">
-                  {[t.year, t.media_type === "tv" ? "Series" : "Film", t.verdict && MARK_NAME[t.verdict]]
+                  {[t.year, t.media_type === "tv" ? "Series" : "Film"].filter(Boolean).join(" · ")}
+                </span>
+                <span className={`content-state ${t.content}`}>
+                  {[
+                    CONTENT_NAME[t.content],
+                    t.episodes ? `${t.episodes} episode${t.episodes === 1 ? "" : "s"}` : "",
+                    !t.verdict && t.status === "want" ? (t.requested ? "Requested" : t.following ? "Following" : "") : "",
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
-                <span className={`content-state ${t.content}`}>{CONTENT_NAME[t.content]}</span>
               </Link>
+              <select
+                className="list-status"
+                aria-label={`${t.title}: on your list as`}
+                value={t.rating || t.status}
+                onChange={(event) => change(t, event.target.value)}
+              >
+                {CHOICES.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+                <option value="remove">Take off your list</option>
+              </select>
             </li>
           ))}
         </ul>
@@ -248,7 +336,7 @@ function Bring({ onStarted }: { onStarted: (list: List) => void }) {
       </div>
       <p className="muted bring-help">
         Letterboxd: Settings → Data → Export, then ratings.csv, watched.csv or watchlist.csv from
-        the zip. IMDb: Your ratings or Watchlist → Export. Ratings become Loved, Seen or Didn’t
+        the zip. IMDb: Your ratings or Watchlist → Export. Ratings become Loved, Watched or Didn’t
         like; a watchlist is To watch.
       </p>
       {!csv && (

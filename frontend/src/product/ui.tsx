@@ -287,7 +287,8 @@ const flags: Record<string, [string, string]> = {
   abandoned: ["Stopped", "problem"],
   failed: ["Failed", "problem"],
   attention: ["Stuck", "problem"],
-  saved: ["Saved", "saved"],
+  coming: ["Coming", ""],
+  not_stored: ["Not stored", "saved"],
 };
 export function Flag({ value }: { value: string }) {
   if (!flags[value]) return null;

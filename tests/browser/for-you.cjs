@@ -274,14 +274,21 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal((await wanted.json()).verdict, "want");
   await page.goto(base + "/your-list");
   await page.locator(".list-covers .pick").first().waitFor();
-  assert.match(await page.locator(".list-covers").innerText(), /The Glass Orchard[\s\S]*to watch/i);
+  const status = (title) =>
+    page.locator(".list-covers .pick", { hasText: title }).locator("select.list-status").inputValue();
+  assert.equal(await status("The Glass Orchard"), "want");
+  assert.match(
+    await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).locator(".content-state").innerText(),
+    /not stored/i,
+  );
   // Bring a list over: pasted titles, marked Loved; matched in the background.
   await page.getByRole("button", { name: "Bring your list" }).click();
   await page.locator("#bring-text").fill("Salt and Iron\nNot A Real Title At All");
   await page.getByRole("button", { name: "Add to your list" }).click();
   await page.getByText(/Added 1 of 2/).waitFor({ timeout: 15000 });
   await page.getByText("Couldn’t find: Not A Real Title At All").waitFor();
-  assert.match(await page.locator(".list-covers").innerText(), /Salt and Iron[\s\S]*loved/i);
+  await page.locator(".list-covers .pick", { hasText: "Salt and Iron" }).waitFor();
+  assert.equal(await status("Salt and Iron"), "loved");
   const jobs = await context.request.get(`${base}/api/jobs`, { headers });
   const requested = (await jobs.json()).filter?.((job) => /Salt and Iron/.test(job.title || "")) || [];
   assert.equal(requested.length, 0, "a list brought over downloads nothing");
@@ -295,16 +302,12 @@ const headers = { "X-Sparrow-Request": "1" };
   }
   await page.setViewportSize({ width: 1440, height: 710 });
 
-  // Saved and loved titles are in the guide, flagged Saved, before they download.
+  // Saving is personal: the household's collection lists what's stored or
+  // coming, not what one person saved.
   await page.goto(base + "/?view=covers");
-  const savedCard = page.locator(".guide-main .cover-card[href='/title/movie/202']");
-  await savedCard.waitFor();
-  assert.match(await savedCard.innerText(), /saved/i);
-  assert.match(await page.locator(".guide-main").innerText(), /Salt and Iron/);
-  await page.locator("select[aria-label='Availability']").selectOption("saved");
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll(".guide-main .cover-card")].every((card) => /Saved/.test(card.textContent)));
-  await page.screenshot({ path: `${out}/guide-saved.png` });
+  await page.locator(".guide-main .cover-card").first().waitFor();
+  assert.equal(await page.locator(".guide-main .cover-card[href='/title/movie/202']").count(), 0);
+  assert.doesNotMatch(await page.locator(".guide-main").innerText(), /Salt and Iron/);
 
   // Save from anywhere: a For you cover and a search result, a bookmark
   // each; saved stays put. Titles in the collection have none.

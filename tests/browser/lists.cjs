@@ -1,0 +1,189 @@
+/* Each person's own list, apart from the household's collection: a child who
+   can only watch gets For you from what's here on the Guide and asks for the
+   rest; a parent sees the ask under Coming up and answers it; Your list is
+   theirs alone, each title's status changed where it is. Run after for-you.cjs
+   on the isolated fixture server. */
+const { chromium } = require(
+  process.env.SPARROW_PLAYWRIGHT ||
+    require.resolve("playwright", { paths: [process.cwd() + "/frontend"] }),
+);
+const AxeBuilder = require(require.resolve("@axe-core/playwright", { paths: [process.cwd() + "/frontend"] })).default;
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const base = process.env.SPARROW_BROWSER_URL || "http://127.0.0.1:8891";
+const out = process.env.SPARROW_VISUAL_OUT || "tests/browser/artifacts/lists";
+fs.mkdirSync(out, { recursive: true });
+const headers = { "X-Sparrow-Request": "1" };
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.SPARROW_CHROME || "/usr/bin/google-chrome",
+    headless: true,
+    args: ["--no-sandbox"],
+  });
+  const errors = [];
+  const audits = [];
+  async function context(username) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 710 }, reducedMotion: "reduce", serviceWorkers: "block" });
+    const login = await ctx.request.post(base + "/api/v1/auth/login", { headers, data: { username, password: "fixture-password-123" } });
+    assert.equal(login.status(), 200, await login.text());
+    const page = await ctx.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    return { ctx, page };
+  }
+  async function audit(page, name) {
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    audits.push({ name, violations: result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })) });
+  }
+  const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+
+  const parent = await context("owner");
+  // Server setup set aside, so the Guide opens (as later in the suite).
+  await parent.ctx.request.patch(base + "/api/v1/admin/onboarding", { headers, data: { deferred: true } });
+  // A child's account: watch only.
+  const invite = await (await parent.ctx.request.post(base + "/api/v1/admin/invitations", { headers, data: { role: "viewer" } })).json();
+  const childName = "kid" + Date.now();
+  const kidCtx = await browser.newContext({ viewport: { width: 1440, height: 710 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  const joined = await kidCtx.request.post(base + "/api/v1/auth/join", {
+    headers,
+    data: { invitation: invite.path.split("#")[1], name: "Robin", username: childName, password: "fixture-password-123" },
+  });
+  assert.equal(joined.status(), 200, await joined.text());
+  await kidCtx.request.patch(base + "/api/v1/preferences", { headers, data: { values: {} } });
+  const kid = { ctx: kidCtx, page: await kidCtx.newPage() };
+  kid.page.on("pageerror", (error) => errors.push(error.message));
+  const say = (who, media_type, tmdb_id, verdict) =>
+    who.ctx.request.post(base + "/api/v1/recommendations/feedback", { headers, data: { media_type, tmdb_id, verdict, reason: "" } });
+  // What Robin watched and thought, on their own account.
+  await say(kid, "movie", 102, "liked");
+  await say(kid, "movie", 103, "seen");
+  await say(kid, "tv", 104, "seen");
+
+  // The Guide: For you from what's here, nothing else.
+  await kid.page.goto(base + "/");
+  const row = kid.page.locator("section.shelf:has(#guide-for-you)");
+  await row.waitFor({ timeout: 30000 });
+  const hrefs = await row.locator("a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  const here = await (await kid.ctx.request.get(base + "/api/v1/catalogue")).json();
+  const stored = new Set(here.map((i) => `/title/${i.media_type}/${i.tmdb_id}`));
+  assert.ok(hrefs.length >= 3, "a row of picks");
+  assert.ok(hrefs.every((h) => stored.has(h)), "every pick is here");
+  for (const watched of ["/title/movie/102", "/title/movie/103", "/title/tv/104"])
+    assert.ok(!hrefs.includes(watched), "nothing they've watched");
+  assert.equal(await kid.page.locator(".for-you-picks").count(), 0);
+  await kid.page.screenshot({ path: `${out}/guide-watch-only.png` });
+  await audit(kid.page, "guide-watch-only");
+  // The collection still starts on the first screen.
+  const bottom = await kid.page
+    .getByRole("searchbox", { name: "Search the collection" })
+    .evaluate((box) => box.getBoundingClientRect().bottom);
+  assert.ok(bottom <= 710, `the collection starts on the first screen (${Math.round(bottom)})`);
+  await kid.page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await wide(kid.page), false, "Guide with For you: no sideways scroll at 390");
+  await kid.page.screenshot({ path: `${out}/guide-watch-only-390.png` });
+  await kid.page.setViewportSize({ width: 1440, height: 710 });
+  // Find: no catalogue picks; a title that isn't here can be asked for.
+  await kid.page.goto(base + "/discover");
+  await kid.page.getByRole("searchbox", { name: "Find a film or series" }).waitFor();
+  assert.equal(await kid.page.locator(".for-you").count(), 0, "no For you on Find for someone who can only watch");
+  await kid.page.getByRole("searchbox", { name: "Find a film or series" }).fill("Dust");
+  const dust = kid.page.locator(".results li", { hasText: "Dust and Lanterns" });
+  await dust.waitFor();
+  await dust.getByRole("button", { name: "Ask for Dust and Lanterns" }).click();
+  await dust.getByRole("button", { name: "Asked for Dust and Lanterns" }).waitFor();
+  assert.equal(await dust.getByRole("button", { name: /^Save/ }).count(), 0);
+  await kid.page.screenshot({ path: `${out}/find-ask.png` });
+  await audit(kid.page, "find-ask");
+  await kid.page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await wide(kid.page), false, "Find with Ask: no sideways scroll at 390");
+  await kid.page.screenshot({ path: `${out}/find-ask-390.png` });
+  await kid.page.setViewportSize({ width: 1440, height: 710 });
+  // The title page says so.
+  await kid.page.goto(base + "/title/movie/242");
+  const asked = kid.page.getByRole("button", { name: "Asked", exact: true });
+  await asked.waitFor();
+  assert.equal(await asked.getAttribute("aria-pressed"), "true");
+  await kid.page.screenshot({ path: `${out}/title-asked.png` });
+
+  // The parent: under Coming up, Request or Not now.
+  await parent.page.goto(base + "/");
+  const ask = parent.page.locator(".ask-slot", { hasText: "Dust and Lanterns" });
+  await ask.waitFor({ timeout: 15000 });
+  assert.match(await ask.innerText(), /Robin asked for it/);
+  await parent.page.screenshot({ path: `${out}/guide-ask.png` });
+  await audit(parent.page, "guide-ask");
+  await parent.page.goto(base + "/title/movie/242");
+  await parent.page.getByText("Robin asked for this.").waitFor();
+  await parent.page.goto(base + "/");
+  await ask.getByRole("button", { name: "Not now" }).click();
+  await ask.waitFor({ state: "detached" });
+  // Robin sees it.
+  await kid.page.goto(base + "/title/movie/242");
+  await kid.page.getByText("Not now.").waitFor();
+  await kid.page.getByRole("button", { name: "Ask again" }).click();
+  await kid.page.getByRole("button", { name: "Asked", exact: true }).waitFor();
+  // Request opens straight from the ask.
+  await parent.page.goto(base + "/");
+  await parent.page.locator(".ask-slot", { hasText: "Dust and Lanterns" }).getByRole("link", { name: "Request" }).click();
+  await parent.page.getByRole("dialog").waitFor();
+  await parent.page.screenshot({ path: `${out}/request-from-ask.png` });
+  await parent.page.keyboard.press("Escape");
+
+  // Robin's list: theirs, each status changeable; the parent's doesn't have it.
+  await kid.page.goto(base + "/your-list");
+  const card = (title) => kid.page.locator(".list-covers .pick", { hasText: title });
+  await card("Dust and Lanterns").waitFor();
+  assert.equal(await card("Dust and Lanterns").locator("select").inputValue(), "want");
+  assert.match(await card("Dust and Lanterns").innerText(), /Asked for/);
+  const loved = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
+  const named = Object.fromEntries(loved.titles.map((t) => [t.tmdb_id, t]));
+  assert.equal(named[102].rating, "loved");
+  assert.equal(named[103].status, "watched");
+  await kid.page.screenshot({ path: `${out}/your-list-child.png`, fullPage: true });
+  await audit(kid.page, "your-list-child");
+  const third = card(named[103].title).locator("select");
+  await third.selectOption("dropped");
+  for (let i = 0; i < 20; i++) {
+    const now = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
+    if (now.titles.find((t) => t.tmdb_id === 103)?.status === "dropped") break;
+    await kid.page.waitForTimeout(150);
+  }
+  assert.equal((await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles.find((t) => t.tmdb_id === 103).status, "dropped");
+  await card(named[104].title).locator("select").selectOption("remove");
+  await card(named[104].title).waitFor({ state: "detached" });
+  const after = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
+  assert.ok(!after.titles.some((t) => t.tmdb_id === 104), "taken off");
+  await kid.page.setViewportSize({ width: 390, height: 844 });
+  await kid.page.reload();
+  await card("Dust and Lanterns").waitFor();
+  assert.equal(await wide(kid.page), false, "Your list: no sideways scroll at 390");
+  await kid.page.screenshot({ path: `${out}/your-list-child-390.png` });
+  const theirs = await (await parent.ctx.request.get(base + "/api/v1/recommendations/list")).json();
+  assert.ok(!theirs.titles.some((t) => [102, 103].includes(t.tmdb_id) && t.verdict === null && !t.seen_here), "Robin's marks aren't the parent's");
+  assert.ok(!theirs.titles.some((t) => t.tmdb_id === 242 && t.content === "asked"));
+
+  // The parent's Guide: the household's collection, stored by default, or coming, or not stored.
+  await parent.page.goto(base + "/?view=covers");
+  await parent.page.locator(".guide-main .cover-card").first().waitFor();
+  const options = await parent.page.locator("select[aria-label='Availability'] option").allInnerTexts();
+  assert.deepEqual(options.filter((o) => ["Stored", "Coming", "Not stored"].includes(o)), ["Stored", "Coming", "Not stored"]);
+  const guideHrefs = await parent.page.locator(".guide-main a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  assert.ok(guideHrefs.every((h) => stored.has(h)), "the collection is what's stored");
+  await parent.page.screenshot({ path: `${out}/guide-collection.png` });
+  const kidOptions = await (async () => {
+    await kid.page.setViewportSize({ width: 1440, height: 710 });
+    await kid.page.goto(base + "/");
+    await kid.page.locator("select[aria-label='Availability']").waitFor();
+    return kid.page.locator("select[aria-label='Availability'] option").allInnerTexts();
+  })();
+  assert.ok(!kidOptions.includes("Not stored"), "someone who can only watch: no Not stored");
+
+  fs.writeFileSync(`${out}/lists-results.json`, JSON.stringify({ errors, audits }, null, 2));
+  await browser.close();
+  if (errors.length || audits.some((a) => a.violations.length))
+    throw new Error("List checks failed: " + JSON.stringify({ errors, audits }));
+  console.log(JSON.stringify({ passed: true, picks: hrefs.length }));
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

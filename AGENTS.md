@@ -69,13 +69,31 @@ Everything new lives in `backend/agents/`:
   weekly (everything). `/api/v1/suggest` answers from it; `more` asks the page
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
 - `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,
-  `list_import.py` — For you on Find, per person. Your list (`/your-list`) keeps
-  titles without downloading: Loved (thumbs up), Seen and To watch (the bookmark
-  on a title page, a For you or theme-page cover, or a search result; a saved
-  pick stays where it is), or a list brought over (pasted lines, a Letterboxd or
-  IMDb export, matched in the catalogue in the background: an IMDb id exactly,
-  else title and year); each is a mark on their taste and nothing downloads
-  until they request it. Without a TMDB key For you shows the steps to connect
+  `list_import.py` — For you on Find, per person. The household's shelf and
+  each person's list are separate things: the collection (stored titles, plus
+  what's coming and, for people who can request, titles no longer stored) is
+  shared; Your list (`/your-list`, `recommendations.diary`) is theirs alone and
+  is exactly what For you reads. Every title on it has a status (Watching,
+  Watched, To watch, Dropped, Not for me), a rating (Loved, Didn't like) and
+  where it stands (stored, coming, asked for, not stored), chosen from a menu
+  on each cover or taken off the list (`remove`, which also forgets earlier
+  watches, requests and follows of it: someone else watched on their
+  account). Watching in Sparrow adds titles by itself (finished: Watched; part
+  way: Watching; a tenth or less and a month untouched: Dropped). Marks come
+  from Loved (thumbs up), Seen and To watch (the bookmark on a title page, a
+  For you or theme-page cover, or a search result; a saved pick stays where
+  it is), or a list brought over (pasted lines, a Letterboxd or IMDb export,
+  matched in the catalogue in the background: an IMDb id exactly, else title
+  and year); nothing downloads until they request it. A request is weak
+  intent (as much as To watch) for 30 days, and never makes the person who
+  requested a children's film look like a child; follows count while they
+  last. People who can only watch get For you from what's stored (code only,
+  no model, refreshed as they watch; `GET …/here`), never more grown-up than
+  the ratings they already watch once three rated titles show it, as a small
+  row above the Guide's collection; on Find and a title page they Ask for a
+  title that isn't here (`asks.py`): it shows on the Guide's Coming up for
+  the people who can request, with Request and Not now, and closes by itself
+  once requested or stored. Without a TMDB key For you shows the steps to connect
   it; without a Z.ai key it works in code and says how to add one. What each person watched (and how far),
   requested, follows, and said (Liked it / Didn't like it from a title, a pick
   or What did you think?; Not for me; and why: too slow, too dark, too violent,
@@ -94,8 +112,7 @@ Everything new lives in `backend/agents/`:
   Romantic, Scary, Epic, Fast-paced or Slow-burn, Thought-provoking or Easy
   watch; each one way along a dial, opposites exclusive), with the ones they
   usually watch named; code applies these (`taste.apply_stated`), so they
-  hold without the model. Their own words go to the agent as authoritative. Loved and To watch titles not downloaded are
-  in the guide's collection, flagged Saved. A thumbs-down outweighs
+  hold without the model. Their own words go to the agent as authoritative. A thumbs-down outweighs
   watching; Not for me without watching counts for less. Every title has a
   profile (`title_profiles.py`): the **Cataloguer** (cheap model, twenty titles
   per structured call, about 9¢ per thousand titles) scores it once on thirteen
@@ -223,10 +240,10 @@ Everything new lives in `backend/agents/`:
   kinds of copy). Computers → Playback copies (`universal_copies` in the
   config, `GET /admin/playback-copies`) turns the H.264 copies off: the
   next pass removes them (`playable_remove`) and makes none.
-- `content.py` — saved titles and what is stored for them. Anything
-  downloaded is saved; Your list (`recommendations.saved`) shows every saved
-  title (marks, the collection, kept titles) as stored, requested or not
-  stored. `POST /items/{id}/remove-files` (administrators; `season` for one
+- `content.py` — the household's shelf and what is stored for it. `GET
+  /api/v1/shelf` lists what's coming (active requests in storage they can
+  reach) and, for people who can request, kept titles no longer stored; the
+  Guide's Availability filter shows them. `POST /items/{id}/remove-files` (administrators; `season` for one
   season) removes each file on its computer (`remove_media`: the exact
   checked version, its subtitle files, emptied folders, its playback
   copies), ends streams of it and keeps watch progress. A title with nothing
@@ -362,16 +379,21 @@ Everything new lives in `backend/agents/`:
   rate: titles watched lately without a verdict, persona, tone, note, prompts,
   settings, state, limited), `PUT …/settings` (`cadence` daily|3days|weekly|fortnightly|manual|off, `kinds`
   both|movie|tv, `together` household ids), `POST …/refresh`, `POST …/feedback`
-  (`dismiss` | `seen` | `liked` | `disliked` | `clear`, with `reason` slow |
+  (`dismiss` | `seen` | `liked` | `disliked` | `want` | `watching` | `dropped` |
+  `clear` | `remove`, with `reason` slow |
   dark | violent | scary | silly), `GET …/verdict/{kind}/{id}`, `PUT …/taste`
   (`note`, `more`, `out`, `moods`, and shelves to `add` or `remove`, in one
   save with one new set), `GET|POST|DELETE …/guide` (the Taste guide: the
   conversation, a reply as `text`, `picked` titles or `none`, start over) and
   `POST …/guide/save` (`keep`: the proposal's changes to save), `POST …/prompts` and `DELETE …/prompts/{id}` (typed
   shelves), `GET …/people`, `GET …/theme/{id}`, `POST …/events` (rows seen and
-  opened), `GET …/list` (their list) and `POST …/import` (`text`, `filename`,
-  `verdict` for pasted lines); feedback also takes `want` (To watch); the page's
-  `setup` says whether the catalogue and the model are connected.
+  opened), `GET …/list` (their list: titles with status, rating and where each
+  stands; counts) and `POST …/import` (`text`, `filename`, `verdict` for
+  pasted lines), `GET …/here` (For you from what's stored, for people who can
+  only watch); the page's `setup` says whether the catalogue and the model
+  are connected.
+- `GET|POST /api/v1/asks`, `POST …/cancel`, `POST …/decline` (Not now, people
+  who can request) — asks from people who can only watch; `GET /api/v1/shelf`.
 - `GET /api/journal`, `GET /api/agent-sessions` — the ops console.
 - WebSocket `/ws` events: `journal`, `job_added`, `job_update`,
   `session_update` (plus legacy events).

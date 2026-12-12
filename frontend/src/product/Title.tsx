@@ -36,7 +36,7 @@ import {
   progress,
   useResource,
 } from "./ui";
-import { scope } from "./Collection";
+import { scope, type Asked } from "./Collection";
 import { CastRow, SeasonEpisodes, TitleInfo } from "./TitleParts";
 import { Liked } from "./ForYou";
 import { decodes } from "./decodes";
@@ -127,6 +127,41 @@ export default function Title({ user }: { user: User }) {
   const active = title?.jobs.find((j) =>
     ["active", "paused"].includes(j.status),
   );
+  // Asks for this title: someone who can only watch asks; people who can request see who did.
+  const asks = useResource(
+    () => api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
+    [mediaType, tmdbId, itemId],
+  );
+  const asked = (asks.data?.asks || []).filter(
+    (a) => title && a.media_type === title.media_type && a.tmdb_id === title.tmdb_id && a.state !== "done",
+  );
+  const mine = asked.find((a) => a.mine);
+  const [asking, setAsking] = useState(false);
+  function ask() {
+    if (!title?.tmdb_id) return;
+    setAsking(true);
+    post(mine?.state === "open" ? "/asks/cancel" : "/asks", {
+      media_type: title.media_type,
+      tmdb_id: title.tmdb_id,
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        setAsking(false);
+        void asks.refresh();
+      });
+  }
+  // From an ask on the Guide: Request opens straight away.
+  useEffect(() => {
+    if (!title?.tmdb_id || user.role === "viewer") return;
+    const params = new URLSearchParams(location.search);
+    if (params.get("request") !== "1") return;
+    setRequestOpen(true);
+    params.delete("request");
+    navigate(
+      { pathname: location.pathname, search: params.toString() ? `?${params}` : "" },
+      { replace: true, state: location.state },
+    );
+  }, [title?.tmdb_id]);
   const back = <BackLink from={location.state?.from} />;
   if (!title)
     return (
@@ -199,6 +234,18 @@ export default function Title({ user }: { user: User }) {
                   {tv ? "Request episodes" : "Request"}
                 </button>
               )}
+              {user.role === "viewer" && !!title.tmdb_id && !assets.length && !active && (
+                <button
+                  className={`btn ${mine?.state === "open" ? "" : "primary"} big`}
+                  data-nav
+                  aria-pressed={mine?.state === "open"}
+                  disabled={asking || !asks.data}
+                  title={mine?.state === "open" ? "Asked. Press to take it back." : undefined}
+                  onClick={ask}
+                >
+                  {mine?.state === "open" ? "Asked" : mine ? "Ask again" : "Ask for it"}
+                </button>
+              )}
               <span className="hero-icons">
                 {title.tmdb_id && (
                   <Liked
@@ -262,6 +309,12 @@ export default function Title({ user }: { user: User }) {
                 {movingNow.files} files
               </p>
             )}
+            {user.role !== "viewer" && asked.length > 0 && !assets.length && !active && (
+              <p className="hero-note">
+                {[...new Set(asked.map((a) => a.by))].join(" and ")} asked for this.
+              </p>
+            )}
+            {mine?.state === "declined" && <p className="hero-note">Not now.</p>}
             {title.kept && !assets.length && !active && (
               <p className="hero-note">
                 Saved, not stored. Its files were removed{" "}
@@ -322,7 +375,9 @@ export default function Title({ user }: { user: User }) {
             ? "Its files were removed. Request it to download it again."
             : !active &&
             (user.role === "viewer"
-              ? "Ask someone who can request it."
+              ? mine?.state === "open"
+                ? "You asked for it. It’ll show here once it’s coming."
+                : "Ask for it, and whoever requests titles will see."
               : user.role === "admin"
                 ? "Request it, or import your own copy in Computers."
                 : undefined)}

@@ -24,13 +24,17 @@ DAY = 86400.0
 HALF_LIFE = 150 * DAY  # a signal's weight halves every five months
 
 # How much each kind of signal says about taste. Finishing something is the
-# clearest sign; asking for it is intent; a thumbs-down pushes away.
+# clearest sign; saving it to watch is intent; a thumbs-down pushes away.
 SIGNAL_WEIGHT = {
     "finished": 3.0,  # a film watched to the end, or a series episode
-    "watching": 1.6,  # well into it, still going
+    "watching": 1.6,  # well into it, still going (or marked Watching)
     "sampled": 0.4,  # opened it, not far in, recently
     "abandoned": -0.8,  # stopped early a while ago
-    "requested": 1.8,
+    "dropped": -0.8,  # marked Dropped: gave up on it
+    # Asking for a download is no more than To watch: people request for
+    # others too (a parent for their children). Only for a month (REQUEST_COUNTS)
+    # unless they start it; then watching speaks for itself.
+    "requested": 1.2,
     "followed": 1.0,
     "liked": 3.0,  # "Liked it": on top of watching it
     "seen": 1.5,  # seen elsewhere, marked from a recommendation or brought over from a list
@@ -39,6 +43,7 @@ SIGNAL_WEIGHT = {
     "disliked": -3.0,  # "Didn't like it": outweighs having watched it
 }
 POSITIVE = {k for k, v in SIGNAL_WEIGHT.items() if v > 0}
+REQUEST_COUNTS = 30 * DAY
 # Why someone didn't like a title, as a limit on one of its dials: "too
 # dark" caps darkness a little below that title's, "too slow" asks for more
 # pace than it had.
@@ -203,6 +208,7 @@ class Signal:
     count: int = 1  # episodes, for a series
     title: str = ""
     reason: str = ""  # why they didn't like it: a REASONS key
+    source: str = ""  # watch (in Sparrow) | mark (said by them) | request | follow
 
 
     @property
@@ -365,7 +371,12 @@ def build_taste(signals: list[Signal], titles: dict[str, Title], now: Optional[f
         mean, spread = 3.3, 0.8
     this_year = date.fromtimestamp(now).year
     recent = sum(v for k, v in positive if titles[k].year.isdigit() and int(titles[k].year) >= this_year - 3) / total
-    kids = sum(v for k, v in positive if set(titles[k].genres) & FAMILY_GENRES) / total
+    # A title they only requested or follow may be for someone else (a
+    # parent's request for their children): what they watch and say decides
+    # whether they're someone who watches children's titles.
+    own = {s.key for s in signals if s.source not in ("request", "follow")}
+    theirs = [(k, v) for k, v in positive if k in own]
+    kids = sum(v for k, v in theirs if set(titles[k].genres) & FAMILY_GENRES) / (sum(v for _, v in theirs) or 1.0)
     foreign = sum(v for k, v in positive if titles[k].language not in ("en", "")) / total
     rated = [(titles[k].rating, v) for k, v in positive if titles[k].votes >= 50]
     rating = sum(r * v for r, v in rated) / sum(v for _, v in rated) if rated else 7.0
