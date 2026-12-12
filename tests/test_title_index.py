@@ -360,11 +360,21 @@ class SuggestRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json(), {
             "titles": [{"tmdb_id": 278, "media_type": "movie", "title": "The Shawshank Redemption",
                         "year": "1994", "poster_url": "https://image.tmdb.org/t/p/w185/s.jpg", "rating": 8.7}],
+            "sections": [],  # no title facts yet: titles alone, as before
+            "titles_at": 0,
             "more": True,
         })
         wide = await self.client.get("/api/v1/suggest", params={"q": "shawshank redemtion", "wide": "1"})
         self.assertEqual(wide.json()["titles"][0]["tmdb_id"], 278)
         self.titles.live.assert_awaited_once()
+
+    async def test_a_section_needs_facts_and_a_known_order(self):
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        # No title facts yet: there are no sections to open.
+        missing = await self.client.get("/api/v1/suggest/section", params={"key": "g.war"})
+        self.assertEqual(missing.status_code, 404)
+        odd = await self.client.get("/api/v1/suggest/section", params={"key": "g.war", "sort": "loudest"})
+        self.assertEqual(odd.status_code, 422)
 
 
 if __name__ == "__main__":

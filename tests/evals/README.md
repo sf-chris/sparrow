@@ -179,3 +179,23 @@ TMDB_API_KEY=... ZAI_API_KEY=... .venv/bin/python tests/evals/recommend_bench.py
 
 A judge's scores move by about ±0.15 between identical sets, so compare runs on
 all the personas, not one. Results: `docs/agentic-audit/RECOMMENDATIONS_2026-11-29.md`.
+
+## Find: what people type
+
+`find_bench.py` runs `find-queries.json` (180 cases: titles, people, studios,
+film series, genres, years and decades, languages, best/classic, subjects,
+combinations like "korean thriller", and five viewers whose history should
+reorder a section) through Find's index and its title facts, offline, with no
+model. Each case says which block comes first and which titles must (or must
+not) be within the top n of a block.
+
+```sh
+.venv/bin/python -m tests.evals.find_bench --data <data dir>            # pass/fail per case
+.venv/bin/python -m tests.evals.find_bench --data <data dir> --tune 200 # random search over WEIGHTS/QUALITY
+.venv/bin/python -m tests.evals.find_bench --data <data dir> --fixture tests/fixtures/find_concepts.json
+```
+
+`--tune` scores each trial on two thirds of the cases and reports the held-out
+third for the best, against the current weights; take new weights only when
+the held-out cases do no worse. `--fixture` writes the slice of the catalogue
+the unit tests (`tests/test_title_concepts.py`) read.

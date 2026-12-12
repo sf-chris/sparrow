@@ -122,7 +122,23 @@ milliseconds. Each query word must match a title word exactly, as the start of
 the word being typed, or within a small typo allowance (none under four
 letters, one to seven, two from eight); ranking is how well known the title is,
 less a step per typo. When nothing matches cleanly, the page follows up with
-TMDB's own search, and the titles it finds are remembered in the index. The current
+TMDB's own search, and the titles it finds are remembered in the index.
+
+Find also reads people, studios, genres, years, languages and subjects from
+what was typed (`title_concepts.py`), with no model and no embeddings: a
+vocabulary of the catalogue's own names, matched word by word with the same
+typo allowance, and the best readings of the query shown as sections. Every
+section and the titles block is scored on one scale (how well known its best
+titles are, plus how good the reading is, less its typos), so "studio ghibli"
+opens with the studio's films, Totoro well before its anniversary concert,
+while "1917" opens with the film. An exact year comes first and the rest of
+its decade below. Facts come from TMDB in the background (`title_facts.py`)
+and are refetched when TMDB says a title changed. For someone with a taste in
+For you, their genres, subjects, people, decades, languages and history
+reorder each section's titles by a capped amount: it never adds a title, and
+what was typed still decides what shows. The weights are set by hand and
+tuned on a benchmark of what people type (`tests/evals/find_bench.py`), with
+a third of the cases held out. The current
 runtime enforces cancellation, persistence, cost and tool-access contracts.
 The SDK migration decision and remaining live evaluation are recorded in
 `docs/IMPLEMENTATION.md`; a package change is conditional on demonstrated parity.

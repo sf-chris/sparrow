@@ -68,6 +68,29 @@ Everything new lives in `backend/agents/`:
   itself once a TMDB key is set, refreshed daily (new, upcoming, trending) and
   weekly (everything). `/api/v1/suggest` answers from it; `more` asks the page
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
+  It also answers people, studios, genres, years and subjects as sections
+  (`title_concepts.py`): "studio ghibli", "tom hanks", "war movies", "1980 sci
+  fi" (the year 1980, then More 80s sci-fi), "korean thriller", "best war
+  films", "meg ryan tom hanks". A vocabulary built from the facts (people with
+  two or more credits or famous, studios grouped by name and brand, film
+  series, subjects on five or more titles, written genres, languages,
+  countries, decades and words like best or series) is matched against the
+  query's words with the same typo allowance; the best readings become
+  sections ranked on the titles' own fame scale, so a title named exactly
+  stays first ("1917", "dune") and a section that mostly repeats the titles
+  goes. Hand-set weights (`WEIGHTS`, `QUALITY`) are tuned on
+  `tests/evals/find_bench.py`. Within a section, and among titles, each
+  person's taste and history from For you (`PersonalSource`) reorders what's
+  shown, capped so it never brings in a title from outside it or moves one
+  named exactly. `GET /api/v1/suggest/section?key=&sort=` (for_you, popular,
+  rating, newest) opens a section in full. No model call anywhere.
+- `title_facts.py` — the facts behind those sections, in `title_facts.sqlite3`:
+  each indexed title's genres, language, countries, studios, channels, film
+  series, subjects, leading cast and makers (director, writer, author,
+  composer; a series' creators, not its episode directors), fetched once in
+  the background (about 30 a second, a few hours for the whole index) and
+  refetched when TMDB's daily changes list names it. Concepts are rebuilt as
+  facts arrive; until there are any, Find is titles alone.
 - `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,
   `list_import.py` — For you on Find, per person. The household's shelf and
   each person's list are separate things: the collection (stored titles, plus
@@ -374,6 +397,10 @@ Everything new lives in `backend/agents/`:
 
 - `GET /api/resolve?q=` — direct TMDB lookup → annotated poster cards (no
   model call; the product's search box uses `/api/v1/suggest` and Discovery).
+- `GET /api/v1/suggest?q=[&wide=1]` — `titles`, `sections` (`key`, `name`,
+  `label`, `total`, `titles`), `titles_at` (where the titles go among the
+  sections) and `more`; `GET /api/v1/suggest/section?key=&sort=` (a section in
+  full, with `personal` when it can be ordered for the viewer).
 - `POST /api/jobs`, `GET /api/jobs[/{id}]`, nudge/pause/resume/cancel.
 - `GET /api/v1/recommendations` (picks, shelves with their theme page, context,
   rate: titles watched lately without a verdict, persona, tone, note, prompts,
