@@ -22,6 +22,9 @@ the site, at phone size.
 
 ## Building
 
+The step-by-step brief for a Mac, from installing Xcode to TestFlight, is
+`TESTFLIGHT.md`.
+
 Needs a Mac with Xcode (App Store) and CocoaPods (`brew install cocoapods`).
 `./build.sh` generates the project (XcodeGen, from `project.yml`), installs
 Google Cast (`Podfile`) and builds for the simulator. `./build.sh testflight`
