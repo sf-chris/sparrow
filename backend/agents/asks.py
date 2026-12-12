@@ -42,36 +42,35 @@ class Asks:
                 " PRIMARY KEY(user_id, media_type, tmdb_id))"
             )
 
-    # What's here and what's coming, for the whole household ----------------
-
-    def stored(self) -> set[str]:
-        try:
-            with self.accounts.connect() as db:
-                with_assets = {r["item_id"] for r in db.execute("SELECT DISTINCT item_id FROM assets")}
-        except Exception:
-            return set()
-        return {f"{i.media_type.value}:{i.tmdb_id}" for i in self.storage.get_library()
-                if i.tmdb_id and i.id in with_assets}
-
-    def requests(self) -> dict[str, float]:
-        """Every title anyone requested: key -> when, newest."""
-        service = self.get_service()
-        out: dict[str, float] = {}
-        for job in service.store.get_jobs() if service else []:
-            if job.tmdb_id:
-                key = f"{job.media_type}:{job.tmdb_id}"
-                out[key] = max(out.get(key, 0.0), job.created_at)
-        return out
+    # Answered by itself --------------------------------------------------------
 
     def settle(self):
-        """Close open asks whose title is now coming or stored."""
-        stored, requested = self.stored(), self.requests()
+        """Close open asks whose title is now stored where the asker can watch
+        it, or requested (after they asked) into storage they can reach."""
         with self.accounts.connect() as db:
-            for row in db.execute("SELECT user_id, media_type, tmdb_id, at FROM asks WHERE state='open'").fetchall():
-                key = f'{row["media_type"]}:{row["tmdb_id"]}'
-                if key in stored or requested.get(key, 0) >= row["at"]:
-                    db.execute("UPDATE asks SET state='done', answered_at=? WHERE user_id=? AND media_type=? AND tmdb_id=?",
-                               (time.time(), row["user_id"], row["media_type"], row["tmdb_id"]))
+            rows = db.execute("SELECT user_id, media_type, tmdb_id, at FROM asks WHERE state='open'").fetchall()
+        if not rows:
+            return
+        users = {u["id"]: u for u in self.accounts.users()}
+        service = self.get_service()
+        jobs = [j for j in (service.store.get_jobs() if service else []) if j.tmdb_id]
+        here: dict[str, dict] = {}
+        done = []
+        for row in rows:
+            user = users.get(row["user_id"])
+            if not user:
+                continue
+            if user["id"] not in here:
+                here[user["id"]] = self.recs.household(user)
+            key = f'{row["media_type"]}:{row["tmdb_id"]}'
+            if key in here[user["id"]] or any(
+                    f"{j.media_type}:{j.tmdb_id}" == key and j.created_at >= row["at"]
+                    and self.accounts.can_access(user, j.library_id) for j in jobs):
+                done.append((row["user_id"], row["media_type"], row["tmdb_id"]))
+        if done:
+            with self.accounts.connect() as db:
+                db.executemany("UPDATE asks SET state='done', answered_at=? WHERE user_id=? AND media_type=? AND "
+                               "tmdb_id=? AND state='open'", [(time.time(), *d) for d in done])
 
     # Reading -----------------------------------------------------------------
 
@@ -106,7 +105,7 @@ class Asks:
 
     async def ask(self, user: dict, body: Ask) -> dict:
         key = f"{body.media_type}:{body.tmdb_id}"
-        if key in self.stored():
+        if key in self.recs.household(user):
             raise HTTPException(409, "It's here already.")
         if key in self.recs.requested(user):
             raise HTTPException(409, "It's coming already.")

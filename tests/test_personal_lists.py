@@ -311,6 +311,20 @@ class PersonalListTests(unittest.IsolatedAsyncioTestCase):
 
     # The household's collection --------------------------------------------------
 
+    async def test_an_ask_is_about_what_the_asker_can_watch(self):
+        # Kit's storage is the children's disk; a copy on the grown-ups' isn't theirs.
+        kit = self.person("kit", "viewer", "Kit", ["kids"])
+        await self.store("movie", 40, library="local")
+        client = self.as_(kit)
+        answer = await client.post("/api/v1/asks", json={"media_type": "movie", "tmdb_id": 40})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.request(self.owner, "movie", 40, at=time.time() + 10)  # for the grown-ups' disk
+        self.assertEqual([a["state"] for a in (await client.get("/api/v1/asks")).json()["asks"]], ["open"])
+        job = self.request(self.owner, "movie", 40, at=time.time() + 20)
+        job.library_id = "kids"
+        self.service.store.save_job(job)
+        self.assertEqual((await client.get("/api/v1/asks")).json()["asks"], [])
+
     async def test_the_shelf_shows_coming_and_not_stored(self):
         await self.store("movie", 1)
         self.request(self.teen, "movie", 2)
