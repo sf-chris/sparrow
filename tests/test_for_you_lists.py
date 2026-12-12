@@ -3,6 +3,7 @@ from Letterboxd, IMDb or pasted lines; To watch on a title page; their list;
 and For you's setup when the catalogue or the model isn't connected yet."""
 
 import asyncio
+import time
 import unittest
 from unittest.mock import patch
 
@@ -98,7 +99,11 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(marks["movie:4"], "liked")
         self.assertEqual(marks["tv:20"], "seen")
         self.assertEqual(marks["movie:40"], "want")
-        self.assertNotIn("movie:30", marks)  # didn't like it: not on their list
+        self.assertEqual(marks["movie:30"], "disliked")  # what they didn't like is on their list too
+        ratings = {t["key"]: (t["status"], t["rating"]) for t in mine["titles"]}
+        self.assertEqual(ratings["movie:30"], ("watched", "disliked"))
+        self.assertEqual(ratings["movie:1"], ("watched", "loved"))
+        self.assertEqual(ratings["movie:40"], ("want", None))
         self.assertTrue(all(t["title"] for t in mine["titles"]))
         self.assertEqual(mine["counts"]["want"], 1)
 
@@ -125,13 +130,13 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         mine = (await self.client.get("/api/v1/recommendations/list")).json()
         listed = {t["key"]: (t["verdict"], t["content"]) for t in mine["titles"]}
         self.assertEqual(listed["movie:9"], ("want", "not_stored"))
-        # Everything downloaded is saved too, stored.
+        # What they watched in Sparrow is on their list, stored.
         self.assertEqual(listed["movie:1"], (None, "stored"))
-        # Downloaded later: still on their list, now stored.
-        await self.watch("movie", 9, finished=False)
+        # Downloaded later and started: still on their list, now stored and watching.
+        await self.watch("movie", 9, finished=False, at=time.time() + 60)
         mine = (await self.client.get("/api/v1/recommendations/list")).json()
-        self.assertEqual({t["key"]: (t["verdict"], t["content"]) for t in mine["titles"]}["movie:9"],
-                         ("want", "stored"))
+        entry = {t["key"]: t for t in mine["titles"]}["movie:9"]
+        self.assertEqual((entry["verdict"], entry["content"], entry["status"]), ("want", "stored", "watching"))
 
     async def test_a_title_saved_from_find_is_named_on_their_list(self):
         # Lord of the Rings saved from Find showed as "Untitled": a searched

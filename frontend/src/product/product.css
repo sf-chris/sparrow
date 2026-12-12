@@ -1121,6 +1121,27 @@ details > summary::-webkit-details-marker {
   display: grid;
   gap: 2.25rem;
 }
+/* A watch-only person's picks from what's here: small covers above the
+   collection, so the collection still starts on the first screen. */
+.guide-for-you {
+  --gap: 1rem;
+  margin-bottom: 1.6rem;
+}
+.guide-for-you .shelf {
+  margin-top: 0;
+}
+.guide-for-you .shelf-row {
+  padding-top: 0.9rem;
+  padding-bottom: 0.4rem;
+}
+@media (min-width: 761px) {
+  .guide-for-you .shelf-row > li {
+    width: 8rem;
+  }
+  .guide-for-you .pick-reason {
+    -webkit-line-clamp: 2;
+  }
+}
 .tonight-item {
   display: grid;
   grid-template-columns: 8.75rem minmax(0, 1fr);
@@ -2102,6 +2123,54 @@ a.tonight-art:hover .still img {
 .entry-save[aria-pressed="true"]:hover,
 .entry-save[aria-pressed="true"]:focus-visible {
   border-color: var(--ink);
+}
+/* Ask for it (someone who can only watch), in the same place. */
+.entry-ask {
+  flex: none;
+  min-width: 4.6rem;
+  height: 2.25rem;
+  margin-right: 0.45rem;
+  padding: 0 0.85rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.entry-ask:hover,
+.entry-ask:focus-visible {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.entry-ask[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.results.asking .entry:only-child {
+  margin-right: calc(4.6rem + 0.4rem + 0.45rem);
+}
+/* Asks on the Guide: who asked, and Request or Not now. */
+.ask-slot:hover {
+  background: none;
+}
+.ask-title {
+  text-decoration: none;
+}
+.ask-title:hover strong {
+  text-decoration: underline;
+}
+.ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+}
+.ask-actions .btn {
+  min-height: 2.1rem;
+  padding: 0 0.95rem;
+  font-size: var(--t-small);
 }
 .results {
   border-bottom: 2px solid var(--ink);
@@ -5929,8 +5998,32 @@ button.link:hover {
 .content-state.stored {
   color: var(--ink);
 }
-.content-state.requested {
+.content-state.coming,
+.content-state.asked {
   color: var(--blue);
+}
+/* A title's status on their list, changed where it is. */
+.list-status {
+  margin-top: 0.4rem;
+  max-width: 100%;
+  min-height: 1.85rem;
+  padding: 0 1.9rem 0 0.65rem;
+  border: 1.5px solid var(--ink-3);
+  border-radius: var(--pill);
+  background-color: transparent;
+  background-position:
+    right 0.95rem center,
+    right 0.65rem center;
+  background-size: 0.3rem 0.3rem;
+  font-size: var(--t-meta);
+  font-weight: 750;
+}
+.list-status:hover {
+  border-color: var(--ink);
+}
+.list-status:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
 }
 .list-more {
   margin-top: 1rem;

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams, useLocation } from "react-router-dom";
 import { Search } from "lucide-react";
-import { api, type Item } from "./api";
+import { api, post, type Item, type User } from "./api";
+import type { Asked } from "./Collection";
 import { Tick } from "./Brand";
 import { Bar, Cover, ErrorNote, useResource } from "./ui";
 import ForYou, { SaveButton } from "./ForYou";
@@ -23,8 +24,9 @@ type Answer = { titles: Card[]; more: boolean };
 const answers = new Map<string, Answer>();
 
 /** Find: a title search (matches appear as you type) and, before anything
- *  is typed, picks for you. */
-export default function Discover() {
+ *  is typed, picks for you. Someone who can only watch has their picks on
+ *  the Guide (from what's here) and asks for a title that isn't. */
+export default function Discover({ user }: { user: User }) {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") || "");
@@ -35,6 +37,22 @@ export default function Discover() {
   const input = useRef<HTMLInputElement>(null);
   const { isSaved, toggle } = useSaved();
   const owned = useResource(() => api<Item[]>("/catalogue"));
+  const watchOnly = user.role === "viewer";
+  const asks = useResource(() =>
+    watchOnly
+      ? api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] }))
+      : Promise.resolve({ asks: [] as Asked[] }),
+  );
+  const askedFor = new Set(
+    (asks.data?.asks || []).filter((a) => a.state === "open").map((a) => a.key),
+  );
+  function ask(card: Card) {
+    const key = `${card.media_type}:${card.tmdb_id}`;
+    const open = askedFor.has(key);
+    post(open ? "/asks/cancel" : "/asks", { media_type: card.media_type, tmdb_id: card.tmdb_id })
+      .catch(() => undefined)
+      .finally(() => void asks.refresh());
+  }
   const inGuide = useMemo(
     () =>
       new Set(
@@ -171,7 +189,7 @@ export default function Discover() {
           <Bar id="titles" title="Titles">
             {searching && !titles.length && <span>Searching…</span>}
           </Bar>
-          <ul className="results">
+          <ul className={`results ${watchOnly ? "asking" : ""}`}>
             {titles.map((card) => (
               <li key={`${card.media_type}:${card.tmdb_id}`}>
                 <Link
@@ -205,14 +223,25 @@ export default function Discover() {
                     </span>
                   </span>
                 </Link>
-                {!inGuide.has(`${card.media_type}:${card.tmdb_id}`) && (
-                  <SaveButton
-                    className="entry-save"
-                    title={card.title}
-                    saved={isSaved(card)}
-                    onToggle={() => toggle(card)}
-                  />
-                )}
+                {!inGuide.has(`${card.media_type}:${card.tmdb_id}`) &&
+                  (watchOnly ? (
+                    <button
+                      type="button"
+                      className="entry-ask"
+                      aria-pressed={askedFor.has(`${card.media_type}:${card.tmdb_id}`)}
+                      aria-label={`${askedFor.has(`${card.media_type}:${card.tmdb_id}`) ? "Asked for" : "Ask for"} ${card.title}`}
+                      onClick={() => ask(card)}
+                    >
+                      {askedFor.has(`${card.media_type}:${card.tmdb_id}`) ? "Asked" : "Ask"}
+                    </button>
+                  ) : (
+                    <SaveButton
+                      className="entry-save"
+                      title={card.title}
+                      saved={isSaved(card)}
+                      onToggle={() => toggle(card)}
+                    />
+                  ))}
               </li>
             ))}
           </ul>
@@ -223,7 +252,7 @@ export default function Discover() {
           No film or series called “{text}”. Check the spelling.
         </p>
       )}
-      {!typed && <ForYou owned={inGuide} />}
+      {!typed && !watchOnly && <ForYou owned={inGuide} />}
     </main>
   );
 }

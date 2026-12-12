@@ -8,7 +8,8 @@ import {
 } from "react-router-dom";
 import { Play, Search, List, LayoutGrid } from "lucide-react";
 import { Circled, Still } from "./Brand";
-import { api, type Item, type Job, type User } from "./api";
+import { api, post, type Item, type Job, type User } from "./api";
+import { PickCard, Row, type Pick as Suggestion, type Reason, type Verdict } from "./ForYou";
 import {
   Bar,
   Cover,
@@ -152,49 +153,67 @@ function Choice({
   );
 }
 
-type Saved = {
+/** A household title with nothing stored, beside the collection. */
+type Elsewhere = {
   key: string;
   media_type: "movie" | "tv";
   tmdb_id: number;
   title: string;
   year: string;
   poster_url?: string | null;
-  /** None for a title saved by being downloaded. */
-  verdict: "liked" | "seen" | "want" | null;
-  content: "stored" | "requested" | "not_stored";
+};
+type Shelf = { coming: Elsewhere[]; not_stored: Elsewhere[] };
+/** A title someone who can only watch asked for. */
+export type Asked = Elsewhere & {
+  state: "open" | "declined" | "done";
+  at: number;
+  user_id: string;
+  by: string;
+  mine: boolean;
 };
 
-/** Saved titles with nothing stored (loved, to watch, or whose files were
- *  removed), as guide entries: listed with the collection, flagged Saved,
- *  opening their title page. Stored ones are in the collection already. */
-const asItems = (saved: Saved[]): Item[] =>
-  saved
-    .filter((title) => title.content !== "stored" && title.verdict !== "seen")
-    .map((title) => ({
-      id: `saved:${title.key}`,
-      title: title.title || "Untitled",
-      media_type: title.media_type,
-      tmdb_id: title.tmdb_id,
-      year: Number(title.year) || undefined,
-      overview: "",
-      poster_url: title.poster_url || undefined,
-      library_id: "",
-      state: "saved",
-      ready_count: 0,
-      assets: [],
-      size_bytes: 0,
-    }));
+/** Coming or not stored, as guide entries that open their title page. */
+const asItems = (titles: Elsewhere[], state: string): Item[] =>
+  titles.map((title) => ({
+    id: `${state}:${title.key}`,
+    title: title.title || "Untitled",
+    media_type: title.media_type,
+    tmdb_id: title.tmdb_id,
+    year: Number(title.year) || undefined,
+    overview: "",
+    poster_url: title.poster_url || undefined,
+    library_id: "",
+    state,
+    ready_count: 0,
+    assets: [],
+    size_bytes: 0,
+  }));
 
 export default function Collection({ user }: { user: User }) {
   const resource = useResource(() => api<Item[]>("/catalogue"));
   const requests = useResource(() => api<Job[]>("/jobs"));
-  const saved = useResource(() =>
-    api<{ titles: Saved[] }>("/recommendations/list").catch(() => ({ titles: [] as Saved[] })),
+  const shelf = useResource(() =>
+    api<Shelf>("/shelf").catch(() => ({ coming: [], not_stored: [] }) as Shelf),
   );
+  const asks = useResource(() =>
+    api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
+  );
+  const watchOnly = user.role === "viewer";
+  // Someone who can only watch: For you from what's here, at the top.
+  const here = useResource(() =>
+    watchOnly
+      ? api<{ titles: Suggestion[]; cold: boolean }>("/recommendations/here").catch(() => ({
+          titles: [] as Suggestion[],
+          cold: true,
+        }))
+      : Promise.resolve({ titles: [] as Suggestion[], cold: true }),
+  );
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
   useWebSocket(() => {
     void resource.refresh();
     void requests.refresh();
-    void saved.refresh();
+    void shelf.refresh();
+    void asks.refresh();
   });
   useEffect(() => {
     const timer = window.setInterval(resource.refresh, 15000);
@@ -225,22 +244,26 @@ export default function Collection({ user }: { user: User }) {
     setParams(next, { replace: true });
   }
   const library = resource.data || [];
-  const all = useMemo(
-    () => [...library, ...asItems(saved.data?.titles || [])],
-    [library, saved.data],
-  );
+  // Stored (the collection itself), or the household's titles coming or not stored.
+  const elsewhere =
+    state === "coming"
+      ? asItems(shelf.data?.coming || [], "coming")
+      : state === "not_stored" && !watchOnly
+        ? asItems(shelf.data?.not_stored || [], "not_stored")
+        : null;
+  const all = elsewhere || library;
   const items = useMemo(() => {
     const result = all.filter(
       (item) =>
         (!query || item.title.toLowerCase().includes(query.toLowerCase())) &&
         (!type || item.media_type === type) &&
-        (!state || item.state === state),
+        (elsewhere || !state || item.state === state),
     );
     if (sort === "title")
       result.sort((a, b) => sortKey(a.title).localeCompare(sortKey(b.title)));
     if (sort === "year") result.sort((a, b) => (b.year || 0) - (a.year || 0));
     return result;
-  }, [resource.data, query, type, state, sort]);
+  }, [all, query, type, state, sort]);
   const groups = useMemo(() => {
     const keyed = new Map<string, Item[]>();
     for (const item of items) {
@@ -257,7 +280,7 @@ export default function Collection({ user }: { user: User }) {
     }
     return [...keyed.entries()];
   }, [items, sort]);
-  const continuing = all
+  const continuing = library
     .flatMap((item) =>
       item.assets.filter(inProgress).map((asset) => ({ item, asset })),
     )
@@ -268,11 +291,77 @@ export default function Collection({ user }: { user: User }) {
     .sort((a, b) => b.updated_at - a.updated_at);
   const today = new Date();
   const from = { from: location.pathname + location.search };
-  const filtered = !!(query || type || state);
-  const comingUp = coming.length > 0 && (
+  const filtered = !!(query || type || (state && !elsewhere));
+  // One entry a title, however many asked for it; their own asks for
+  // someone who can only watch.
+  const asked = useMemo(() => {
+    const byTitle = new Map<string, Asked & { people: Asked[] }>();
+    for (const ask of asks.data?.asks || []) {
+      if (ask.state === "done") continue;
+      const group = byTitle.get(ask.key);
+      if (group) {
+        group.people.push(ask);
+        group.at = Math.max(group.at, ask.at);
+      } else byTitle.set(ask.key, { ...ask, people: [ask] });
+    }
+    return [...byTitle.values()];
+  }, [asks.data]);
+  function decline(group: (typeof asked)[number]) {
+    asks.setData({ asks: (asks.data?.asks || []).filter((a) => a.key !== group.key) });
+    Promise.allSettled(
+      group.people.map((ask) =>
+        post("/asks/decline", {
+          media_type: ask.media_type,
+          tmdb_id: ask.tmdb_id,
+          user_id: ask.user_id,
+        }),
+      ),
+    ).then(() => void asks.refresh());
+  }
+  const comingUp = (coming.length > 0 || asked.length > 0) && (
     <section aria-labelledby="coming-up">
       <Bar id="coming-up" title="Coming up" />
       <ol className="slots">
+        {asked.map((ask) => (
+          <li key={`ask:${ask.key}`}>
+            <div className="slot ask-slot">
+              <Age seconds={ask.at} />
+              <span className="slot-body">
+                <Circled>
+                  <Link
+                    className="ask-title"
+                    data-nav
+                    to={`/title/${ask.media_type}/${ask.tmdb_id}`}
+                    state={from}
+                  >
+                    <strong>{ask.title}</strong>
+                  </Link>
+                </Circled>
+                <span className="meta">
+                  {ask.mine
+                    ? ask.state === "declined"
+                      ? "Not now"
+                      : "You asked for it"
+                    : `${[...new Set(ask.people.map((a) => a.by))].join(" and ")} asked for it`}
+                </span>
+                {!ask.mine && (
+                  <span className="ask-actions">
+                    <Link
+                      className="btn primary"
+                      to={`/title/${ask.media_type}/${ask.tmdb_id}?request=1`}
+                      state={from}
+                    >
+                      Request
+                    </Link>
+                    <button type="button" className="btn" onClick={() => decline(ask)}>
+                      Not now
+                    </button>
+                  </span>
+                )}
+              </span>
+            </div>
+          </li>
+        ))}
         {coming.map((job) => (
           <li key={job.id}>
             <Link
@@ -296,6 +385,32 @@ export default function Collection({ user }: { user: User }) {
       </ol>
     </section>
   );
+  const picks = (here.data?.titles || []).filter((pick) => !hidden.has(pick.key));
+  function say(pick: Suggestion, verdict: Verdict, reason: Reason) {
+    setHidden((was) => new Set(was).add(pick.key));
+    post("/recommendations/feedback", {
+      media_type: pick.media_type,
+      tmdb_id: pick.tmdb_id,
+      verdict,
+      reason,
+    }).catch(() => undefined);
+  }
+  const forYou = watchOnly && picks.length >= 3 && (
+    <div className="guide-for-you">
+    <Row id="guide-for-you" title="For you">
+      {picks.map((pick) => (
+        <PickCard
+          key={pick.key}
+          pick={pick}
+          owned={new Set()}
+          tick={false}
+          reason
+          onSay={(verdict, reason) => say(pick, verdict, reason)}
+        />
+      ))}
+    </Row>
+    </div>
+  );
   return (
     <main id="main-content" className="page guide">
       <header className="dayband">
@@ -316,7 +431,9 @@ export default function Collection({ user }: { user: User }) {
       <ErrorNote error={resource.error} retry={resource.refresh} />
       {!resource.data ? (
         resource.loading && <Loading page label="Loading the guide" />
-      ) : !all.length ? (
+      ) : !library.length &&
+        !shelf.data?.coming.length &&
+        (watchOnly || !shelf.data?.not_stored.length) ? (
         <>
         {comingUp && <div className="guide-coming-only">{comingUp}</div>}
         <Empty
@@ -346,10 +463,11 @@ export default function Collection({ user }: { user: User }) {
         </Empty>
         </>
       ) : (
+        <>
         <div
-          className={`guide-columns ${continuing.length || coming.length ? "" : "single"}`}
+          className={`guide-columns ${continuing.length || comingUp ? "" : "single"}`}
         >
-          {(continuing.length > 0 || coming.length > 0) && (
+          {(continuing.length > 0 || comingUp) && (
             <div className="guide-side">
               {continuing.length > 0 && (
                 <section aria-labelledby="tonight">
@@ -439,6 +557,7 @@ export default function Collection({ user }: { user: User }) {
             </div>
           )}
           <section className="guide-main" aria-labelledby="collection">
+            {forYou}
             <Bar id="collection" title="Collection">
               <span className="num">
                 {filtered ? `${items.length} of ${all.length}` : all.length}
@@ -514,17 +633,26 @@ export default function Collection({ user }: { user: User }) {
                   filter("state", event.target.value);
                 }}
               >
-                <option value="">Any status</option>
+                <option value="">Stored</option>
                 <option value="ready">Playable</option>
                 <option value="subtitles_pending">Needs subtitles</option>
                 <option value="unavailable">Offline</option>
                 <option value="verifying">Checking</option>
-                <option value="saved">Saved</option>
+                <option value="coming">Coming</option>
+                {!watchOnly && <option value="not_stored">Not stored</option>}
               </select>
             </div>
             {!items.length ? (
               <Empty
-                title="Nothing matches."
+                title={
+                  elsewhere && !query && !type
+                    ? state === "coming"
+                      ? "Nothing coming."
+                      : "Everything saved is stored."
+                    : library.length || elsewhere
+                      ? "Nothing matches."
+                      : "Nothing stored yet."
+                }
                 action={
                   <button
                     className="btn"
@@ -626,6 +754,7 @@ export default function Collection({ user }: { user: User }) {
             )}
           </section>
         </div>
+        </>
       )}
     </main>
   );

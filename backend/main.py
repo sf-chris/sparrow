@@ -1391,7 +1391,7 @@ moves = install_moves(app, accounts, nodes, storage, catalogue, placement, lambd
 app.state.moves = moves
 from .agents.content import install_content
 # Saved titles and removing what is stored for them.
-kept = install_content(app, storage, accounts, nodes, catalogue, broadcast)
+kept = install_content(app, storage, accounts, nodes, catalogue, broadcast, lambda: agent_service)
 from .agents.found import install_found
 found = install_found(app, accounts, nodes, storage, catalogue, lambda: agent_service)
 # A folder that changes is looked in straight away.
@@ -1415,6 +1415,9 @@ from .agents.ledger import install_ledger
 install_ledger(app, lambda: agent_service)
 from .agents.recommendations import install_recommendations
 recommendations = install_recommendations(app, accounts, storage, lambda: agent_service)
+from .agents.asks import install_asks
+# Watch-only people ask for titles; people who can request answer on the Guide.
+install_asks(app, accounts, storage, lambda: agent_service, recommendations, broadcast)
 
 # ─── Static file serving ──────────────────────────────────────────────────────
 

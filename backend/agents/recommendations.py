@@ -64,6 +64,12 @@ DETAILS = 380  # most candidates whose full facts are fetched per run (picks, sh
 EXPLORES = 2  # catalogue explorations the agent may make per run
 RECALLS = 15  # titles the agent may name from its own knowledge per run
 REFRESH_SPACING = 600  # seconds between asked-for refreshes
+# Their list's marks, as taste signals. "removed" is no mark: the title is off
+# their list, and what they did with it before then is forgotten.
+MARK_SIGNAL = {"dismiss": "dismissed", "seen": "seen", "liked": "liked", "disliked": "disliked", "want": "wanted",
+               "watching": "watching", "dropped": "dropped"}
+REMOVED = "removed"
+HERE_VERSION = 2  # For you from what's here: a new number remakes everyone's
 CATALOGUE_FIRST = 240  # titles profiled before a set is chosen (what they watched first, then candidates)
 THEME_NEW = 120  # catalogue titles a theme page may add to what the run found
 ROW_SEARCHES = 3  # catalogue searches the agent's row tool may make per run
@@ -690,10 +696,13 @@ class Feedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
     media_type: Literal["movie", "tv"]
     tmdb_id: int
-    # dismiss: not for me (unwatched); seen: seen it elsewhere; liked / disliked:
-    # what they thought of something they watched; want: on their list to
-    # watch (nothing downloads until they ask); clear: forget it.
-    verdict: Literal["dismiss", "seen", "liked", "disliked", "want", "clear"]
+    # Their list, one mark a title. dismiss: not for me (unwatched); seen:
+    # watched (elsewhere, or a list brought over); liked / disliked: watched,
+    # and what they thought; want: to watch (nothing downloads until someone
+    # asks); watching: still going, elsewhere; dropped: gave up on it. clear:
+    # take their mark away (what Sparrow saw them watch stays); remove: off
+    # their list, and everything before now forgotten for their taste.
+    verdict: Literal["dismiss", "seen", "liked", "disliked", "want", "watching", "dropped", "clear", "remove"]
     # Why, for a thumbs-down or Not for me: each moves one dial (taste.REASONS).
     reason: Literal["", "slow", "dark", "violent", "scary", "silly"] = ""
 
@@ -751,6 +760,81 @@ def trim_reason(reason: str, most: int = 110) -> str:
     return head[:most - 1].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
 
 
+# A mark's signal back to the mark (their list sends marks as verdicts).
+MARK_VERDICT = {kind: verdict for verdict, kind in MARK_SIGNAL.items()}
+# What Sparrow saw them do, and what they said, as a status on their list.
+WATCH_STATUS = {"finished": "watched", "watching": "watching", "sampled": "watching", "abandoned": "dropped"}
+MARK_STATUS = {"seen": "watched", "liked": "watched", "disliked": "watched", "wanted": "want",
+               "watching": "watching", "dropped": "dropped", "dismissed": "not_for_me"}
+
+
+def diary_status(watch: Optional[T.Signal], mark: Optional[T.Signal], intent: bool) -> tuple[str, Optional[str]]:
+    """A title's status on their list and their rating. A rating says they
+    watched it (still watching, if Sparrow sees them part way); otherwise
+    the newer of what they said and what Sparrow saw wins: To watch after
+    finishing is a rewatch, watching after Not for me changed their mind. A
+    request or a series they follow, with nothing else, is To watch."""
+    rating = {"liked": "loved", "disliked": "disliked"}.get(mark.kind) if mark else None
+    if watch and mark:
+        if rating:
+            return ("watching" if watch.kind in ("watching", "sampled") else "watched"), rating
+        return (MARK_STATUS[mark.kind] if mark.at > watch.at else WATCH_STATUS[watch.kind]), None
+    if mark:
+        return MARK_STATUS.get(mark.kind, ""), rating
+    if watch:
+        return WATCH_STATUS.get(watch.kind, ""), None
+    return ("want" if intent else ""), None
+
+
+# Age ratings from youngest to most grown-up, films and series side by side.
+RATING_TIER = {"G": 0, "TV-Y": 0, "TV-G": 0, "PG": 1, "TV-Y7": 1, "TV-Y7-FV": 1, "TV-PG": 1, "PG-13": 2, "TV-14": 2,
+               "R": 3, "NC-17": 3, "TV-MA": 3}
+
+
+def rating_ceiling(taste: T.Taste, titles: dict) -> Optional[int]:
+    """The most grown-up rating among what they've watched and liked, once
+    three rated titles show it: picks from what's here go no further (a
+    child who watches PG gets no PG-13, let alone TV-MA, from the parents'
+    shelf). None until there's enough to go on."""
+    tiers = [RATING_TIER[titles[k].certification] for k, _ in taste.seeds
+             if k in titles and titles[k].certification in RATING_TIER]
+    return max(tiers) if len(tiers) >= 3 else None
+
+
+def suits_here(t: T.Title, profile, taste: T.Taste, ceiling: Optional[int]) -> bool:
+    """A title already here, fit to offer them: nothing they keep out or
+    turned down, inside their limits, and no more grown-up than they watch
+    (an unrated title only when they watch grown-up ratings, or it's made
+    for families)."""
+    if T.kept_out(t, taste) or T.over_limits(profile, taste) >= 1.0:
+        return False
+    if ceiling is not None and ceiling < 3:
+        tier = RATING_TIER.get(t.certification)
+        if tier is None and not (ceiling >= 2 or set(t.genres) & T.FAMILY_GENRES):
+            return False
+        if tier is not None and tier > ceiling:
+            return False
+    avoided, _ = T.facet_fit(t.genres, taste.avoid.get("genres", {}))
+    themes, _ = T.facet_fit(T._values(t, "keywords"), taste.avoid.get("keywords", {}))
+    return avoided < 0.5 and themes < 0.6
+
+
+def here_reason(s: T.Scored, seeds: list, wanted: bool) -> str:
+    """Why a title already here suits them, without saying it's here (all
+    of them are): on their list, like something they love, or what it shares
+    with their taste."""
+    if wanted:
+        return "On your list"
+    closest = max(seeds, key=lambda t: T.likeness(s.title, t), default=None)
+    if closest and closest.key != s.key and T.likeness(s.title, closest) >= 0.25:
+        return f"Like {closest.title}"
+    people = [p for p in s.matched.get("people", []) if p in s.title.people]
+    if people:
+        return f"From {people[0]}" if people[0] in s.title.directors else f"With {people[0]}"
+    genre = next(iter(s.matched.get("genres", [])), "")
+    return f"More {genre.lower()}" if genre else "Not watched yet"
+
+
 class Recommendations:
     """Everyone's For you sets: taste, schedule, the agent and its tools."""
 
@@ -771,6 +855,7 @@ class Recommendations:
         self.tasks: set = set()
         self.registered = False
         self._work: dict[str, dict] = {}  # session id -> the run its tools read
+        self.asks = None  # titles watch-only people asked for (asks.py), once installed
         with accounts.connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS recommendations(user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
@@ -819,7 +904,11 @@ class Recommendations:
     # Signals ---------------------------------------------------------------
 
     def signals(self, user: dict, now: Optional[float] = None) -> list[T.Signal]:
-        """Everything this person did that says something about their taste."""
+        """Everything this person did that says something about their taste:
+        exactly what their list shows (``diary``). Watching in Sparrow, what
+        they marked, their own requests for a month (unless started) and the
+        series they follow. A title taken off their list forgets everything
+        before then, so watching on someone else's behalf stops counting."""
         now = now or _now()
         library = {item.id: item for item in self.storage.get_library()}
         out: list[T.Signal] = []
@@ -837,16 +926,23 @@ class Recommendations:
                 follows = []
             feedback = db.execute("SELECT media_type, tmdb_id, verdict, at, reason FROM recommendation_feedback "
                                   "WHERE user_id=?", (user["id"],)).fetchall()
+        removed = {key_of(f["media_type"], f["tmdb_id"]): f["at"] for f in feedback if f["verdict"] == REMOVED}
+
+        def forgotten(key: str, at: float) -> bool:
+            return key in removed and at <= removed[key]
+
         per_title: dict[str, dict] = {}
         rank = {"finished": 4, "watching": 3, "sampled": 2, "abandoned": 1, "": 0}
         for w in watches:
             item = library.get(w["item_id"])
             if not item or not item.tmdb_id:
                 continue
+            key = key_of(item.media_type.value, item.tmdb_id)
+            if forgotten(key, w["updated"]):
+                continue
             kind = T.watch_kind(w["position"], w["duration"], bool(w["watched"]), w["updated"], now)
             if not kind:
                 continue
-            key = key_of(item.media_type.value, item.tmdb_id)
             entry = per_title.setdefault(key, {"kind": "", "count": 0, "at": 0.0, "title": item.title,
                                                "media_type": item.media_type.value, "tmdb_id": item.tmdb_id})
             if kind == "finished":
@@ -855,22 +951,31 @@ class Recommendations:
                 entry["kind"] = kind
             entry["at"] = max(entry["at"], w["updated"])
         for e in per_title.values():
-            out.append(T.Signal(e["media_type"], int(e["tmdb_id"]), e["kind"], e["at"], max(1, e["count"]), e["title"]))
+            out.append(T.Signal(e["media_type"], int(e["tmdb_id"]), e["kind"], e["at"], max(1, e["count"]), e["title"],
+                                source="watch"))
         service = self.get_service()
         if service:
             for job in service.store.get_jobs():
-                if job.user_id == user["id"] and job.origin == "user" and job.tmdb_id:
-                    out.append(T.Signal(job.media_type, int(job.tmdb_id), "requested", job.created_at, 1, job.title))
+                if job.user_id != user["id"] or job.origin != "user" or not job.tmdb_id:
+                    continue
+                key = key_of(job.media_type, job.tmdb_id)
+                # A request is intent for a month; after that, watching it says the rest.
+                if now - job.created_at > T.REQUEST_COUNTS or forgotten(key, job.created_at):
+                    continue
+                out.append(T.Signal(job.media_type, int(job.tmdb_id), "requested", job.created_at, 1, job.title,
+                                    source="request"))
         for f in follows:
             data = json.loads(f["data"])
-            if data.get("enabled", True):
+            key = key_of(f["media_type"], f["tmdb_id"])
+            if data.get("enabled", True) and key not in removed:
                 out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), "followed",
-                                    float(data.get("mandate", {}).get("granted_at") or now - 30 * DAY)))
+                                    float(data.get("mandate", {}).get("granted_at") or now - 30 * DAY),
+                                    source="follow"))
         for f in feedback:
-            kind = {"dismiss": "dismissed", "seen": "seen", "liked": "liked", "disliked": "disliked",
-                    "want": "wanted"}.get(f["verdict"])
+            kind = MARK_SIGNAL.get(f["verdict"])
             if kind:
-                out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), kind, f["at"], reason=f["reason"] or ""))
+                out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), kind, f["at"], reason=f["reason"] or "",
+                                    source="mark"))
         return out
 
     @staticmethod
@@ -904,7 +1009,7 @@ class Recommendations:
         known = await self.catalog.titles(sorted(weights, key=lambda k: -abs(weights[k]))[:60])
         exclude = {s.key for s in signals if s.kind in ("finished", "watching", "requested", "followed",
                                                          "disliked", "dismissed", "seen", "liked", "abandoned",
-                                                         "wanted")}
+                                                         "wanted", "dropped")}
         settings = data["settings"]
         positive = [s for s in signals if s.kind in T.POSITIVE and s.key in known]
         if not positive:
@@ -2375,8 +2480,8 @@ class Recommendations:
         if self.awards.due():
             await self.awards.refresh()
         for user in self.accounts.users():
-            if user.get("disabled"):
-                continue
+            if user.get("disabled") or self.reach(user) == "here":
+                continue  # watch-only: For you from what's here, made when they look
             data = self.row(user["id"])
             try:
                 if self.due(user, data):
@@ -2437,16 +2542,17 @@ class Recommendations:
         key = key_of(body.media_type, body.tmdb_id)
         with self.accounts.connect() as db:
             if body.verdict == "clear":
-                db.execute("DELETE FROM recommendation_feedback WHERE user_id=? AND media_type=? AND tmdb_id=?",
-                           (user_id, body.media_type, body.tmdb_id))
+                db.execute("DELETE FROM recommendation_feedback WHERE user_id=? AND media_type=? AND tmdb_id=? "
+                           "AND verdict!=?", (user_id, body.media_type, body.tmdb_id, REMOVED))
             else:
                 reason = body.reason if body.verdict in ("disliked", "dismiss") else ""
+                verdict = REMOVED if body.verdict == "remove" else body.verdict
                 db.execute("INSERT OR REPLACE INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, "
                            "reason) VALUES (?,?,?,?,?,?)",
-                           (user_id, body.media_type, body.tmdb_id, body.verdict, _now(), reason))
+                           (user_id, body.media_type, body.tmdb_id, verdict, _now(), reason))
         data = self.row(user_id)
-        if body.verdict in ("clear", "want"):
-            return data  # saved from a pick: it stays where it is, bookmarked
+        if body.verdict in ("clear", "want", "remove", "watching"):
+            return data  # saved from a pick, or their list tidied: the page stays as it is
         changed, gone = False, {key}
         if any(p["key"] == key for p in data["picks"]):
             picks = [p for p in data["picks"] if p["key"] != key]
@@ -2472,7 +2578,9 @@ class Recommendations:
         with self.accounts.connect() as db:
             row = db.execute("SELECT verdict, reason FROM recommendation_feedback WHERE user_id=? AND media_type=? "
                              "AND tmdb_id=?", (user_id, media_type, tmdb_id)).fetchone()
-        return {"verdict": row["verdict"], "reason": row["reason"]} if row else {"verdict": "", "reason": ""}
+        if not row or row["verdict"] == REMOVED:
+            return {"verdict": "", "reason": ""}
+        return {"verdict": row["verdict"], "reason": row["reason"]}
 
     # Their own words and shelves -----------------------------------------------
 
@@ -2520,10 +2628,11 @@ class Recommendations:
         data["shelves"] = [r for r in data.get("shelves", []) if r["id"] != f"prompt:{prompt_id}"]
         self.save(user_id, data)
 
-    # Their list: titles kept without downloading -----------------------------
+    # Their list: what they watch, rate and save --------------------------------
 
     def requested(self, user: dict) -> set[str]:
-        """Titles with a request under way (or paused) this person can see."""
+        """Titles coming: a request under way (or paused), by anyone, in
+        storage this person can see."""
         from .models import JobStatus
 
         service = self.get_service() if self.get_service else None
@@ -2536,54 +2645,131 @@ class Recommendations:
             and self.accounts.can_access(user, j.library_id)
         }
 
-    def saved(self, user: dict) -> dict:
-        """Everything saved: titles they loved, have seen or want to watch
-        (from title pages and lists they brought over), and every title in the
-        collection, as anything downloaded is saved, including one whose files
-        were removed. Each says what is stored for it: stored, requested or
-        not stored."""
-        from .content import Kept
+    def asked(self, user: dict) -> set[str]:
+        """Titles this person asked for that nobody has answered yet."""
+        return self.asks.open_keys(user["id"]) if self.asks else set()
 
+    def diary(self, user: dict, now: Optional[float] = None) -> dict:
+        """Their list: one entry per title For you reads for them, and
+        nothing else (both come from ``signals``). Each has a status
+        (watching, watched, to watch, dropped or not for me), their rating
+        (loved or didn't like) and what is stored for it here: stored,
+        coming, asked for or not stored. The household's downloads are the
+        collection's, not anyone's list."""
+        now = now or _now()
         library = self.household(user)
-        requested = self.requested(user)
-        kept = Kept(self.accounts).all(user)
-
-        def content(key):
-            return "stored" if key in library else "requested" if key in requested else "not_stored"
-
-        with self.accounts.connect() as db:
-            rows = db.execute("SELECT media_type, tmdb_id, verdict, at FROM recommendation_feedback WHERE user_id=? "
-                              "AND verdict IN ('liked', 'seen', 'want') ORDER BY at DESC", (user["id"],)).fetchall()
-        titles, counts, contents, listed = [], Counter(), Counter(), set()
-
-        def add(key, media_type, tmdb_id, verdict, title, year, poster_path, at):
-            listed.add(key)
-            state = content(key)
-            if verdict:
-                counts[verdict] += 1
-            contents[state] += 1
-            titles.append({"key": key, "media_type": media_type, "tmdb_id": tmdb_id, "verdict": verdict,
-                           "content": state, "title": title or "", "year": str(year or ""),
-                           "poster_url": poster(poster_path) if poster_path else None, "at": at})
-
-        for r in rows:
-            key = key_of(r["media_type"], r["tmdb_id"])
+        coming = self.requested(user)
+        asked = self.asked(user)
+        entries: dict[str, dict] = {}
+        for s in self.signals(user, now):
+            e = entries.setdefault(s.key, {"media_type": s.media_type, "tmdb_id": s.tmdb_id, "name": s.title,
+                                           "at": 0.0, "watch": None, "mark": None, "request": None, "follow": None})
+            slot = s.source or "mark"
+            if e[slot] is None or s.at > e[slot].at:
+                e[slot] = s
+            e["at"] = max(e["at"], s.at)
+            e["name"] = e["name"] or s.title
+        items = {key_of(i.media_type.value, i.tmdb_id): i for i in self.storage.get_library() if i.tmdb_id}
+        kept = None
+        titles, counts, contents = [], Counter(), Counter()
+        for key, e in entries.items():
+            status, rating = diary_status(e["watch"], e["mark"], bool(e["request"] or e["follow"]))
+            if not status:
+                continue
             t = self.catalog.cached_title(key)
-            add(key, r["media_type"], r["tmdb_id"], r["verdict"], t.title if t else "", t.year if t else "",
-                t.poster_path if t else None, r["at"])
-        items = {i.id: i for i in self.storage.get_library()}
-        for key, item_id in library.items():
-            if key not in listed and item_id in items:
-                item = items[item_id]
-                add(key, item.media_type.value, item.tmdb_id, None, item.title, item.year, item.poster_path,
-                    item.added_at)
-        for key, record in kept.items():
-            if key not in listed:
-                add(key, record["media_type"], record["tmdb_id"], None, record.get("title"), record.get("year"),
-                    record.get("poster_path"), record["at"])
+            item = items.get(key)
+            if t:
+                name, year, art = t.title, t.year, t.poster_path
+            elif item:
+                name, year, art = item.title, item.year, item.poster_path
+            else:
+                if kept is None:
+                    from .content import Kept
+
+                    kept = Kept(self.accounts).all(user)
+                record = kept.get(key, {})
+                name, year, art = record.get("title") or e["name"], record.get("year"), record.get("poster_path")
+            content = "stored" if key in library else "coming" if key in coming else "asked" if key in asked \
+                else "not_stored"
+            watch, mark = e["watch"], e["mark"]
+            counts[status] += 1
+            if rating == "loved":
+                counts["loved"] += 1
+            contents[content] += 1
+            titles.append({
+                "key": key, "media_type": e["media_type"], "tmdb_id": e["tmdb_id"], "title": name or "",
+                "year": str(year or ""), "poster_url": poster(art) if art else None,
+                "status": status, "rating": rating,
+                # Their own mark (the title page's bookmark and thumbs read it).
+                "verdict": MARK_VERDICT.get(mark.kind) if mark else None,
+                "seen_here": bool(watch), "episodes": watch.count if watch and e["media_type"] == "tv" else 0,
+                "requested": bool(e["request"]), "following": bool(e["follow"]),
+                "content": content, "item_id": library.get(key, ""), "at": e["at"],
+            })
         titles.sort(key=lambda t: -(t["at"] or 0))
         return {"titles": titles, "counts": dict(counts), "contents": dict(contents),
                 "import": self.row(user["id"]).get("import")}
+
+    def reach(self, user: Optional[dict]) -> str:
+        """What For you chooses from: the whole catalogue for people who can
+        request; what's already here for someone who can only watch."""
+        return "here" if user and user.get("role") == "viewer" else "catalogue"
+
+    async def here(self, user: dict, now: Optional[float] = None, wait: float = 8.0) -> dict:
+        """For you from what's already here: titles in storage they can
+        watch, ranked by their taste, best first. In code (no model call), so
+        it costs nothing; kept until what they did, what's here or what they
+        chose changes. Things they're watching are under Tonight already;
+        things they've watched, dropped or turned down are left out. Titles
+        on their list to watch come first."""
+        now = now or _now()
+        data = self.row(user["id"])
+        library = self.household(user)
+        signals = self.signals(user, now)
+        stamp = hashlib.sha256(json.dumps([HERE_VERSION, self.fingerprint(signals), sorted(library),
+                                           data.get("stated", {})], sort_keys=True).encode()).hexdigest()[:16]
+        cached = data.get("here") or {}
+        if cached.get("stamp") == stamp and now - cached.get("at", 0) < DAY:
+            return {"titles": cached["titles"], "cold": cached.get("cold", False)}
+        weights = T.weights(signals, now)
+        wanted = {s.key for s in signals if s.kind in ("wanted", "requested")}
+        done = {s.key for s in signals if s.kind in ("finished", "watching", "sampled", "seen", "liked", "disliked",
+                                                       "dismissed", "abandoned", "dropped")} - wanted
+        heavy = sorted((k for k in weights if weights[k]), key=lambda k: -abs(weights[k]))[:60]
+        keys = sorted(set(heavy) | set(library))
+        titles = {k: t for k in keys if (t := self.catalog.cached_title(k))}
+        missing = [k for k in keys if k not in titles]
+        if missing and self._tmdb_key():
+            try:
+                titles.update(await asyncio.wait_for(self.catalog.titles(missing[:200]), wait))
+            except asyncio.TimeoutError:
+                titles.update({k: t for k in missing if (t := self.catalog.cached_title(k))})
+        known = {k: titles[k] for k in heavy if k in titles}
+        out, cold = [], not any(s.kind in T.POSITIVE and s.key in known for s in signals)
+        if not cold:
+            profiles = self.profiles.get(titles)
+            taste = T.apply_stated(T.build_taste(signals, known, now, profiles=profiles), data.get("stated"))
+            taste.idf = T.keyword_idf(titles.values())
+            ceiling = rating_ceiling(taste, titles)
+            scored = []
+            for key in library:
+                t = titles.get(key)
+                if not t or key in done or not suits_here(t, profiles.get(key), taste, ceiling):
+                    continue
+                s = T.score(t, taste, 0.0, [], now, True, profile=profiles.get(key))
+                if key in wanted:
+                    s.score += 0.2  # on their list to watch, and here
+                scored.append(s)
+            scored.sort(key=lambda s: -s.score)
+            seeds = [known[k] for k, _ in taste.seeds[:8] if k in known]
+            chosen = T.slate(scored, PICKS, taste=taste)
+            # A small collection: the rest in order rather than a short row
+            # (the slate's one per series and two per director run out).
+            chosen += [s for s in scored if s not in chosen][:PICKS - len(chosen)]
+            for s in chosen:
+                out.append({**self.card(s, here_reason(s, seeds, s.key in wanted), library)})
+        self.update(user["id"], here={"stamp": stamp, "at": now, "titles": out, "cold": cold})
+        return {"titles": out, "cold": cold}
 
     async def name_saved(self, user, keys=None, wait: float = 8.0) -> int:
         """Fetch the details of saved titles the catalogue cache doesn't hold
@@ -2594,10 +2780,7 @@ class Recommendations:
         if not self._tmdb_key():
             return 0
         if keys is None:
-            with self.accounts.connect() as db:
-                rows = db.execute("SELECT media_type, tmdb_id FROM recommendation_feedback WHERE user_id=? "
-                                  "AND verdict IN ('liked', 'seen', 'want')", (user["id"],)).fetchall()
-            keys = [key_of(r["media_type"], r["tmdb_id"]) for r in rows]
+            keys = [t["key"] for t in self.diary(user)["titles"] if not t["title"]]
         missing = [k for k in keys if not self.catalog.cached_title(k)][:40]
         if not missing:
             return 0
@@ -2634,8 +2817,12 @@ class Recommendations:
             for key, row in found.items():
                 kind, number = split_key(key)
                 # A rating says what they thought: it replaces an older mark.
-                # Seen or To watch never replaces one already there.
+                # Seen or To watch never replaces one already there, except a
+                # title they took off their list: bringing it back is a mark.
                 verb = "INSERT OR REPLACE" if row.verdict in ("liked", "disliked") else "INSERT OR IGNORE"
+                if verb == "INSERT OR IGNORE":
+                    db.execute("DELETE FROM recommendation_feedback WHERE user_id=? AND media_type=? AND tmdb_id=? "
+                               "AND verdict=?", (user_id, kind, number, REMOVED))
                 db.execute(f"{verb} INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, reason) "
                            "VALUES (?,?,?,?,?,'')", (user_id, kind, number, row.verdict, row.at or when))
         done = {**self.row(user_id).get("import", state), "state": "done", "done": len(rows), "matched": len(found)}
@@ -2754,7 +2941,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
     def soon(user_id: str, why: str):
         """A new set now, or straight after the one being made."""
         data = recs.row(user_id)
-        if not recs._tmdb_key() or data["settings"]["cadence"] == "off":
+        if not recs._tmdb_key() or data["settings"]["cadence"] == "off" or recs.reach(recs.accounts.user(user_id)) == "here":
             return
         if recs.state(data) == "running":
             recs.update(user_id, pending=why)
@@ -2771,7 +2958,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         recs.update(user["id"], visited_at=_now())
         data = recs.row(user["id"])
         if not data.get("generated_at") and data.get("state") != "running" and data["settings"]["cadence"] != "off" \
-                and recs._tmdb_key():
+                and recs._tmdb_key() and recs.reach(user) == "catalogue":
             recs.update(user["id"], state="running", started_at=_now())
             recs.launch(user["id"], "first visit")
         return recs.view(user)
@@ -2842,7 +3029,12 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
     @router.get("/list")
     async def their_list(request: Request):
         await recs.name_saved(request.state.user)
-        return recs.saved(request.state.user)
+        return recs.diary(request.state.user)
+
+    @router.get("/here")
+    async def from_here(request: Request):
+        """For you from what's here (watch-only people see it on the Guide)."""
+        return await recs.here(request.state.user)
 
     @router.post("/import")
     async def import_list(body: ListImport, request: Request):
@@ -2856,7 +3048,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         recs.tasks.add(task)
         task.add_done_callback(recs.tasks.discard)
         await asyncio.sleep(0)
-        return recs.saved(user)
+        return recs.diary(user)
 
     @router.get("/people")
     async def people(request: Request):
@@ -2884,6 +3076,8 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
             raise HTTPException(429, "These picks are brand new. Try again in a few minutes.")
         if not recs._tmdb_key():
             raise HTTPException(503, "Connect TMDB in Server settings for recommendations.")
+        if recs.reach(user) == "here":
+            raise HTTPException(403, "Your picks come from what's here, and change as you watch.")
         recs.update(user["id"], state="running", started_at=_now())
         recs.launch(user["id"], "asked")
         return recs.view(user)
@@ -2891,7 +3085,7 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
     @router.post("/feedback")
     async def feedback(body: Feedback, request: Request):
         recs.feedback(request.state.user["id"], body)
-        if body.verdict in ("liked", "seen", "want"):
+        if body.verdict not in ("clear", "remove"):
             # On their list: named there (see name_saved).
             await recs.name_saved(request.state.user, [key_of(body.media_type, body.tmdb_id)])
         return recs.view(request.state.user)

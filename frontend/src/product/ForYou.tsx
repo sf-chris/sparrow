@@ -41,7 +41,16 @@ type Shelf = {
 type Watched = Omit<Pick, "reason" | "in_library"> & { item_id: string };
 type Cadence = "daily" | "3days" | "weekly" | "fortnightly" | "manual" | "off";
 type Kinds = "both" | "movie" | "tv";
-export type Verdict = "dismiss" | "seen" | "liked" | "disliked" | "want" | "clear";
+export type Verdict =
+  | "dismiss"
+  | "seen"
+  | "liked"
+  | "disliked"
+  | "want"
+  | "watching"
+  | "dropped"
+  | "clear"
+  | "remove";
 export type Reason = "" | "slow" | "dark" | "violent" | "scary" | "silly";
 type Settings = { cadence: Cadence; kinds: Kinds; together: string[] };
 type Stated = { more?: string[]; out?: string[]; moods?: string[] };
@@ -998,12 +1007,15 @@ export function PickCard({
   pick,
   owned,
   reason = false,
+  tick = true,
   onSay,
   onOpen,
 }: {
   pick: Pick;
   owned: Set<string>;
   reason?: boolean;
+  /** Mark titles already here (not where everything shown is here). */
+  tick?: boolean;
   onSay: (verdict: Verdict, reason: Reason) => void;
   onOpen?: () => void;
 }) {
@@ -1028,7 +1040,7 @@ export function PickCard({
         </span>
         <span className="cover-title">
           {pick.title}
-          {here && (
+          {here && tick && (
             <span className="owned" title="In your collection">
               <Tick />
               <span className="sr-only">In your collection</span>

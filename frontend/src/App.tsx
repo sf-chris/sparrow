@@ -215,7 +215,7 @@ export default function App() {
               />
               <Route path="/items/:itemId" element={<Title user={user} />} />
               <Route path="/request/:jobId" element={<RequestDetail />} />
-              <Route path="/discover" element={<Discover />} />
+              <Route path="/discover" element={<Discover user={user} />} />
               <Route path="/for-you/:themeId" element={<ThemePage />} />
               <Route path="/your-list" element={<YourList />} />
               <Route

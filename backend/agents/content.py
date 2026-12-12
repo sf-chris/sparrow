@@ -8,8 +8,10 @@ again: a title with nothing left is kept here (kept_titles, per library) and
 leaves the collection, so everything that reads the collection treats it as
 not there, and a new request starts it afresh. Watch progress is kept.
 
-Every saved title is in one of three states for a person's list: stored (in
-the collection), requested (a request is under way) or not stored.
+Saved titles are the household's, not anyone's list: the Guide's collection
+shows them as stored (the default), coming (a request is under way, by
+anyone) or not stored (for people who can request). Each person's own list
+(what they watch, rate and save) is recommendations.diary.
 """
 
 import json
@@ -99,7 +101,7 @@ class Kept:
         return gone
 
 
-def install_content(app, storage, accounts, nodes, catalogue, broadcast):
+def install_content(app, storage, accounts, nodes, catalogue, broadcast, get_service=None):
     kept = Kept(accounts)
     app.state.kept = kept
     router = APIRouter(prefix="/api/v1")
@@ -194,6 +196,46 @@ def install_content(app, storage, accounts, nodes, catalogue, broadcast):
             done = f" {len(removed)} of {len(chosen)} were removed before that." if removed else ""
             raise HTTPException(409, failure + done)
         return {"removed": len(removed), "freed_bytes": freed, "stored": len(left)}
+
+    @router.get("/shelf")
+    def shelf(request: Request):
+        """The household's titles with nothing stored, beside the collection:
+        coming (a request under way or paused, by anyone, in storage this
+        person can see) and, for people who can request, not stored (their
+        files were removed; request one to download it again)."""
+        from .models import JobStatus
+        from .recommendations import poster
+
+        user = request.state.user
+        try:
+            with accounts.connect() as db:
+                with_assets = {r["item_id"] for r in db.execute("SELECT DISTINCT item_id FROM assets")}
+        except sqlite3.OperationalError:
+            with_assets = set()
+        stored = {f"{i.media_type.value}:{i.tmdb_id}" for i in storage.get_library()
+                  if i.tmdb_id and i.id in with_assets and catalogue.visible_item(user, i)}
+        service = get_service() if get_service else None
+        coming, seen = [], set(stored)
+        jobs = sorted(service.store.get_jobs() if service else [], key=lambda j: -j.updated_at)
+        for job in jobs:
+            key = f"{job.media_type}:{job.tmdb_id}"
+            if job.status not in (JobStatus.ACTIVE, JobStatus.PAUSED) or not job.tmdb_id or key in seen \
+                    or not accounts.can_access(user, job.library_id):
+                continue
+            seen.add(key)
+            coming.append({"key": key, "media_type": job.media_type, "tmdb_id": job.tmdb_id, "title": job.title,
+                           "year": str(job.year or ""), "poster_url": poster(job.poster_path) if job.poster_path else None,
+                           "at": job.updated_at})
+        not_stored = []
+        if user["role"] != "viewer":
+            for key, record in kept.all(user).items():
+                if key in seen:
+                    continue
+                not_stored.append({"key": key, "media_type": record["media_type"], "tmdb_id": record["tmdb_id"],
+                                   "title": record.get("title") or "", "year": str(record.get("year") or ""),
+                                   "poster_url": poster(record["poster_path"]) if record.get("poster_path") else None,
+                                   "at": record["at"]})
+        return {"coming": coming, "not_stored": not_stored}
 
     @router.delete("/kept/{media_type}/{tmdb_id}")
     def take_off(media_type: str, tmdb_id: int, request: Request):
