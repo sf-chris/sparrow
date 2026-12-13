@@ -80,9 +80,10 @@ Failed and Arrived. Title flags are Offline, Needs subtitles and Checking.
 
 ## Structure
 
-There is one page, **Home**, with search in the top bar, plus the account
-initial for settings (Your list and Library are there too). Phones use a two-item tab bar
-(Home, You) and keep the search box under the day. There is no requests
+There is one page, **Home**, with search and a **Library** link in the top
+bar, plus the account initial for settings (Your list and Library are there
+too). Phones use a three-item tab bar (Home, Library, You) and keep the
+search box under the day. There is no requests
 page: open requests live under Home's Requested, and each opens its own page.
 `Ctrl/Cmd+K` goes to Home's search; `/` focuses the page's search field; arrow
 keys move between titles, rows and covers anywhere they are listed.
