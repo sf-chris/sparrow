@@ -103,6 +103,18 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.goBack();
   await page.locator(".more-rows .shelf").nth(moreShown - 1).waitFor({ timeout: 5000 });
   assert.equal(await page.locator(".more-rows .shelf").count(), moreShown, "More rows kept on return");
+  // A phone shows Tonight in one column: More and its rows stay at the bottom.
+  const wideSize = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const moreGap = await page.evaluate(() => {
+    const more = document.querySelector(".more-rows");
+    const others = [...document.querySelectorAll(".home-columns section")].filter(
+      (s) => !more.contains(s) && s.offsetParent,
+    );
+    return more.getBoundingClientRect().top - Math.max(...others.map((s) => s.getBoundingClientRect().bottom));
+  });
+  assert.ok(moreGap >= 0, `More sits below Tonight's other rows on a phone (${moreGap})`);
+  await page.setViewportSize(wideSize);
 
   // A shelf with a theme page: See all opens it, read not made, fast. Theme
   // pages are written just after a set; this set's, before the answers and
