@@ -179,11 +179,18 @@ const headers = { "X-Sparrow-Request": "1" };
   const guideHrefs = await parent.page.locator(".lib-covers a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
   assert.ok(guideHrefs.length && guideHrefs.every((h) => stored.has(h)), "Here is what's stored");
   await parent.page.screenshot({ path: `${out}/guide-collection.png` });
-  // Robin's own list isn't in the parent's Library.
-  await parent.page.goto(base + "/library?view=covers");
-  await parent.page.locator(".lib-covers .cover-card").first().waitFor();
-  const parentHrefs = await parent.page.locator(".lib-covers a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
-  assert.ok(!parentHrefs.includes("/title/movie/242"), "Robin's ask isn't on the parent's list");
+  // Not here in the parent's Library: their own list or the household's kept
+  // titles, never Robin's list.
+  const hrefsOf = (titles) => titles.map((t) => `/title/${t.media_type}/${t.tmdb_id}`);
+  const parentOwn = new Set([
+    ...hrefsOf((await (await parent.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles),
+    ...hrefsOf((await (await parent.ctx.request.get(base + "/api/v1/shelf")).json()).not_stored),
+  ]);
+  await parent.page.goto(base + "/library?view=covers&show=not_here");
+  await parent.page.getByRole("group", { name: "Show" }).waitFor();
+  await parent.page.waitForTimeout(300);
+  const parentNotHere = await parent.page.locator(".lib-card.not_here a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  assert.ok(parentNotHere.every((h) => parentOwn.has(h)), "the parent's Library: their own list, not Robin's");
   // Someone who can only watch: their own list, never the household's kept titles.
   const mineHrefs = new Set(
     (await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles.map(
