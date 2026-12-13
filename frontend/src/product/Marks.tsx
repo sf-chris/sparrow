@@ -34,7 +34,11 @@ export default function MarkControls({
       <Dropdown
         variant="pill"
         value={(status || "") as Status | "remove" | ""}
-        options={statusChoices(onList)}
+        // Not on their list: the menu says "Add to your list"; a narrow card
+        // can show a shorter word on the pill itself.
+        options={statusChoices(onList).map((option) =>
+          "value" in option && option.value === "" ? { ...option, short: placeholder } : option,
+        )}
         placeholder={placeholder}
         ariaLabel={`${title}, on your list as`}
         title={title}

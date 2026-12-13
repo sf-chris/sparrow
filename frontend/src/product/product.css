@@ -7187,11 +7187,17 @@ button.link:hover {
 }
 /* Not here (or not here yet): the cover in grey, in the Library, on Your
    list and in Tonight's Your list row. Words only on the title page. */
-.lib-entry:not(.here) .cover,
-.lib-card:not(.here) .cover,
-.pick.away .cover {
+.lib-entry:not(.here) .cover img,
+.lib-card:not(.here) .cover img,
+.pick.away .cover img {
   filter: grayscale(1) contrast(0.92);
   opacity: 0.55;
+}
+/* A cover without a poster (its title in type): grey, its words kept readable. */
+.lib-entry:not(.here) .cover-empty,
+.lib-card:not(.here) .cover-empty,
+.pick.away .cover-empty {
+  filter: grayscale(1);
 }
 .lib-entry:not(.here) .entry-title,
 .lib-card:not(.here) .cover-title,
@@ -7419,4 +7425,22 @@ button.link:hover {
 .pick-marks .dd-pill {
   flex: 0 1 auto;
   min-width: 0;
+}
+/* In a cover's width (For you picks, Your list) the menu drops its arrow and
+   the hearts close up, so the status reads in full ("Watching", "To watch"). */
+.pick-marks,
+.list-controls {
+  gap: 0.1rem;
+}
+.pick-marks .dd-pill,
+.list-controls .dd-pill {
+  padding: 0 0.6rem;
+}
+.pick-marks .dd-pill .dd-chevron,
+.list-controls .dd-pill .dd-chevron {
+  display: none;
+}
+.pick-marks .heart,
+.list-controls .heart {
+  width: 1.75rem;
 }

@@ -1074,6 +1074,7 @@ export function PickCard({
         // (in a word) and takes the pick away; the rest stay where they are.
         <MarkControls
           className="pick-marks"
+          placeholder="Add to list"
           title={pick.title}
           status={mine?.status}
           rating={mine?.rating}
