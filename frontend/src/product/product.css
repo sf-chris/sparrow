@@ -7037,8 +7037,7 @@ button.link:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem 1rem;
+  gap: 0.6rem 0.35rem;
   padding: 0.65rem 0;
   border-bottom: 2px solid var(--ink);
 }
@@ -7047,6 +7046,9 @@ button.link:hover {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+.lib-chips {
+  margin-right: auto;
 }
 .lib-chips button {
   display: inline-flex;
@@ -7267,9 +7269,25 @@ button.link:hover {
   .lib-view button {
     padding: 0 0.65rem;
   }
+  /* Phone: the show chips (scrolling) with List/Covers beside them, then the
+     dropdowns. */
   .lib-filters {
     display: grid;
-    gap: 0.55rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "chips view"
+      "dds dds";
+    gap: 0.55rem 0.5rem;
+  }
+  .lib-chips {
+    grid-area: chips;
+    margin-right: 0;
+  }
+  .lib-view {
+    grid-area: view;
+  }
+  .lib-dropdowns {
+    grid-area: dds;
   }
   .lib-chips,
   .lib-dropdowns {
@@ -7278,6 +7296,10 @@ button.link:hover {
     padding: 2px var(--gutter);
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  .lib-chips {
+    margin-right: 0;
+    padding-right: 0;
   }
   .lib-chips::-webkit-scrollbar,
   .lib-dropdowns::-webkit-scrollbar {

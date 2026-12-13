@@ -934,26 +934,26 @@ export default function Collection({ user }: { user: User }) {
                     { value: "oldest", label: "Oldest first", short: "Oldest" },
                   ]}
                 />
-                <div className="lib-view" role="group" aria-label="View">
-                  <button
-                    type="button"
-                    aria-pressed={view === "list"}
-                    title="List"
-                    onClick={() => setView("list")}
-                  >
-                    <List size={17} strokeWidth={2.5} aria-hidden="true" />
-                    <span>List</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "covers"}
-                    title="Covers"
-                    onClick={() => setView("covers")}
-                  >
-                    <LayoutGrid size={16} strokeWidth={2.5} aria-hidden="true" />
-                    <span>Covers</span>
-                  </button>
-                </div>
+              </div>
+              <div className="lib-view" role="group" aria-label="View">
+                <button
+                  type="button"
+                  aria-pressed={view === "list"}
+                  title="List"
+                  onClick={() => setView("list")}
+                >
+                  <List size={17} strokeWidth={2.5} aria-hidden="true" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={view === "covers"}
+                  title="Covers"
+                  onClick={() => setView("covers")}
+                >
+                  <LayoutGrid size={16} strokeWidth={2.5} aria-hidden="true" />
+                  <span>Covers</span>
+                </button>
               </div>
             </div>
           </div>
