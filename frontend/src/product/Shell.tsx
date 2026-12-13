@@ -6,7 +6,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { Tv, CircleUser, LogOut } from "lucide-react";
+import { Tv, CircleUser, LogOut, Library } from "lucide-react";
 import { post, type User } from "./api";
 import { ErrorNote, useSpatialNavigation } from "./ui";
 import { Logotype } from "./Brand";
@@ -16,8 +16,11 @@ import TvMini from "./TvMini";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
-/** One page: home is the person's own, with search on it. */
-const tabs = [{ to: "/", label: "Home", icon: Tv }];
+/** Home is the person's own, with search on it; Library is everything here. */
+const tabs = [
+  { to: "/", label: "Home", icon: Tv },
+  { to: "/library", label: "Library", icon: Library },
+];
 /** `requests`: only for people who can request (viewers don't follow titles). */
 const settingsGroups: {
   label: string;
@@ -181,6 +184,11 @@ export default function Shell({
           </Link>
           {/* Home puts its search box here on a wide screen. */}
           {guide && <div className="masthead-search" ref={setSearchSlot} />}
+          {user.welcomed && (
+            <nav className="primary-nav" aria-label="Main">
+              <NavLink to="/library">Library</NavLink>
+            </nav>
+          )}
           {user.welcomed && (
             <AddPhone
               round

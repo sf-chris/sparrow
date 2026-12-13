@@ -36,7 +36,7 @@ if(needsSetup){await page.getByRole('button',{name:'Continue setup',exact:true})
 await page.getByRole('heading',{level:1,name:/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/}).waitFor({timeout:10000}).catch(async()=>{const welcome=page.getByRole('button',{name:'Continue',exact:true});if(await welcome.isVisible())await welcome.click();});
 await page.getByRole('heading',{name:'Collection',exact:true}).waitFor();
 await page.screenshot({path:path.join(out,'home-desktop.png'),fullPage:true});
-await page.goto(url+'/library');await page.getByRole('link',{name:'Open The Quiet Planet'}).click();await page.getByRole('heading',{name:'The Quiet Planet',exact:true}).waitFor();
+await page.getByRole('navigation',{name:'Main'}).getByRole('link',{name:'Library',exact:true}).click();await page.waitForURL(/\/library$/);await page.getByRole('link',{name:'Open The Quiet Planet'}).click();await page.getByRole('heading',{name:'The Quiet Planet',exact:true}).waitFor();
 await page.getByText('Mara Ellison, Tomas Reyes',{exact:false}).first().waitFor();await page.getByRole('button',{name:'Details',exact:true}).click();if(!(await page.getByRole('dialog').getByText('Directed by',{exact:true}).count()))throw new Error('Title details (cast, director) missing');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
 await page.screenshot({path:path.join(out,'movie-desktop.png'),fullPage:true});
 await page.getByRole('link',{name:/^(Play|Resume)\b/}).first().click();
