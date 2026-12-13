@@ -68,6 +68,10 @@ Everything new lives in `backend/agents/`:
   itself once a TMDB key is set, refreshed daily (new, upcoming, trending) and
   weekly (everything). `/api/v1/suggest` answers from it; `more` asks the page
   for a `wide` follow-up through TMDB's search, whose titles it remembers.
+  A well-known title also answers to its initials ("lotr", "bttf"), and titles
+  found by name bring the rest of their film series when the words are in the
+  series' name ("indiana" brings Raiders of the Lost Ark); the Library's
+  search (`/api/v1/suggest/within`) does the same within someone's own titles.
   It also answers people, studios, genres, years and subjects as sections
   (`title_concepts.py`): "studio ghibli", "tom hanks", "war movies", "1980 sci
   fi" (the year 1980, then More 80s sci-fi), "korean thriller", "best war

@@ -370,5 +370,39 @@ class LibrarySearchTests(unittest.TestCase):
         self.assertEqual(SEARCH.within("star wars", []), {"keys": [], "why": {}})
 
 
+class SeriesTests(unittest.TestCase):
+    """Titles found by name bring the rest of their film series when the words
+    typed are in the series' name, or are its initials."""
+
+    def titles(self, query):
+        return [t["title"] for t in SEARCH.search(query)["titles"]]
+
+    def test_a_series_word_brings_the_rest_of_the_series(self):
+        found = self.titles("indiana")
+        self.assertIn("Raiders of the Lost Ark", found)
+        # Below the titles the word named.
+        self.assertLess(found.index("Indiana Jones and the Last Crusade"), found.index("Raiders of the Lost Ark"))
+
+    def test_words_from_one_title_bring_only_it(self):
+        found = self.titles("temple of doom")
+        self.assertIn("Indiana Jones and the Temple of Doom", found)
+        self.assertNotIn("Raiders of the Lost Ark", found)
+        self.assertNotIn("Indiana Jones and the Last Crusade", found)
+
+    def test_initials_bring_the_series_too(self):
+        found = self.titles("bttf")
+        self.assertEqual(found[:2], ["Back to the Future", "Back to the Future Part II"])
+
+    def test_the_library_finds_the_rest_of_a_series_and_says_why(self):
+        answer = SEARCH.within("indiana", [("movie", 85), ("movie", 87), ("movie", 13)])
+        self.assertEqual(set(answer["keys"]), {"movie:85", "movie:87"})
+        self.assertEqual(answer["why"], {"movie:85": "Indiana Jones"})
+
+    def test_the_library_finds_titles_by_their_initials(self):
+        answer = SEARCH.within("bttf", [("movie", 105), ("movie", 13)])
+        self.assertEqual(answer, {"keys": ["movie:105"], "why": {}})
+        self.assertEqual(SEARCH.within("bttf", [("movie", 13)])["keys"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
