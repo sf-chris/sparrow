@@ -7472,3 +7472,9 @@ button.link:hover {
   margin-top: 1.6rem;
   text-align: center;
 }
+/* A phone or tablet orders Tonight's sections in one column; More stays last. */
+@media (max-width: 64rem) {
+  .home-columns .more-rows {
+    order: 7;
+  }
+}
