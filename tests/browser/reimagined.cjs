@@ -219,6 +219,9 @@ fs.mkdirSync(out, { recursive: true });
     "quiet",
   );
   await snapshot("library-filtered", true, [360, 390, 768, 1440]);
+  // Find's own matching, kept to the Library: a typo still finds it.
+  await page.getByLabel("Search the library").fill("quiet plnet");
+  await expect(page.locator(".lib-entry", { hasText: "The Quiet Planet" })).toHaveCount(1);
   await page.getByLabel("Search the library").fill("not in this collection");
   await page.getByRole("heading", { name: "Nothing in the library matches." }).waitFor();
   // Not here: a way to look for it among everything Sparrow can get.

@@ -1,6 +1,7 @@
 """Household-facing API: scoped catalogue, exact requests and clear recovery."""
 
 import asyncio
+import logging
 from dataclasses import replace
 from typing import Literal
 
@@ -17,6 +18,8 @@ from ..configuration import (
 )
 from ..models import DownloadStatus, SparrowConfig
 from ..services.library_view import build_library_view
+
+log = logging.getLogger(__name__)
 
 
 def transfer_summary(downloads):
@@ -224,6 +227,27 @@ def install_product(app, storage, accounts, nodes, get_service):
                 503,
                 "Title search is unavailable. Check the catalogue connection and try again.",
             ) from exc
+
+    class Within(BaseModel):
+        q: str = Field(min_length=1, max_length=200)
+        keys: list[str] = Field(max_length=5000)
+
+    @router.post("/suggest/within")
+    async def suggest_within(body: Within):
+        """The Library's search: which of its titles the words find, by Find's
+        own matching (names with typos and spacing, then people, studios, film
+        series, genres and years). Without the title index, nothing: the page
+        keeps its own plain match."""
+        keys = []
+        for key in body.keys:
+            kind, _, number = key.partition(":")
+            if kind in ("movie", "tv") and number.isdigit():
+                keys.append((kind, int(number)))
+        try:
+            return await asyncio.to_thread(titles.within, body.q, keys)
+        except Exception as exc:
+            log.info("Library search unavailable: %s", exc)
+            return {"keys": [], "why": {}}
 
     @router.get("/suggest/section")
     async def suggest_section(

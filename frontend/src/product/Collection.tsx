@@ -323,6 +323,13 @@ type Sort = "title" | "recent" | "year" | "oldest";
 const VIEW_KEY = "sparrow.library-view";
 const PAGE = 200;
 
+/** Letters and digits only: "starwars" finds "Star Wars". */
+const squash = (text: string) =>
+  text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
 const titleLink = (t: LibraryTitle) =>
   t.item ? itemLink(t.item) : `/title/${t.media_type}/${t.tmdb_id}`;
 const watchingOf = (t: LibraryTitle) => t.item?.assets.find(inProgress);
@@ -464,17 +471,48 @@ export default function Collection({ user }: { user: User }) {
     return [...out.values()];
   }, [library, shelf.data, diary.data, watchOnly]);
 
+  // Searching uses Find's own matching (names with typos and spacing, then
+  // people, studios, film series, genres, years), kept to these titles. Plain
+  // text matches show at once; the server's answer joins them as it arrives.
+  const searchKeys = useMemo(
+    () => titles.filter((t) => t.tmdb_id).map((t) => t.key),
+    [titles],
+  );
+  const [found, setFound] = useState<{ q: string; keys: Set<string>; why: Record<string, string> }>();
+  useEffect(() => {
+    if (!query.trim() || !searchKeys.length) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      post<{ keys: string[]; why: Record<string, string> }>("/suggest/within", {
+        q: query,
+        keys: searchKeys,
+      }).then(
+        (answer) => live && setFound({ q: query, keys: new Set(answer.keys), why: answer.why }),
+        () => undefined, // the plain match stands
+      );
+    }, 120);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query, searchKeys]);
+  const answer = found && found.q === query ? found : undefined;
+  const why = (t: LibraryTitle) => answer?.why[t.key];
   // Search, type and status first; the counts on Here/Not here/Coming follow them.
   const matching = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const squashed = squash(q);
     return titles.filter(
       (t) =>
-        (!q || t.title.toLowerCase().includes(q)) &&
+        (!q ||
+          t.title.toLowerCase().includes(q) ||
+          (squashed.length > 2 && squash(t.title).includes(squashed)) ||
+          !!answer?.keys.has(t.key)) &&
         (!type || t.media_type === type) &&
         (!status ||
           (status === "loved" ? t.entry?.rating === "loved" : statusOf(t) === status)),
     );
-  }, [titles, query, type, status]);
+  }, [titles, query, type, status, answer]);
   const counts = useMemo(
     () => ({
       "": matching.length,
@@ -1001,7 +1039,9 @@ export default function Collection({ user }: { user: User }) {
                         <Marked text={t.title} query={query} />
                       </span>
                       <span className="meta">
-                        {[t.year, kind(t), watching && episodeCode(watching)].filter(Boolean).join(" · ")}
+                        {[t.year, kind(t), watching && episodeCode(watching), why(t)]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                       {t.item && t.item.state !== "ready" && <Flag value={t.item.state} />}
                     </Link>
@@ -1042,7 +1082,7 @@ export default function Collection({ user }: { user: User }) {
                             </span>
                             <span className="leader" aria-hidden="true" />
                             <span className="entry-meta num">
-                              {[t.year, kind(t)].filter(Boolean).join(" · ")}
+                              {[t.year, kind(t), why(t)].filter(Boolean).join(" · ")}
                             </span>
                           </span>
                         </Link>

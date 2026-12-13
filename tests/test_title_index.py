@@ -377,5 +377,16 @@ class SuggestRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(odd.status_code, 422)
 
 
+    async def test_the_library_search_answers_within_the_titles_sent(self):
+        response = await self.client.post("/api/v1/suggest/within", json={
+            "q": "shawshank redemtion", "keys": ["movie:278", "tv:9", "nonsense", "movie:x"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"keys": ["movie:278"], "why": {}})
+        other = await self.client.post("/api/v1/suggest/within", json={"q": "shawshank", "keys": ["tv:9"]})
+        self.assertEqual(other.json(), {"keys": [], "why": {}})
+        empty = await self.client.post("/api/v1/suggest/within", json={"q": "", "keys": []})
+        self.assertEqual(empty.status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()
