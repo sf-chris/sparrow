@@ -6,19 +6,20 @@ import {
   useOutletContext,
   useSearchParams,
 } from "react-router-dom";
-import { ArrowRight, Heart, LayoutGrid, List, Play, Search, X } from "lucide-react";
+import { ArrowRight, LayoutGrid, List, Play, Search, X } from "lucide-react";
 import { Dropdown } from "./Dropdown";
 import {
   STATUSES,
   restoreMarks,
   sendMarks,
-  statusChoices,
   unrateMarks,
   verdictOf,
   type Entry,
   type Status,
 } from "./marks";
 import { useUndo } from "./Undo";
+import MarkControls from "./Marks";
+import { useWithin } from "./search";
 import { Circled, Still } from "./Brand";
 import { api, post, type Item, type Job, type User } from "./api";
 import { PickCard, Row, type Pick as Suggestion, type Reason, type Verdict } from "./ForYou";
@@ -323,13 +324,6 @@ type Sort = "title" | "recent" | "year" | "oldest";
 const VIEW_KEY = "sparrow.library-view";
 const PAGE = 200;
 
-/** Letters and digits only: "starwars" finds "Star Wars". */
-const squash = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "");
 const titleLink = (t: LibraryTitle) =>
   t.item ? itemLink(t.item) : `/title/${t.media_type}/${t.tmdb_id}`;
 const watchingOf = (t: LibraryTitle) => t.item?.assets.find(inProgress);
@@ -357,16 +351,23 @@ function readView(): "list" | "covers" {
  *  (in colour), what's coming, and what's on their list but not here (grey).
  *  Search, filters and the List/Covers switch sit at the top. */
 export default function Collection({ user }: { user: User }) {
-  const resource = useResource(() => api<Item[]>("/catalogue"));
-  const requests = useResource(() => api<Job[]>("/jobs"));
-  const shelf = useResource(() =>
-    api<Shelf>("/shelf").catch(() => ({ coming: [], not_stored: [] }) as Shelf),
+  // Kept between visits (the keys), so coming back shows the library at once.
+  const resource = useResource(() => api<Item[]>("/catalogue"), [], "/catalogue");
+  const requests = useResource(() => api<Job[]>("/jobs"), [], "/jobs");
+  const shelf = useResource(
+    () => api<Shelf>("/shelf").catch(() => ({ coming: [], not_stored: [] }) as Shelf),
+    [],
+    "/shelf",
   );
-  const diary = useResource(() =>
-    api<Diary>("/recommendations/list").catch(() => ({ titles: [] }) as Diary),
+  const diary = useResource(
+    () => api<Diary>("/recommendations/list").catch(() => ({ titles: [] }) as Diary),
+    [],
+    "/recommendations/list",
   );
-  const asks = useResource(() =>
-    api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
+  const asks = useResource(
+    () => api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
+    [],
+    "/asks",
   );
   const watchOnly = user.role === "viewer";
   useWebSocket(() => {
@@ -471,48 +472,25 @@ export default function Collection({ user }: { user: User }) {
     return [...out.values()];
   }, [library, shelf.data, diary.data, watchOnly]);
 
-  // Searching uses Find's own matching (names with typos and spacing, then
-  // people, studios, film series, genres, years), kept to these titles. Plain
-  // text matches show at once; the server's answer joins them as it arrives.
+  // Searching uses Find's own matching, kept to these titles (search.ts).
   const searchKeys = useMemo(
     () => titles.filter((t) => t.tmdb_id).map((t) => t.key),
     [titles],
   );
-  const [found, setFound] = useState<{ q: string; keys: Set<string>; why: Record<string, string> }>();
-  useEffect(() => {
-    if (!query.trim() || !searchKeys.length) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      post<{ keys: string[]; why: Record<string, string> }>("/suggest/within", {
-        q: query,
-        keys: searchKeys,
-      }).then(
-        (answer) => live && setFound({ q: query, keys: new Set(answer.keys), why: answer.why }),
-        () => undefined, // the plain match stands
-      );
-    }, 120);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [query, searchKeys]);
-  const answer = found && found.q === query ? found : undefined;
-  const why = (t: LibraryTitle) => answer?.why[t.key];
+  const { matches, why: foundBy } = useWithin(query, searchKeys);
+  const why = (t: LibraryTitle) => foundBy(t.key);
   // Search, type and status first; the counts on Here/Not here/Coming follow them.
-  const matching = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const squashed = squash(q);
-    return titles.filter(
-      (t) =>
-        (!q ||
-          t.title.toLowerCase().includes(q) ||
-          (squashed.length > 2 && squash(t.title).includes(squashed)) ||
-          !!answer?.keys.has(t.key)) &&
-        (!type || t.media_type === type) &&
-        (!status ||
-          (status === "loved" ? t.entry?.rating === "loved" : statusOf(t) === status)),
-    );
-  }, [titles, query, type, status, answer]);
+  const matching = useMemo(
+    () =>
+      titles.filter(
+        (t) =>
+          matches(t.title, t.key) &&
+          (!type || t.media_type === type) &&
+          (!status ||
+            (status === "loved" ? t.entry?.rating === "loved" : statusOf(t) === status)),
+      ),
+    [titles, type, status, matches],
+  );
   const counts = useMemo(
     () => ({
       "": matching.length,
@@ -764,32 +742,14 @@ export default function Collection({ user }: { user: User }) {
   /** Their status (coloured ball) and a heart for Loved. */
   const mine = (t: LibraryTitle) =>
     t.tmdb_id ? (
-      <span className="lib-mine">
-        <Dropdown
-          variant="pill"
-          value={(t.entry?.status || "") as Status | "remove" | ""}
-          options={statusChoices(!!t.entry)}
-          placeholder="Add to your list"
-          ariaLabel={`${t.title}, on your list as`}
-          title={t.title}
-          className={t.entry ? "" : "dd-empty"}
-          onChange={(value) => setStatus(t, value)}
-        />
-        <button
-          type="button"
-          className={`heart ${t.entry?.rating === "loved" ? "on" : ""}`}
-          aria-pressed={t.entry?.rating === "loved"}
-          aria-label={`Loved: ${t.title}`}
-          title={t.entry?.rating === "loved" ? "Loved" : "Love it"}
-          onClick={() => toggleLoved(t)}
-        >
-          <Heart
-            size={16}
-            strokeWidth={2.25}
-            fill={t.entry?.rating === "loved" ? "currentColor" : "none"}
-          />
-        </button>
-      </span>
+      <MarkControls
+        title={t.title}
+        status={t.entry?.status}
+        rating={t.entry?.rating}
+        onList={!!t.entry}
+        onStatus={(value) => setStatus(t, value)}
+        onLove={() => toggleLoved(t)}
+      />
     ) : null;
   /** Play or Resume what's here; Request (or Ask) what isn't. */
   const action = (t: LibraryTitle) => {

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ChevronLeft } from "lucide-react";
+import { useLocation, useParams } from "react-router-dom";
 import { api, post, type Item } from "./api";
-import { useResource } from "./ui";
+import { BackLink, useResource } from "./ui";
 import { MOODS, PickCard, Row, track, type Pick, type Reason, type Verdict } from "./ForYou";
 
 type Theme = {
@@ -172,11 +171,8 @@ export default function ThemePage() {
   );
 }
 
+/** Back to where the theme was opened (Tonight, usually), as on a title. */
 function Back() {
-  return (
-    <Link to="/" className="theme-back">
-      <ChevronLeft size={16} strokeWidth={2.75} aria-hidden="true" />
-      Home
-    </Link>
-  );
+  const location = useLocation();
+  return <BackLink from={location.state?.from} fallback="/" />;
 }

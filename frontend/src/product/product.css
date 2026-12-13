@@ -5966,23 +5966,15 @@ button.link:hover {
 .bar-button:hover {
   text-decoration: underline;
 }
-.your-list .page-head .lede {
+/* Your list: the Library's band, toolbar and covers; a line on what it's for. */
+.list-lede {
   max-width: 44rem;
+  margin: 0.9rem 0 0;
+  font-size: var(--t-small);
 }
-.list-marks {
-  margin-top: 1rem;
-  margin-right: 0.5rem;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.list-marks span {
-  white-space: nowrap;
-}
-@media (max-width: 40rem) {
-  .list-marks span {
-    padding: 0 0.6rem;
-  }
+.list-bring {
+  min-height: 2.4rem;
+  padding: 0 1rem;
 }
 .list-covers {
   margin-top: 1rem;
@@ -6002,26 +5994,11 @@ button.link:hover {
 .content-state.asked {
   color: var(--blue);
 }
-/* A title's status on their list, changed where it is: the shared pill dropdown. */
-/* Where they are with it, then what they thought: two thumbs, apart. */
+/* A title's status on their list, then what they thought (a heart and a
+   broken heart), changed where it is: the shared controls (Marks.tsx). */
 .list-controls {
-  display: flex;
-  align-items: center;
-  gap: 0.05rem;
   width: 100%;
   margin-top: 0.4rem;
-}
-.list-controls .list-status {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin: 0 0.2rem 0 0;
-}
-.list-rate {
-  width: 1.65rem;
-  height: 1.85rem;
-}
-.list-rate.on {
-  color: var(--ink);
 }
 /* Cards with a state under them: the state and controls sit at the foot,
    level across a row, however many lines a title takes. */
@@ -7180,6 +7157,11 @@ button.link:hover {
 .heart.on {
   color: var(--red);
 }
+/* Didn't like: the broken heart is ink, not red. */
+.heart.broken:hover,
+.heart.broken.on {
+  color: var(--ink);
+}
 .heart:active {
   transform: scale(0.88);
 }
@@ -7203,14 +7185,17 @@ button.link:hover {
   font-weight: 700;
   white-space: nowrap;
 }
-/* Not here (or not here yet): the cover in grey. Words only on the title page. */
+/* Not here (or not here yet): the cover in grey, in the Library, on Your
+   list and in Tonight's Your list row. Words only on the title page. */
 .lib-entry:not(.here) .cover,
-.lib-card:not(.here) .cover {
+.lib-card:not(.here) .cover,
+.pick.away .cover {
   filter: grayscale(1) contrast(0.92);
   opacity: 0.55;
 }
 .lib-entry:not(.here) .entry-title,
-.lib-card:not(.here) .cover-title {
+.lib-card:not(.here) .cover-title,
+.pick.away .cover-title {
   color: var(--ink-2);
 }
 .lib-covers {
@@ -7416,4 +7401,22 @@ button.link:hover {
   .undo-bar {
     animation: none;
   }
+}
+
+/* ─── A pick's status menu and heart ────────────────────────────────
+   The Library's controls, at the foot of a For you cover, level along a row
+   however many lines a title takes. */
+.pick:has(> .pick-marks) {
+  display: flex;
+  flex-direction: column;
+}
+.pick:has(> .pick-marks) > .cover-card {
+  flex: 1;
+}
+.pick-marks {
+  padding-top: 0.5rem;
+}
+.pick-marks .dd-pill {
+  flex: 0 1 auto;
+  min-width: 0;
 }

@@ -123,39 +123,52 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.goto(base + "/");
   await page.locator(".for-you-row .pick").first().waitFor({ timeout: 30000 });
 
-  // Seen it asks whether they liked it; answering takes the pick away.
+  // A pick has the Library's status menu and heart: Watched, then Loved.
+  // Marked, it stays where it is.
+  const choose = async (card, option) => {
+    await card.locator(".pick-marks .dd-pill").click();
+    await page
+      .getByRole("listbox")
+      .getByRole("option")
+      .filter({ has: page.locator(".dd-text > span", { hasText: option }) })
+      .click();
+  };
   const first = page.locator(".for-you-row .pick").first();
   const title = (await first.locator(".cover-title").innerText()).trim();
   const href = await first.locator("a.cover-card").getAttribute("href");
-  await first.hover();
-  await first.getByRole("button", { name: `Seen ${title}` }).click();
-  await first.getByText("Liked it?").waitFor();
-  await page.screenshot({ path: `${out}/asking.png` });
-  await first.getByRole("button", { name: `Liked ${title}` }).click();
+  await choose(first, /^Watched$/);
+  await first.getByRole("button", { name: `Loved: ${title}` }).click();
+  await first.getByRole("button", { name: `Loved: ${title}`, pressed: true }).waitFor();
+  assert.equal(await first.locator(".pick-marks .dd-pill").getAttribute("data-value"), "watched");
+  await page.screenshot({ path: `${out}/pick-marked.png` });
   const gone = (link) =>
     page.waitForFunction(
       (h) => ![...document.querySelectorAll(".for-you .pick a.cover-card")]
         .some((a) => a.getAttribute("href") === h),
       link,
     );
-  await gone(href);
   const verdictOf = async (link) => {
     const [, kind, id] = link.match(/\/title\/(movie|tv)\/(\d+)/);
     const answer = await context.request.get(
       `${base}/api/v1/recommendations/verdict/${kind}/${id}`, { headers });
     return answer.json();
   };
-  assert.deepEqual(await verdictOf(href), { verdict: "", rating: "liked", reason: "" });
+  for (let i = 0; i < 20 && (await verdictOf(href)).rating !== "liked"; i++) await page.waitForTimeout(150);
+  assert.deepEqual(await verdictOf(href), { verdict: "seen", rating: "liked", reason: "" });
+  assert.equal(
+    await page.locator(`.for-you-row .pick:has(a.cover-card[href='${href}'])`).count(),
+    1,
+    "a marked pick stays where it is",
+  );
 
-  // Not for me asks why, in a tap; the answer is kept with it.
-  const next = page.locator(".for-you-row .pick").first();
+  // Not for me asks why, in a tap; the answer is kept with it and the pick goes.
+  const next = page.locator(".for-you-row .pick:has(.dd-empty)").first();
   const nextTitle = (await next.locator(".cover-title").innerText()).trim();
   const nextHref = await next.locator("a.cover-card").getAttribute("href");
-  await next.hover();
-  await next.getByRole("button", { name: `Not for me: ${nextTitle}` }).click();
-  await next.getByText("Not for you because…").waitFor();
+  await choose(next, /^Not for me$/);
+  await page.locator(".for-you-row .pick", { hasText: nextTitle }).getByText("Not for you because…").waitFor();
   await page.screenshot({ path: `${out}/why-not.png` });
-  await next.getByRole("button", { name: "Too dark" }).click();
+  await page.locator(".for-you-row .pick", { hasText: nextTitle }).getByRole("button", { name: "Too dark" }).click();
   await gone(nextHref);
   assert.deepEqual(await verdictOf(nextHref), { verdict: "dismiss", rating: "", reason: "dark" });
 
@@ -293,9 +306,14 @@ const headers = { "X-Sparrow-Request": "1" };
   const status = (title) =>
     page.locator(".list-covers .pick", { hasText: title }).locator(".list-status").getAttribute("data-value");
   assert.equal(await status("The Glass Orchard"), "want");
+  // Not here: a grey cover, no words for it.
   assert.match(
-    await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).locator(".content-state").innerText(),
-    /not stored/i,
+    await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).getAttribute("class"),
+    /\baway\b/,
+  );
+  assert.doesNotMatch(
+    await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).innerText(),
+    /not (stored|here)/i,
   );
   // Where they are with it and what they thought are apart: Loved and To
   // watch together (a rewatch).
@@ -351,17 +369,15 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(await page.locator(".lib-card.here .cover-card[href='/title/movie/202']").count(), 0);
   assert.doesNotMatch(await page.locator(".lib-card.here").allInnerTexts().then((t) => t.join("\n")), /Glass Orchard/);
 
-  // Save from anywhere: a For you cover and a search result, a bookmark
-  // each; saved stays put. Titles in the collection have none.
+  // Save from anywhere: To watch in a For you cover's menu, a bookmark on a
+  // search result; saved stays put. Titles in the collection have none.
   await page.goto(base + "/");
-  const firstPick = page.locator(".for-you-row .pick").first();
+  const firstPick = page.locator(".for-you-row .pick:has(.dd-empty)").first();
   await firstPick.waitFor({ timeout: 30000 });
   const pickHref = await firstPick.locator("a.cover-card").getAttribute("href");
-  await firstPick.hover();
-  const pickSave = firstPick.getByRole("button", { name: /^Save .* to your list$/ });
-  assert.equal(await pickSave.getAttribute("aria-pressed"), "false");
-  await pickSave.click();
-  assert.equal(await pickSave.getAttribute("aria-pressed"), "true");
+  await choose(firstPick, /^To watch$/);
+  const pickedMenu = page.locator(`.for-you-row .pick:has(a.cover-card[href='${pickHref}']) .pick-marks .dd-pill`);
+  assert.equal(await pickedMenu.getAttribute("data-value"), "want");
   await page.mouse.move(0, 0);
   await page.screenshot({ path: `${out}/save-pick.png` });
   const listed = async () => (await (await context.request.get(`${base}/api/v1/recommendations/list`, { headers })).json())
@@ -371,8 +387,8 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.reload();
   const again = page.locator(`.for-you-row .pick:has(a.cover-card[href='${pickHref}'])`);
   await again.waitFor({ timeout: 30000 }); // still on the page
-  // Filled once the list arrives (it loads beside the picks).
-  await again.getByRole("button", { name: /^Save .* to your list$/, pressed: true }).waitFor({ timeout: 10000 });
+  // Shown once the list arrives (it loads beside the picks).
+  await again.locator(".pick-marks .dd-pill[data-value='want']").waitFor({ timeout: 10000 });
   const finder = page.getByRole("searchbox", { name: "Find a film or series" });
   await finder.fill("Dust");
   const dust = page.locator(".results li", { hasText: "Dust and Lanterns" });

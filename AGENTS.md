@@ -101,14 +101,16 @@ Everything new lives in `backend/agents/`:
   (Loved, Didn't like: Loved and To watch is a rewatch; Not for me and a
   rating replace each other), kept in one row (`put_mark`, `split_mark`;
   `unrate` takes the rating away, `clear` the status), and where it stands
-  (stored, coming, asked for, not stored); a menu on each cover sets the
-  status, thumbs beside it the rating, or it comes off the list (`remove`, which also forgets earlier
+  (stored, coming, asked for, not stored: grey covers, no words); a menu on
+  each cover sets the status, a heart (Loved) and a broken heart (Didn't like)
+  beside it the rating, the same controls (`Marks.tsx`) in the Library, on Your
+  list and on For you picks, or it comes off the list (`remove`, which also forgets earlier
   watches, requests and follows of it: someone else watched on their
   account). Watching in Sparrow adds titles by itself (finished: Watched; part
   way: Watching; a tenth or less and a month untouched: Dropped). Marks come
-  from Loved (thumbs up), Seen and To watch (the bookmark on a title page, a
-  For you or theme-page cover, or a search result; a saved pick stays where
-  it is), or a list brought over (pasted lines, a Letterboxd or IMDb export,
+  from Loved (the heart), Seen and To watch (the bookmark on a title page or
+  a search result, the menu on a For you or theme-page cover; a marked pick
+  stays where it is), or a list brought over (pasted lines, a Letterboxd or IMDb export,
   matched in the catalogue in the background: an IMDb id exactly, else title
   and year); nothing downloads until they request it. A request is weak
   intent (as much as To watch) for 30 days, and never makes the person who
@@ -139,7 +141,7 @@ Everything new lives in `backend/agents/`:
   Romantic, Scary, Epic, Fast-paced or Slow-burn, Thought-provoking or Easy
   watch; each one way along a dial, opposites exclusive), with the ones they
   usually watch named; code applies these (`taste.apply_stated`), so they
-  hold without the model. Their own words go to the agent as authoritative. A thumbs-down outweighs
+  hold without the model. Their own words go to the agent as authoritative. A broken heart (Didn't like) outweighs
   watching; Not for me without watching counts for less. Every title has a
   profile (`title_profiles.py`): the **Cataloguer** (cheap model, twenty titles
   per structured call, about 9¢ per thousand titles) scores it once on thirteen

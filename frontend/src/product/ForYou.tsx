@@ -7,16 +7,15 @@ import {
   ChevronRight,
   Pencil,
   RefreshCw,
-  ThumbsDown,
-  ThumbsUp,
   X,
 } from "lucide-react";
 import { api, post } from "./api";
 import { Tick } from "./Brand";
 import { KEYS } from "./Keys";
-import { Bar, Cover, Dialog } from "./ui";
+import { Bar, Cover, Dialog, useRememberedState } from "./ui";
 import { TalkComposer, TalkView, useGuide } from "./TasteTalk";
-import { useSaved } from "./saved";
+import { useMarks } from "./saved";
+import MarkControls, { DislikeButton, LoveButton } from "./Marks";
 
 export type Pick = {
   key: string;
@@ -138,7 +137,8 @@ export default function ForYou({
   fresh?: boolean;
   title?: string;
 }) {
-  const [data, setData] = useState<Picks>();
+  // The last picks shown come back at once (no jump) while they're read again.
+  const [data, setData] = useRememberedState<Picks>("/recommendations");
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState(false);
@@ -887,24 +887,20 @@ function RateCard({
         />
       ) : (
         <span className="rate-actions">
-          <button
-            type="button"
+          <LoveButton
             className="rate-action"
-            aria-label={`Liked ${title.title}`}
-            title="Liked it"
+            size={17}
+            title={title.title}
+            on={false}
             onClick={() => onSay("liked", "")}
-          >
-            <ThumbsUp size={17} strokeWidth={2.25} />
-          </button>
-          <button
-            type="button"
+          />
+          <DislikeButton
             className="rate-action"
-            aria-label={`Didn’t like ${title.title}`}
-            title="Didn’t like it"
+            size={17}
+            title={title.title}
+            on={false}
             onClick={() => setWhy(true)}
-          >
-            <ThumbsDown size={17} strokeWidth={2.25} />
-          </button>
+          />
         </span>
       )}
     </li>
@@ -1015,9 +1011,9 @@ export function Row({
   );
 }
 
-/** One recommended title. Save keeps it on your list (nothing downloads);
- *  Seen it asks whether they liked it; Not for me and a thumbs-down ask why,
- *  then take it away. */
+/** One recommended title, with the status menu and heart every list title
+ *  has (nothing downloads): marked, it stays where it is; Not for me asks
+ *  why, in a word, then takes it away. */
 export function PickCard({
   pick,
   owned,
@@ -1035,11 +1031,12 @@ export function PickCard({
   onOpen?: () => void;
 }) {
   const location = useLocation();
-  const [asking, setAsking] = useState<"" | "liked" | "why-not" | "why-disliked">("");
-  const { isSaved, toggle } = useSaved();
+  const [asking, setAsking] = useState<"" | "why-not">("");
+  const marks = useMarks();
+  const mine = marks.of(pick);
   const here =
     pick.in_library || owned.has(`${pick.media_type}:${pick.tmdb_id}`);
-  const saved = !here && isSaved(pick);
+  const saved = !here && mine?.status === "want";
   return (
     <li className={`pick ${asking ? "asking" : ""} ${saved ? "saved" : ""}`}>
       <Link
@@ -1065,43 +1062,7 @@ export function PickCard({
         <span className="meta num">{kindName(pick)}</span>
         {reason && <span className="pick-reason">{pick.reason}</span>}
       </Link>
-      {asking === "liked" ? (
-        <span className="pick-ask" role="group" aria-label={`Did you like ${pick.title}?`}>
-          <span className="pick-ask-q">Liked it?</span>
-          <button
-            type="button"
-            className="pick-action"
-            aria-label={`Liked ${pick.title}`}
-            title="Liked it"
-            onClick={() => onSay("liked", "")}
-          >
-            <ThumbsUp size={15} strokeWidth={2.5} />
-          </button>
-          <button
-            type="button"
-            className="pick-action"
-            aria-label={`Didn’t like ${pick.title}`}
-            title="Didn’t like it"
-            onClick={() => setAsking("why-disliked")}
-          >
-            <ThumbsDown size={15} strokeWidth={2.5} />
-          </button>
-          <button
-            type="button"
-            className="pick-skip"
-            onClick={() => onSay("seen", "")}
-          >
-            Skip
-          </button>
-        </span>
-      ) : asking === "why-disliked" ? (
-        <Why
-          title={pick.title}
-          question="Why not?"
-          skip={[]}
-          onAnswer={(why) => onSay("disliked", why)}
-        />
-      ) : asking === "why-not" ? (
+      {asking === "why-not" ? (
         <Why
           title={pick.title}
           question="Not for you because…"
@@ -1109,27 +1070,19 @@ export function PickCard({
           onAnswer={(why) => onSay("dismiss", why)}
         />
       ) : (
-        <span className="pick-actions">
-          <button
-            type="button"
-            className="pick-action"
-            aria-label={`Seen ${pick.title}`}
-            title="Seen it"
-            onClick={() => setAsking("liked")}
-          >
-            <Check size={15} strokeWidth={3} />
-          </button>
-          <button
-            type="button"
-            className="pick-action"
-            aria-label={`Not for me: ${pick.title}`}
-            title="Not for me"
-            onClick={() => setAsking("why-not")}
-          >
-            <X size={15} strokeWidth={3} />
-          </button>
-          {!here && <SaveButton title={pick.title} saved={saved} onToggle={() => toggle(pick)} />}
-        </span>
+        // The same status menu and heart as the Library: Not for me asks why
+        // (in a word) and takes the pick away; the rest stay where they are.
+        <MarkControls
+          className="pick-marks"
+          title={pick.title}
+          status={mine?.status}
+          rating={mine?.rating}
+          onList={!!mine}
+          onStatus={(value) =>
+            value === "not_for_me" ? setAsking("why-not") : marks.setStatus(pick, value)
+          }
+          onLove={() => marks.toggleLoved(pick)}
+        />
       )}
     </li>
   );
@@ -1161,9 +1114,9 @@ export function SaveButton({
   );
 }
 
-/** On a title: save it to watch, and did you like it? A bookmark and two
- *  quiet thumbs beside the ⓘ, apart: Loved and To watch is a rewatch.
- *  Pressing one again takes it away. A thumbs-down asks why, in a word. */
+/** On a title: save it to watch, and did you love it? A bookmark, a heart
+ *  and a broken heart beside the ⓘ, apart: Loved and To watch is a rewatch.
+ *  Pressing one again takes it away. A broken heart asks why, in a word. */
 export function Liked({
   mediaType,
   tmdbId,
@@ -1217,32 +1170,20 @@ export function Liked({
       >
         <Bookmark size={18} strokeWidth={2} fill={verdict === "want" ? "currentColor" : "none"} />
       </button>
-      <button
-        className={`icon-button liked ${rating === "liked" ? "on" : ""}`}
-        aria-pressed={rating === "liked"}
-        aria-label={`Liked ${title}`}
-        title={rating === "liked" ? "You liked this" : "Liked it"}
+      <LoveButton
+        className="icon-button liked"
+        size={18}
+        title={title}
+        on={rating === "liked"}
         onClick={() => rate("liked")}
-      >
-        <ThumbsUp
-          size={18}
-          strokeWidth={2}
-          fill={rating === "liked" ? "currentColor" : "none"}
-        />
-      </button>
-      <button
-        className={`icon-button liked ${rating === "disliked" ? "on" : ""}`}
-        aria-pressed={rating === "disliked"}
-        aria-label={`Didn’t like ${title}`}
-        title={rating === "disliked" ? "You didn’t like this" : "Didn’t like it"}
+      />
+      <DislikeButton
+        className="icon-button liked"
+        size={18}
+        title={title}
+        on={rating === "disliked"}
         onClick={() => rate("disliked")}
-      >
-        <ThumbsDown
-          size={18}
-          strokeWidth={2}
-          fill={rating === "disliked" ? "currentColor" : "none"}
-        />
-      </button>
+      />
       {why && (
         <span className="hero-why" role="group" aria-label={`Why not ${title}?`}>
           {REASONS.map(([reason, label]) => (

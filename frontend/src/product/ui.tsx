@@ -135,7 +135,19 @@ const backNames: [RegExp, string][] = [
   [/^\/your-list/, "Your list"],
   [/^\/settings/, "Settings"],
   [/^\/(\?|$)/, "Tonight"],
+  [/^\/for-you\//, "For you"],
 ];
+
+/** The three places in the top bar. A page inside one (a title, a request, a
+ *  theme) keeps the place it was opened from underlined. */
+export const SECTIONS = ["/", "/your-list", "/library"] as const;
+export type Section = (typeof SECTIONS)[number];
+export function sectionOf(path: string): Section | null {
+  if (path === "/" || path.startsWith("/?") || path.startsWith("/for-you/")) return "/";
+  if (path.startsWith("/your-list")) return "/your-list";
+  if (path.startsWith("/library")) return "/library";
+  return null;
+}
 
 /** Back to the screen that opened this one (history back, so its scroll and
  * filters return too); straight to `fallback` when opened directly. */
@@ -472,16 +484,56 @@ export function Cover({
   );
 }
 
+/** What pages last loaded, by key, so a page opened again shows it at once
+ *  and reads it afresh behind (no flash of "Loading" going back and forth
+ *  between Tonight, Your list and the Library). Forgotten on signing out. */
+const remembered = new Map<string, unknown>();
+export function forgetRemembered() {
+  remembered.clear();
+}
+
+/** useState that starts from what was last kept under `key`. */
+type Next<T> = T | undefined | ((was: T | undefined) => T | undefined);
+export function useRememberedState<T>(key: string): [T | undefined, (next: Next<T>) => void] {
+  const [value, setValue] = useState<T | undefined>(() => remembered.get(key) as T | undefined);
+  const set = useCallback(
+    (next: Next<T>) =>
+      setValue((was) => {
+        const value = typeof next === "function" ? (next as (was: T | undefined) => T | undefined)(was) : next;
+        if (value === undefined) remembered.delete(key);
+        else remembered.set(key, value);
+        return value;
+      }),
+    [key],
+  );
+  return [value, set];
+}
+
+/** Load once on mount (and when `dependencies` change). With a `key`, the
+ *  last answer under it shows straight away while the new one loads. */
 export function useResource<T>(
   load: () => Promise<T>,
   dependencies: unknown[] = [],
+  key?: string,
 ) {
   const loader = useRef(load);
   loader.current = load;
   const generation = useRef(0);
-  const [data, setData] = useState<T | null>(null);
+  const [data, setState] = useState<T | null>(() =>
+    key && remembered.has(key) ? (remembered.get(key) as T) : null,
+  );
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !(key && remembered.has(key)));
+  const setData = useCallback(
+    (next: T | null) => {
+      if (key) {
+        if (next === null) remembered.delete(key);
+        else remembered.set(key, next);
+      }
+      setState(next);
+    },
+    [key],
+  );
   const refresh = useCallback(async () => {
     const current = ++generation.current;
     setLoading(true);
@@ -497,7 +549,7 @@ export function useResource<T>(
     } finally {
       if (current === generation.current) setLoading(false);
     }
-  }, []);
+  }, [setData]);
   useEffect(() => {
     void refresh();
     return () => {

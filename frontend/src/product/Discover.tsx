@@ -90,7 +90,7 @@ export default function Discover({
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const { isSaved, toggle } = useSaved();
-  const owned = useResource(() => api<Item[]>("/catalogue"));
+  const owned = useResource(() => api<Item[]>("/catalogue"), [], "/catalogue");
   const watchOnly = user.role === "viewer";
   const asks = useResource(() =>
     watchOnly
