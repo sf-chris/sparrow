@@ -29,6 +29,7 @@ const settingsGroups: {
     admin: false,
     items: [
       { to: "/your-list", label: "Your list" },
+      { to: "/library", label: "Library" },
       { to: "/settings", label: "Preferences" },
       { to: "/settings/following", label: "Following", requests: true },
       { to: "/settings/security", label: "Account" },

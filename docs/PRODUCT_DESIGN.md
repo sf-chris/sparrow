@@ -81,7 +81,7 @@ Failed and Arrived. Title flags are Offline, Needs subtitles and Checking.
 ## Structure
 
 There is one page, **Home**, with search in the top bar, plus the account
-initial for settings (Your list is there too). Phones use a two-item tab bar
+initial for settings (Your list and Library are there too). Phones use a two-item tab bar
 (Home, You) and keep the search box under the day. There is no requests
 page: open requests live under Home's Requested, and each opens its own page.
 `Ctrl/Cmd+K` goes to Home's search; `/` focuses the page's search field; arrow
@@ -100,11 +100,13 @@ keys move between titles, rows and covers anywhere they are listed.
   own asks and requests (Waiting for OK, On its way, Paused, and Ready for
   three days once here); administrators also see **Asked for**: what people
   who can only watch asked for, with Request and Not now. The main column is
-  **Up next** (their To watch titles not requested, here first; See all opens
-  Your list), **In the collection** (what's here, the titles that suit them
-  first with a reason, then the newest; See all opens Library) and **New for
-  you** (For you's picks and shelves, leaving out anything here; not for
-  people who can only watch). Typing in the search box turns the page into
+  **Collection** (their To watch titles not requested, here first; See all
+  opens Your list) and **New for you** (For you's picks and shelves, leaving
+  out anything here); people who can only watch get **For you** instead:
+  what's here that suits them, with a reason. Cards with a state under them
+  keep it, and any menu, level across a row. On Your list each cover has a
+  menu for where they are with it (To watch, Watching, Watched, Dropped, Not
+  for me) and, apart from it, thumbs for Loved and Didn't like. Typing in the search box turns the page into
   results, typos and all, from the first letter: **In the collection** first,
   then **Not here yet** (Save, or Ask for people who can only watch), then
   sections for people, studios and genres. The rest of the best match's name

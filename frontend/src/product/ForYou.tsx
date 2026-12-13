@@ -1161,9 +1161,9 @@ export function SaveButton({
   );
 }
 
-/** On a title: did you like it? Two quiet thumbs beside the ⓘ; the one
- *  pressed is remembered for For you, and pressing it again forgets it.
- *  A thumbs-down asks why, in a word. */
+/** On a title: save it to watch, and did you like it? A bookmark and two
+ *  quiet thumbs beside the ⓘ, apart: Loved and To watch is a rewatch.
+ *  Pressing one again takes it away. A thumbs-down asks why, in a word. */
 export function Liked({
   mediaType,
   tmdbId,
@@ -1174,24 +1174,37 @@ export function Liked({
   title: string;
 }) {
   const [verdict, setVerdict] = useState<string>();
+  const [rating, setRating] = useState("");
   const [why, setWhy] = useState(false);
   useEffect(() => {
-    api<{ verdict: string }>(`/recommendations/verdict/${mediaType}/${tmdbId}`)
-      .then((answer) => setVerdict(answer.verdict))
+    api<{ verdict: string; rating?: string }>(`/recommendations/verdict/${mediaType}/${tmdbId}`)
+      .then((answer) => {
+        setVerdict(answer.verdict);
+        setRating(answer.rating || "");
+      })
       .catch(() => setVerdict(""));
   }, [mediaType, tmdbId]);
   if (verdict === undefined) return null;
-  function choose(next: "liked" | "disliked" | "want", reason: Reason = "") {
-    const was = verdict;
-    const chosen = verdict === next && !reason ? "clear" : next;
-    setVerdict(chosen === "clear" ? "" : chosen);
-    setWhy(chosen === "disliked" && !reason);
+  function send(chosen: string, reason: Reason, undo: () => void) {
     post("/recommendations/feedback", {
       media_type: mediaType,
       tmdb_id: tmdbId,
       verdict: chosen,
       reason,
-    }).catch(() => setVerdict(was));
+    }).catch(undo);
+  }
+  function save() {
+    const was = verdict;
+    const on = verdict !== "want";
+    setVerdict(on ? "want" : "");
+    send(on ? "want" : "clear", "", () => setVerdict(was));
+  }
+  function rate(next: "liked" | "disliked", reason: Reason = "") {
+    const was = rating;
+    const chosen = rating === next && !reason ? "unrate" : next;
+    setRating(chosen === "unrate" ? "" : chosen);
+    setWhy(chosen === "disliked" && !reason);
+    send(chosen, reason, () => setRating(was));
   }
   return (
     <>
@@ -1200,34 +1213,34 @@ export function Liked({
         aria-pressed={verdict === "want"}
         aria-label={`Save ${title} to your list`}
         title={verdict === "want" ? "On your list" : "Save to your list (nothing downloads)"}
-        onClick={() => choose("want")}
+        onClick={save}
       >
         <Bookmark size={18} strokeWidth={2} fill={verdict === "want" ? "currentColor" : "none"} />
       </button>
       <button
-        className={`icon-button liked ${verdict === "liked" ? "on" : ""}`}
-        aria-pressed={verdict === "liked"}
+        className={`icon-button liked ${rating === "liked" ? "on" : ""}`}
+        aria-pressed={rating === "liked"}
         aria-label={`Liked ${title}`}
-        title={verdict === "liked" ? "You liked this" : "Liked it"}
-        onClick={() => choose("liked")}
+        title={rating === "liked" ? "You liked this" : "Liked it"}
+        onClick={() => rate("liked")}
       >
         <ThumbsUp
           size={18}
           strokeWidth={2}
-          fill={verdict === "liked" ? "currentColor" : "none"}
+          fill={rating === "liked" ? "currentColor" : "none"}
         />
       </button>
       <button
-        className={`icon-button liked ${verdict === "disliked" ? "on" : ""}`}
-        aria-pressed={verdict === "disliked"}
+        className={`icon-button liked ${rating === "disliked" ? "on" : ""}`}
+        aria-pressed={rating === "disliked"}
         aria-label={`Didn’t like ${title}`}
-        title={verdict === "disliked" ? "You didn’t like this" : "Didn’t like it"}
-        onClick={() => choose("disliked")}
+        title={rating === "disliked" ? "You didn’t like this" : "Didn’t like it"}
+        onClick={() => rate("disliked")}
       >
         <ThumbsDown
           size={18}
           strokeWidth={2}
-          fill={verdict === "disliked" ? "currentColor" : "none"}
+          fill={rating === "disliked" ? "currentColor" : "none"}
         />
       </button>
       {why && (
@@ -1237,7 +1250,7 @@ export function Liked({
               key={reason}
               type="button"
               className="why-chip"
-              onClick={() => choose("disliked", reason)}
+              onClick={() => rate("disliked", reason)}
             >
               {label}
             </button>

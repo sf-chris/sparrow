@@ -40,8 +40,8 @@ const TONIGHT_FOR = 14 * 86400; // left this long, it leaves Tonight (Library â€
 const TONIGHT_SHOWS = 2;
 
 /** The home page under the search box: the person's own things first
- *  (carry on, what they saved, what they asked for), then picks, then what
- *  the household has. */
+ *  (carry on, their collection of titles to watch, what they asked for),
+ *  then picks. The household's Library is its own page. */
 export default function Home({
   user,
   library,
@@ -61,11 +61,14 @@ export default function Home({
   const asks = useResource(() =>
     api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
   );
-  // What's here that suits them, best first (in code, no model call).
+  // For someone who can only watch, For you is what's here that suits
+  // them, best first (in code, no model call).
   const here = useResource(() =>
-    api<{ titles: Suggestion[] }>("/recommendations/here").catch(() => ({
-      titles: [] as Suggestion[],
-    })),
+    watchOnly
+      ? api<{ titles: Suggestion[] }>("/recommendations/here").catch(() => ({
+          titles: [] as Suggestion[],
+        }))
+      : Promise.resolve({ titles: [] as Suggestion[] }),
   );
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   useWebSocket(() => {
@@ -88,7 +91,7 @@ export default function Home({
     )
     .sort((a, b) => b.updated_at - a.updated_at);
   const myAsks = (asks.data?.asks || []).filter((a) => a.mine && a.state !== "done");
-  // What's under Requested isn't repeated in Up next.
+  // What's under Requested isn't repeated in Collection.
   const requestedKeys = new Set([
     ...myAsks.map((a) => a.key),
     ...mine.map((job) => `${job.media_type}:${job.tmdb_id}`),
@@ -224,7 +227,7 @@ export default function Home({
     meta: string,
     content?: Entry["content"],
   ) => (
-    <li key={key} className="pick">
+    <li key={key} className={`pick ${content ? "level" : ""}`}>
       <Link className="cover-card" data-nav to={to} state={from}>
         <span className="cover-wrap">
           <Cover title={title} src={poster || undefined} />
@@ -241,12 +244,6 @@ export default function Home({
   const picks = (here.data?.titles || [])
     .filter((p) => !hidden.has(p.key))
     .slice(0, 12);
-  const picked = new Set(picks.map((p) => p.key));
-  const rest = library
-    .slice()
-    .reverse()
-    .filter((item) => !picked.has(`${item.media_type}:${item.tmdb_id}`))
-    .slice(0, Math.max(0, 18 - picks.length));
   const side = continuing.length > 0 || requested || forYouToAnswer;
 
   return (
@@ -269,8 +266,8 @@ export default function Home({
         </div>
       )}
       <div className="guide-main home-main">
-        <section aria-labelledby="up-next">
-          <Bar id="up-next" title="Up next">
+        <section aria-labelledby="collection">
+          <Bar id="collection" title="Collection">
             {upNext.length > 0 && <Link to="/your-list">See all</Link>}
           </Bar>
           {upNext.length > 0 ? (
@@ -295,12 +292,9 @@ export default function Home({
             )
           )}
         </section>
-        {library.length > 0 && (
-          <section aria-labelledby="in-the-collection">
-            <Bar id="in-the-collection" title="In the collection">
-              <span className="num">{library.length}</span>
-              <Link to="/library">See all</Link>
-            </Bar>
+        {watchOnly && picks.length > 0 && (
+          <section aria-labelledby="for-you-here">
+            <Bar id="for-you-here" title="For you" />
             <ul className="shelf-row home-row">
               {picks.map((pick) => (
                 <PickCard
@@ -312,17 +306,6 @@ export default function Home({
                   onSay={(verdict, reason) => say(pick, verdict, reason)}
                 />
               ))}
-              {rest.map((item) =>
-                card(
-                  item.id,
-                  item.tmdb_id
-                    ? `/title/${item.media_type}/${item.tmdb_id}`
-                    : `/items/${item.id}`,
-                  item.title,
-                  item.poster_url,
-                  [item.year, kind(item.media_type)].filter(Boolean).join(" Â· "),
-                ),
-              )}
             </ul>
           </section>
         )}

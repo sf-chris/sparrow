@@ -69,6 +69,7 @@ REFRESH_SPACING = 600  # seconds between asked-for refreshes
 MARK_SIGNAL = {"dismiss": "dismissed", "seen": "seen", "liked": "liked", "disliked": "disliked", "want": "wanted",
                "watching": "watching", "dropped": "dropped"}
 REMOVED = "removed"
+RATINGS = ("liked", "disliked")
 HERE_VERSION = 2  # For you from what's here: a new number remakes everyone's
 CATALOGUE_FIRST = 240  # titles profiled before a set is chosen (what they watched first, then candidates)
 THEME_NEW = 120  # catalogue titles a theme page may add to what the run found
@@ -696,13 +697,16 @@ class Feedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
     media_type: Literal["movie", "tv"]
     tmdb_id: int
-    # Their list, one mark a title. dismiss: not for me (unwatched); seen:
-    # watched (elsewhere, or a list brought over); liked / disliked: watched,
-    # and what they thought; want: to watch (nothing downloads until someone
-    # asks); watching: still going, elsewhere; dropped: gave up on it. clear:
-    # take their mark away (what Sparrow saw them watch stays); remove: off
-    # their list, and everything before now forgotten for their taste.
-    verdict: Literal["dismiss", "seen", "liked", "disliked", "want", "watching", "dropped", "clear", "remove"]
+    # Their list: a status and, apart from it, a rating. Status: dismiss:
+    # not for me (unwatched); seen: watched (elsewhere, or a list brought
+    # over); want: to watch (nothing downloads until someone asks); watching:
+    # still going, elsewhere; dropped: gave up on it. Rating: liked /
+    # disliked, what they thought (Loved and To watch is a rewatch). clear:
+    # take the status away (what Sparrow saw them watch stays); unrate: take
+    # the rating away; remove: off their list, and everything before now
+    # forgotten for their taste.
+    verdict: Literal["dismiss", "seen", "liked", "disliked", "want", "watching", "dropped", "clear", "unrate",
+                     "remove"]
     # Why, for a thumbs-down or Not for me: each moves one dial (taste.REASONS).
     reason: Literal["", "slow", "dark", "violent", "scary", "silly"] = ""
 
@@ -760,6 +764,60 @@ def trim_reason(reason: str, most: int = 110) -> str:
     return head[:most - 1].rsplit(" ", 1)[0].rstrip(" ,;:—-") + "…"
 
 
+def split_mark(row) -> tuple[str, str, float]:
+    """A feedback row as (status mark, rating, when rated). A rating alone
+    is kept as the row's verdict, as before status and rating came apart."""
+    verdict, rating = row["verdict"], (row["rating"] if "rating" in row.keys() else "") or ""
+    if verdict in RATINGS:
+        return "", verdict, row["at"]
+    rated_at = row["rated_at"] if "rated_at" in row.keys() else 0
+    return verdict, rating, (rated_at or row["at"]) if rating else 0.0
+
+
+def put_mark(db, user_id: str, media_type: str, tmdb_id: int, verdict: str, reason: str = "",
+             at: Optional[float] = None, keep: bool = False) -> None:
+    """Set one thing about a title on their list, leaving the other as it
+    is: a status (want, seen, watching, dropped, dismiss), a rating (liked,
+    disliked), or take either away (clear: the status; unrate: the rating;
+    remove: everything, and what came before it is forgotten). Not for me
+    and a rating don't go together: each replaces the other. ``keep``
+    leaves a status already there alone (a list brought over)."""
+    at = at or _now()
+    row = db.execute("SELECT verdict, at, reason, rating, rated_at FROM recommendation_feedback "
+                     "WHERE user_id=? AND media_type=? AND tmdb_id=?", (user_id, media_type, tmdb_id)).fetchone()
+    status, rating, rated_at = split_mark(row) if row else ("", "", 0.0)
+    status_at = row["at"] if row and status else 0.0
+    why = row["reason"] if row else ""
+    if verdict == "clear":
+        if status == REMOVED:
+            return
+        status, status_at = "", 0.0
+    elif verdict == "unrate":
+        rating, rated_at = "", 0.0
+    elif verdict == "remove":
+        status, status_at, rating, rated_at, why = REMOVED, at, "", 0.0, ""
+    elif verdict in RATINGS:
+        rating, rated_at, why = verdict, at, reason if verdict == "disliked" else ""
+        if status in ("dismiss", REMOVED):
+            status, status_at = "", 0.0  # rated: watched after all
+    elif not (keep and status and status != REMOVED):
+        status, status_at = verdict, at
+        if verdict == "dismiss":
+            rating, rated_at, why = "", 0.0, reason
+    if status != "dismiss" and rating != "disliked":
+        why = ""
+    db.execute("DELETE FROM recommendation_feedback WHERE user_id=? AND media_type=? AND tmdb_id=?",
+               (user_id, media_type, tmdb_id))
+    if status:
+        db.execute("INSERT INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, reason, rating, "
+                   "rated_at) VALUES (?,?,?,?,?,?,?,?)",
+                   (user_id, media_type, tmdb_id, status, status_at, why, rating, rated_at))
+    elif rating:
+        db.execute("INSERT INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, reason, rating, "
+                   "rated_at) VALUES (?,?,?,?,?,?,?,?)",
+                   (user_id, media_type, tmdb_id, rating, rated_at, why, rating, rated_at))
+
+
 # A mark's signal back to the mark (their list sends marks as verdicts).
 MARK_VERDICT = {kind: verdict for verdict, kind in MARK_SIGNAL.items()}
 # What Sparrow saw them do, and what they said, as a status on their list.
@@ -768,19 +826,21 @@ MARK_STATUS = {"seen": "watched", "liked": "watched", "disliked": "watched", "wa
                "watching": "watching", "dropped": "dropped", "dismissed": "not_for_me"}
 
 
-def diary_status(watch: Optional[T.Signal], mark: Optional[T.Signal], intent: bool) -> tuple[str, Optional[str]]:
-    """A title's status on their list and their rating. A rating says they
-    watched it (still watching, if Sparrow sees them part way); otherwise
-    the newer of what they said and what Sparrow saw wins: To watch after
+def diary_status(watch: Optional[T.Signal], mark: Optional[T.Signal], intent: bool,
+                 rated: Optional[T.Signal] = None) -> tuple[str, Optional[str]]:
+    """A title's status on their list and, apart from it, their rating. The
+    newer of what they said and what Sparrow saw wins: To watch after
     finishing is a rewatch, watching after Not for me changed their mind. A
-    request or a series they follow, with nothing else, is To watch."""
-    rating = {"liked": "loved", "disliked": "disliked"}.get(mark.kind) if mark else None
+    rating with no status says they watched it (still watching, if Sparrow
+    sees them part way). A request or a series they follow, with nothing
+    else, is To watch."""
+    rating = {"liked": "loved", "disliked": "disliked"}.get(rated.kind) if rated else None
     if watch and mark:
-        if rating:
-            return ("watching" if watch.kind in ("watching", "sampled") else "watched"), rating
-        return (MARK_STATUS[mark.kind] if mark.at > watch.at else WATCH_STATUS[watch.kind]), None
+        return (MARK_STATUS[mark.kind] if mark.at > watch.at else WATCH_STATUS[watch.kind]), rating
     if mark:
         return MARK_STATUS.get(mark.kind, ""), rating
+    if rating:
+        return ("watching" if watch and watch.kind in ("watching", "sampled") else "watched"), rating
     if watch:
         return WATCH_STATUS.get(watch.kind, ""), None
     return ("want" if intent else ""), None
@@ -871,6 +931,10 @@ class Recommendations:
             columns = {r["name"] for r in db.execute("PRAGMA table_info(recommendation_feedback)")}
             if "reason" not in columns:
                 db.execute("ALTER TABLE recommendation_feedback ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+            # What they thought, apart from where they are with it (Loved and To watch for a rewatch).
+            if "rating" not in columns:
+                db.execute("ALTER TABLE recommendation_feedback ADD COLUMN rating TEXT NOT NULL DEFAULT ''")
+                db.execute("ALTER TABLE recommendation_feedback ADD COLUMN rated_at REAL NOT NULL DEFAULT 0")
 
     def _tmdb_key(self) -> str:
         from ..configuration import effective_tmdb_key
@@ -924,8 +988,8 @@ class Recommendations:
                                      (user["id"],)).fetchall()
             except sqlite3.OperationalError:
                 follows = []
-            feedback = db.execute("SELECT media_type, tmdb_id, verdict, at, reason FROM recommendation_feedback "
-                                  "WHERE user_id=?", (user["id"],)).fetchall()
+            feedback = db.execute("SELECT media_type, tmdb_id, verdict, at, reason, rating, rated_at "
+                                  "FROM recommendation_feedback WHERE user_id=?", (user["id"],)).fetchall()
         removed = {key_of(f["media_type"], f["tmdb_id"]): f["at"] for f in feedback if f["verdict"] == REMOVED}
 
         def forgotten(key: str, at: float) -> bool:
@@ -972,10 +1036,14 @@ class Recommendations:
                                     float(data.get("mandate", {}).get("granted_at") or now - 30 * DAY),
                                     source="follow"))
         for f in feedback:
-            kind = MARK_SIGNAL.get(f["verdict"])
+            status, rating, rated_at = split_mark(f)
+            kind = MARK_SIGNAL.get(status)
             if kind:
-                out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), kind, f["at"], reason=f["reason"] or "",
-                                    source="mark"))
+                out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), kind, f["at"],
+                                    reason=(f["reason"] or "") if status == "dismiss" else "", source="mark"))
+            if rating:
+                out.append(T.Signal(f["media_type"], int(f["tmdb_id"]), rating, rated_at,
+                                    reason=(f["reason"] or "") if rating == "disliked" else "", source="rating"))
         return out
 
     @staticmethod
@@ -2541,17 +2609,10 @@ class Recommendations:
     def feedback(self, user_id: str, body: Feedback) -> dict:
         key = key_of(body.media_type, body.tmdb_id)
         with self.accounts.connect() as db:
-            if body.verdict == "clear":
-                db.execute("DELETE FROM recommendation_feedback WHERE user_id=? AND media_type=? AND tmdb_id=? "
-                           "AND verdict!=?", (user_id, body.media_type, body.tmdb_id, REMOVED))
-            else:
-                reason = body.reason if body.verdict in ("disliked", "dismiss") else ""
-                verdict = REMOVED if body.verdict == "remove" else body.verdict
-                db.execute("INSERT OR REPLACE INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, "
-                           "reason) VALUES (?,?,?,?,?,?)",
-                           (user_id, body.media_type, body.tmdb_id, verdict, _now(), reason))
+            put_mark(db, user_id, body.media_type, body.tmdb_id, body.verdict,
+                     body.reason if body.verdict in ("disliked", "dismiss") else "")
         data = self.row(user_id)
-        if body.verdict in ("clear", "want", "remove", "watching"):
+        if body.verdict in ("clear", "unrate", "want", "remove", "watching"):
             return data  # saved from a pick, or their list tidied: the page stays as it is
         changed, gone = False, {key}
         if any(p["key"] == key for p in data["picks"]):
@@ -2575,12 +2636,14 @@ class Recommendations:
         return data
 
     def verdict(self, user_id: str, media_type: str, tmdb_id: int) -> dict:
+        """Their status mark (want, seen, ...) and, apart from it, their rating."""
         with self.accounts.connect() as db:
-            row = db.execute("SELECT verdict, reason FROM recommendation_feedback WHERE user_id=? AND media_type=? "
-                             "AND tmdb_id=?", (user_id, media_type, tmdb_id)).fetchone()
-        if not row or row["verdict"] == REMOVED:
-            return {"verdict": "", "reason": ""}
-        return {"verdict": row["verdict"], "reason": row["reason"]}
+            row = db.execute("SELECT verdict, at, reason, rating, rated_at FROM recommendation_feedback "
+                             "WHERE user_id=? AND media_type=? AND tmdb_id=?", (user_id, media_type, tmdb_id)).fetchone()
+        status, rating, _ = split_mark(row) if row else ("", "", 0.0)
+        if status == REMOVED:
+            status = ""
+        return {"verdict": status, "rating": rating, "reason": row["reason"] if row and (status or rating) else ""}
 
     # Their own words and shelves -----------------------------------------------
 
@@ -2663,7 +2726,8 @@ class Recommendations:
         entries: dict[str, dict] = {}
         for s in self.signals(user, now):
             e = entries.setdefault(s.key, {"media_type": s.media_type, "tmdb_id": s.tmdb_id, "name": s.title,
-                                           "at": 0.0, "watch": None, "mark": None, "request": None, "follow": None})
+                                           "at": 0.0, "watch": None, "mark": None, "rating": None, "request": None,
+                                           "follow": None})
             slot = s.source or "mark"
             if e[slot] is None or s.at > e[slot].at:
                 e[slot] = s
@@ -2673,7 +2737,7 @@ class Recommendations:
         kept = None
         titles, counts, contents = [], Counter(), Counter()
         for key, e in entries.items():
-            status, rating = diary_status(e["watch"], e["mark"], bool(e["request"] or e["follow"]))
+            status, rating = diary_status(e["watch"], e["mark"], bool(e["request"] or e["follow"]), e["rating"])
             if not status:
                 continue
             t = self.catalog.cached_title(key)
@@ -2691,7 +2755,7 @@ class Recommendations:
                 name, year, art = record.get("title") or e["name"], record.get("year"), record.get("poster_path")
             content = "stored" if key in library else "coming" if key in coming else "asked" if key in asked \
                 else "not_stored"
-            watch, mark = e["watch"], e["mark"]
+            watch, mark, rated = e["watch"], e["mark"], e["rating"]
             counts[status] += 1
             if rating == "loved":
                 counts["loved"] += 1
@@ -2700,8 +2764,8 @@ class Recommendations:
                 "key": key, "media_type": e["media_type"], "tmdb_id": e["tmdb_id"], "title": name or "",
                 "year": str(year or ""), "poster_url": poster(art) if art else None,
                 "status": status, "rating": rating,
-                # Their own mark (the title page's bookmark and thumbs read it).
-                "verdict": MARK_VERDICT.get(mark.kind) if mark else None,
+                # Their own mark: the status (the bookmark reads it), else their rating.
+                "verdict": MARK_VERDICT.get(mark.kind) if mark else MARK_VERDICT.get(rated.kind) if rated else None,
                 "seen_here": bool(watch), "episodes": watch.count if watch and e["media_type"] == "tv" else 0,
                 "requested": bool(e["request"]), "following": bool(e["follow"]),
                 "content": content, "item_id": library.get(key, ""), "at": e["at"],
@@ -2816,15 +2880,11 @@ class Recommendations:
         with self.accounts.connect() as db:
             for key, row in found.items():
                 kind, number = split_key(key)
-                # A rating says what they thought: it replaces an older mark.
-                # Seen or To watch never replaces one already there, except a
-                # title they took off their list: bringing it back is a mark.
-                verb = "INSERT OR REPLACE" if row.verdict in ("liked", "disliked") else "INSERT OR IGNORE"
-                if verb == "INSERT OR IGNORE":
-                    db.execute("DELETE FROM recommendation_feedback WHERE user_id=? AND media_type=? AND tmdb_id=? "
-                               "AND verdict=?", (user_id, kind, number, REMOVED))
-                db.execute(f"{verb} INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, at, reason) "
-                           "VALUES (?,?,?,?,?,'')", (user_id, kind, number, row.verdict, row.at or when))
+                # A rating says what they thought: it replaces an older one.
+                # Seen or To watch never replaces a status already there,
+                # except a title they took off their list: bringing it back
+                # is a mark.
+                put_mark(db, user_id, kind, number, row.verdict, at=row.at or when, keep=True)
         done = {**self.row(user_id).get("import", state), "state": "done", "done": len(rows), "matched": len(found)}
         data = self.update(user_id, **{"import": done})
         soon = getattr(self, "soon", None)

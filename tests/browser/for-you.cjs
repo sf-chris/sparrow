@@ -145,7 +145,7 @@ const headers = { "X-Sparrow-Request": "1" };
       `${base}/api/v1/recommendations/verdict/${kind}/${id}`, { headers });
     return answer.json();
   };
-  assert.deepEqual(await verdictOf(href), { verdict: "liked", reason: "" });
+  assert.deepEqual(await verdictOf(href), { verdict: "", rating: "liked", reason: "" });
 
   // Not for me asks why, in a tap; the answer is kept with it.
   const next = page.locator(".for-you-row .pick").first();
@@ -157,7 +157,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.screenshot({ path: `${out}/why-not.png` });
   await next.getByRole("button", { name: "Too dark" }).click();
   await gone(nextHref);
-  assert.deepEqual(await verdictOf(nextHref), { verdict: "dismiss", reason: "dark" });
+  assert.deepEqual(await verdictOf(nextHref), { verdict: "dismiss", rating: "", reason: "dark" });
 
   // Your taste, set by hand: genres to see more of or keep out, moods in
   // plain words, their own words; one Save keeps it.
@@ -266,7 +266,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.locator(".hero-why").getByRole("button", { name: "Too slow" }).click();
   await page.waitForTimeout(300);
   const said = await context.request.get(`${base}/api/v1/recommendations/verdict/tv/101`, { headers });
-  assert.deepEqual(await said.json(), { verdict: "disliked", reason: "slow" });
+  assert.deepEqual(await said.json(), { verdict: "", rating: "disliked", reason: "slow" });
   await page.reload();
   await page.locator(".hero-icons button.liked").nth(2).waitFor();
   assert.equal(
@@ -276,7 +276,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.locator(".hero-icons button.liked").nth(2).click(); // pressed again: forgotten
   await page.waitForTimeout(300);
   const cleared = await context.request.get(`${base}/api/v1/recommendations/verdict/tv/101`, { headers });
-  assert.deepEqual(await cleared.json(), { verdict: "", reason: "" });
+  assert.deepEqual(await cleared.json(), { verdict: "", rating: "", reason: "" });
 
   // Save to your list from a title page (one not in the library): nothing
   // downloads; it's on Your list.
@@ -297,6 +297,29 @@ const headers = { "X-Sparrow-Request": "1" };
     await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).locator(".content-state").innerText(),
     /not stored/i,
   );
+  // Where they are with it and what they thought are apart: Loved and To
+  // watch together (a rewatch).
+  const orchard = page.locator(".list-covers .pick", { hasText: "The Glass Orchard" });
+  await orchard.getByRole("button", { name: "Loved: The Glass Orchard" }).click();
+  await orchard.getByRole("button", { name: "Loved: The Glass Orchard", pressed: true }).waitFor();
+  assert.equal(await status("The Glass Orchard"), "want");
+  const orchardMarks = async () =>
+    (await context.request.get(`${base}/api/v1/recommendations/verdict/movie/202`, { headers })).json();
+  for (let i = 0; i < 20 && (await orchardMarks()).rating !== "liked"; i++) await page.waitForTimeout(150);
+  assert.deepEqual(await orchardMarks(), { verdict: "want", rating: "liked", reason: "" });
+  await page.reload();
+  await orchard.getByRole("button", { name: "Loved: The Glass Orchard", pressed: true }).waitFor();
+  assert.equal(await status("The Glass Orchard"), "want");
+  // Each card's menu sits level across its row, however long the titles.
+  const uneven = await page.$$eval(".list-covers .pick", (cards) => {
+    const rows = new Map();
+    for (const card of cards) {
+      const top = Math.round(card.getBoundingClientRect().top);
+      rows.set(top, [...(rows.get(top) || []), card.querySelector("select").getBoundingClientRect().top]);
+    }
+    return [...rows.values()].filter((tops) => Math.max(...tops) - Math.min(...tops) > 1).length;
+  });
+  assert.equal(uneven, 0, "the menus are level across each row");
   // Bring a list over: pasted titles, marked Loved; matched in the background.
   await page.getByRole("button", { name: "Bring your list" }).click();
   await page.locator("#bring-text").fill("Salt and Iron\nNot A Real Title At All");
@@ -304,7 +327,9 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.getByText(/Added 1 of 2/).waitFor({ timeout: 15000 });
   await page.getByText("Couldn’t find: Not A Real Title At All").waitFor();
   await page.locator(".list-covers .pick", { hasText: "Salt and Iron" }).waitFor();
-  assert.equal(await status("Salt and Iron"), "loved");
+  assert.equal(await status("Salt and Iron"), "watched");
+  await page.locator(".list-covers .pick", { hasText: "Salt and Iron" })
+    .getByRole("button", { name: "Loved: Salt and Iron", pressed: true }).waitFor();
   const jobs = await context.request.get(`${base}/api/jobs`, { headers });
   const requested = (await jobs.json()).filter?.((job) => /Salt and Iron/.test(job.title || "")) || [];
   assert.equal(requested.length, 0, "a list brought over downloads nothing");
