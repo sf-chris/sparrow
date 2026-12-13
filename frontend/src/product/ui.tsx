@@ -134,7 +134,7 @@ const backNames: [RegExp, string][] = [
   [/^\/library/, "Library"],
   [/^\/your-list/, "Your list"],
   [/^\/settings/, "Settings"],
-  [/^\/(\?|$)/, "Home"],
+  [/^\/(\?|$)/, "Tonight"],
 ];
 
 /** Back to the screen that opened this one (history back, so its scroll and

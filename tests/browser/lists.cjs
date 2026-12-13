@@ -134,7 +134,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await kid.page.goto(base + "/your-list");
   const card = (title) => kid.page.locator(".list-covers .pick", { hasText: title });
   await card("Dust and Lanterns").waitFor();
-  assert.equal(await card("Dust and Lanterns").locator("select").inputValue(), "want");
+  assert.equal(await card("Dust and Lanterns").locator(".list-status").getAttribute("data-value"), "want");
   assert.match(await card("Dust and Lanterns").innerText(), /Asked for/);
   const loved = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
   const named = Object.fromEntries(loved.titles.map((t) => [t.tmdb_id, t]));
@@ -142,15 +142,23 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(named[103].status, "watched");
   await kid.page.screenshot({ path: `${out}/your-list-child.png`, fullPage: true });
   await audit(kid.page, "your-list-child");
-  const third = card(named[103].title).locator("select");
-  await third.selectOption("dropped");
+  // The shared dropdown: open the card's status, pick from the listbox.
+  const pick = async (title, option) => {
+    await card(title).locator(".list-status").click();
+    await kid.page
+      .getByRole("listbox")
+      .getByRole("option")
+      .filter({ has: kid.page.locator(".dd-text > span", { hasText: option }) })
+      .click();
+  };
+  await pick(named[103].title, /^Dropped$/);
   for (let i = 0; i < 20; i++) {
     const now = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
     if (now.titles.find((t) => t.tmdb_id === 103)?.status === "dropped") break;
     await kid.page.waitForTimeout(150);
   }
   assert.equal((await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles.find((t) => t.tmdb_id === 103).status, "dropped");
-  await card(named[104].title).locator("select").selectOption("remove");
+  await pick(named[104].title, /^Take off your list$/);
   await card(named[104].title).waitFor({ state: "detached" });
   const after = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
   assert.ok(!after.titles.some((t) => t.tmdb_id === 104), "taken off");
@@ -163,21 +171,38 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.ok(!theirs.titles.some((t) => [102, 103].includes(t.tmdb_id) && t.verdict === null && !t.seen_here), "Robin's marks aren't the parent's");
   assert.ok(!theirs.titles.some((t) => t.tmdb_id === 242 && t.content === "asked"));
 
-  // The parent's Library: the household's collection, stored by default, or coming, or not stored.
-  await parent.page.goto(base + "/library?view=covers");
-  await parent.page.locator(".guide-main .cover-card").first().waitFor();
-  const options = await parent.page.locator("select[aria-label='Availability'] option").allInnerTexts();
-  assert.deepEqual(options.filter((o) => ["Stored", "Coming", "Not stored"].includes(o)), ["Stored", "Coming", "Not stored"]);
-  const guideHrefs = await parent.page.locator(".guide-main a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
-  assert.ok(guideHrefs.every((h) => stored.has(h)), "the collection is what's stored");
+  // The parent's Library: what's here in colour, then coming and not here.
+  await parent.page.goto(base + "/library?view=covers&show=here");
+  await parent.page.locator(".lib-covers .cover-card").first().waitFor();
+  for (const name of ["All", "Here", "Not here", "Coming"])
+    await parent.page.getByRole("group", { name: "Show" }).getByRole("button", { name: new RegExp(`^${name} `) }).waitFor();
+  const guideHrefs = await parent.page.locator(".lib-covers a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  assert.ok(guideHrefs.length && guideHrefs.every((h) => stored.has(h)), "Here is what's stored");
   await parent.page.screenshot({ path: `${out}/guide-collection.png` });
-  const kidOptions = await (async () => {
-    await kid.page.setViewportSize({ width: 1440, height: 710 });
-    await kid.page.goto(base + "/library");
-    await kid.page.locator("select[aria-label='Availability']").waitFor();
-    return kid.page.locator("select[aria-label='Availability'] option").allInnerTexts();
-  })();
-  assert.ok(!kidOptions.includes("Not stored"), "someone who can only watch: no Not stored");
+  // Not here in the parent's Library: their own list or the household's kept
+  // titles, never Robin's list.
+  const hrefsOf = (titles) => titles.map((t) => `/title/${t.media_type}/${t.tmdb_id}`);
+  const parentOwn = new Set([
+    ...hrefsOf((await (await parent.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles),
+    ...hrefsOf((await (await parent.ctx.request.get(base + "/api/v1/shelf")).json()).not_stored),
+  ]);
+  await parent.page.goto(base + "/library?view=covers&show=not_here");
+  await parent.page.getByRole("group", { name: "Show" }).waitFor();
+  await parent.page.waitForTimeout(300);
+  const parentNotHere = await parent.page.locator(".lib-card.not_here a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  assert.ok(parentNotHere.every((h) => parentOwn.has(h)), "the parent's Library: their own list, not Robin's");
+  // Someone who can only watch: their own list, never the household's kept titles.
+  const mineHrefs = new Set(
+    (await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles.map(
+      (t) => `/title/${t.media_type}/${t.tmdb_id}`,
+    ),
+  );
+  await kid.page.setViewportSize({ width: 1440, height: 710 });
+  await kid.page.goto(base + "/library?view=covers&show=not_here");
+  await kid.page.getByRole("group", { name: "Show" }).waitFor();
+  await kid.page.waitForTimeout(300);
+  const kidNotHere = await kid.page.locator(".lib-card.not_here a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  assert.ok(kidNotHere.every((h) => mineHrefs.has(h)), "someone who can only watch: no kept titles");
 
   fs.writeFileSync(`${out}/lists-results.json`, JSON.stringify({ errors, audits }, null, 2));
   await browser.close();
