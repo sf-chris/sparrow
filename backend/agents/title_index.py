@@ -609,6 +609,84 @@ class TitleSearch:
             "more": (clean == 0 or len(found) < 3) and not clean_section,
         }
 
+    def within(self, query: str, keys: list[tuple[str, int]]) -> dict:
+        """Which of these titles (someone's Library) the words find, best first,
+        with Find's own matching: by name, typos and spacing allowed
+        ("starwars", "blde runner"), then by what they are (a person, studio,
+        film series, genre, year…, read as Find reads them, the words respaced
+        too, so "starwars" is the Star Wars films). ``why`` names the section
+        for a title found that way only."""
+        index, concepts = self.index, self.concepts
+        tokens = words(query)
+        if not tokens or not keys:
+            return {"keys": [], "why": {}}
+        rows = self._rows_for(keys)
+        found_keys: list[str] = []
+        if rows:
+            small = TitleIndex(rows)
+            matched, _ = small.scored(query, limit=len(rows))
+            found_keys = [f"{k}:{i}" for k, i in (small.key(n) for n, _, _ in matched)]
+        why: dict[str, str] = {}
+        if index is not None and concepts is not None:
+            import numpy as np
+
+            from .title_concepts import SECTIONS, WEIGHTS
+
+            typing = not query[-1:].isspace()
+            numbers = {}
+            for kind, tmdb_id in keys:
+                n = index.number(kind, tmdb_id)
+                if n is not None:
+                    numbers[n] = f"{kind}:{tmdb_id}"
+            # The sections Find would show for these words, and for them
+            # respaced as titles are ("starwars" → "star wars").
+            groups, seen = [], set()
+            for variant in [tokens] + [v for v, _ in index._respacings(tokens, typing)]:
+                for group in concepts.sections(variant, typing, None, limit=1):
+                    if group[0]["key"] not in seen:
+                        seen.add(group[0]["key"])
+                        groups.append(group)
+            if groups and numbers:
+                found, dropped = index.scored(query)
+                title_score = (found[0][2] - (WEIGHTS["titles_dropped"] if dropped else 0)) if found else -99.0
+                exact = bool(found) and found[0][1] == 0 and index.names[found[0][0]] == " ".join(tokens)
+                best = max([title_score] + [g[0]["score"] for g in groups])
+                groups = sorted((g for g in groups if g[0]["score"] >= best - WEIGHTS["gap"]),
+                                key=lambda g: -g[0]["score"])[:SECTIONS]
+                mine = np.fromiter(numbers, dtype=np.int64)
+                order = np.argsort(-np.array([index.fame[n] for n in mine])) if len(mine) else []
+                mine = mine[order]
+                have = set(found_keys)
+                for group in groups:
+                    for section in group:
+                        # A title named exactly outranks a studio only sharing the word.
+                        if exact and section["score"] < title_score and section["key"].startswith("s.") \
+                                and "+" not in section["key"]:
+                            continue
+                        cons = concepts.parse_key(section["key"])
+                        if cons is None:
+                            continue
+                        members, _ = concepts.members_of(cons)
+                        for n in mine[np.isin(mine, members)]:
+                            key = numbers[int(n)]
+                            if key not in have:
+                                have.add(key)
+                                found_keys.append(key)
+                                why[key] = section["name"]
+        return {"keys": found_keys, "why": why}
+
+    def _rows_for(self, keys: list[tuple[str, int]]) -> list[Row]:
+        rows = []
+        with self._connect() as db:
+            for start in range(0, len(keys), 400):  # within SQLite's variable limit
+                part = keys[start:start + 400]
+                rows += [tuple(r) for r in db.execute(
+                    "SELECT media_type, tmdb_id, title, original_title, year, popularity, votes, rating "
+                    "FROM titles WHERE " + " OR ".join(["(media_type=? AND tmdb_id=?)"] * len(part)),
+                    [v for key in part for v in key],
+                )]
+        return rows
+
     async def suggest(self, query: str, wide: bool = False, user: Optional[dict] = None) -> dict:
         """What Find shows. ``more`` asks the page to follow up with ``wide``,
         which adds the live catalogue's matches below the index's."""

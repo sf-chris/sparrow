@@ -338,5 +338,37 @@ class FactsTests(unittest.TestCase):
             self.assertEqual(facts.count(), 0)
 
 
+
+class LibrarySearchTests(unittest.TestCase):
+    """The Library's search: Find's matching, kept to someone's own titles."""
+
+    MINE = [("movie", 1891), ("movie", 1892), ("movie", 13)]  # Empire, Jedi, Forrest Gump
+
+    def found(self, query):
+        answer = SEARCH.within(query, self.MINE)
+        return answer["keys"], answer["why"]
+
+    def test_a_film_series_by_name_however_it_is_spaced(self):
+        for query in ("starwars", "star wars", "star war", "Star Wars "):
+            keys, why = self.found(query)
+            self.assertEqual(set(keys), {"movie:1891", "movie:1892"}, query)
+            self.assertEqual(why["movie:1891"], "Star Wars", query)
+
+    def test_a_title_with_typos_and_no_reason_given(self):
+        keys, why = self.found("emprie strikes")
+        self.assertEqual(keys, ["movie:1891"])
+        self.assertEqual(why, {})
+
+    def test_people_find_their_titles_here(self):
+        keys, why = self.found("hanks")
+        self.assertEqual(keys, ["movie:13"])
+        self.assertEqual(why["movie:13"], "Tom Hanks")
+
+    def test_only_their_own_titles(self):
+        self.assertEqual(self.found("toy story")[0], [])
+        self.assertEqual(self.found("zzqx vrrb")[0], [])
+        self.assertEqual(SEARCH.within("star wars", []), {"keys": [], "why": {}})
+
+
 if __name__ == "__main__":
     unittest.main()
