@@ -271,7 +271,7 @@ Everything new lives in `backend/agents/`:
 - `content.py` — the household's shelf and what is stored for it. `GET
   /api/v1/shelf` lists what's coming (active requests in storage they can
   reach) and, for people who can request, kept titles no longer stored; the
-  Library's Availability filter shows them. `POST /items/{id}/remove-files` (administrators; `season` for one
+  Library shows them under Not here. `POST /items/{id}/remove-files` (administrators; `season` for one
   season) removes each file on its computer (`remove_media`: the exact
   checked version, its subtitle files, emptied folders, its playback
   copies), ends streams of it and keeps watch progress. A title with nothing

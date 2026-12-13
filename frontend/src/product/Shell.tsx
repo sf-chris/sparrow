@@ -94,6 +94,8 @@ export default function Shell({
   const settings = pathname.startsWith("/settings") && user.welcomed;
   const watching = pathname.startsWith("/watch/");
   const guide = pathname === "/" && user.welcomed;
+  // Tonight and the Library share the band under the top bar.
+  const library = pathname === "/library";
   // Search lives on the page now (Tonight's under the date, the Library's in
   // its own toolbar), not in the top bar.
   const searchSlot: HTMLElement | null = null;
@@ -179,7 +181,7 @@ export default function Shell({
   );
   return (
     <div
-      className={`app ${watching ? "on-air" : ""} ${guide ? "on-guide" : ""}`}
+      className={`app ${watching ? "on-air" : ""} ${guide || (library && user.welcomed) ? "on-guide" : ""}`}
     >
       <a className="skip" href="#main-content">
         Skip to content
