@@ -6,9 +6,9 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { Tv, CircleUser, LogOut, Library } from "lucide-react";
+import { Tv, CircleUser, LogOut, Library, ListChecks } from "lucide-react";
 import { post, type User } from "./api";
-import { ErrorNote, useSpatialNavigation } from "./ui";
+import { ErrorNote, forgetRemembered, sectionOf, useSpatialNavigation, type Section } from "./ui";
 import { Logotype } from "./Brand";
 import AddPhone from "./PhoneSignIn";
 import { openSecurely, secureElsewhere } from "./secure";
@@ -16,9 +16,11 @@ import TvMini from "./TvMini";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
-/** Tonight is the person's own, with search on it; Library is everything here. */
-const tabs = [
+/** Tonight is the person's own, with search on it; Your list is what they've
+ *  marked; Library is everything here plus their list. */
+const tabs: { to: Section; label: string; icon: typeof Tv }[] = [
   { to: "/", label: "Tonight", icon: Tv },
+  { to: "/your-list", label: "Your list", icon: ListChecks },
   { to: "/library", label: "Library", icon: Library },
 ];
 /** `requests`: only for people who can request (viewers don't follow titles). */
@@ -31,8 +33,6 @@ const settingsGroups: {
     label: "You",
     admin: false,
     items: [
-      { to: "/your-list", label: "Your list" },
-      { to: "/library", label: "Library" },
       { to: "/settings", label: "Preferences" },
       { to: "/settings/following", label: "Following", requests: true },
       { to: "/settings/security", label: "Account" },
@@ -60,6 +60,7 @@ const settingsGroups: {
 ];
 const titles: Record<string, string> = {
   "/": "Tonight",
+  "/your-list": "Your list",
   "/library": "Library",
   ...Object.fromEntries(
     settingsGroups.flatMap((group) => group.items.map((i) => [i.to, i.label])),
@@ -82,6 +83,7 @@ export default function Shell({
     setLogoutError("");
     try {
       await post("/auth/logout");
+      forgetRemembered();
       onLogout();
     } catch (error) {
       setLogoutError((error as Error).message);
@@ -94,8 +96,19 @@ export default function Shell({
   const settings = pathname.startsWith("/settings") && user.welcomed;
   const watching = pathname.startsWith("/watch/");
   const guide = pathname === "/" && user.welcomed;
-  // Tonight and the Library share the band under the top bar.
-  const library = pathname === "/library";
+  // Tonight, Your list and the Library share the band under the top bar.
+  const library = pathname === "/library" || pathname === "/your-list";
+  // A page inside a place (a title, a request) keeps that place underlined:
+  // the last of the three it came from.
+  const [section, setSection] = useState<Section | null>(() => sectionOf(pathname) || "/");
+  useEffect(() => {
+    const here = sectionOf(pathname);
+    if (here) setSection(here);
+    else if (pathname.startsWith("/settings") || pathname === "/setup") setSection(null);
+  }, [pathname]);
+  const inside = !sectionOf(pathname) && !settings;
+  const navClass = (to: Section) => ({ isActive }: { isActive: boolean }) =>
+    isActive || (inside && section === to) ? "active" : "";
   // Search lives on the page now (Tonight's under the date, the Library's in
   // its own toolbar), not in the top bar.
   const searchSlot: HTMLElement | null = null;
@@ -194,7 +207,7 @@ export default function Shell({
           {user.welcomed && (
             <nav className="primary-nav" aria-label="Main">
               {tabs.map(({ to, label }) => (
-                <NavLink key={to} to={to} end={to === "/"}>
+                <NavLink key={to} to={to} end={to === "/"} className={navClass(to)}>
                   {label}
                 </NavLink>
               ))}
@@ -251,15 +264,16 @@ export default function Shell({
       <TvMini watching={watching} />
       {user.welcomed && (
         <nav className="tabbar" aria-label="Mobile navigation">
-          {[
-            ...tabs,
-            { to: "/settings", label: "You", icon: CircleUser },
-          ].map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} end={to === "/"}>
+          {tabs.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} end={to === "/"} className={navClass(to)}>
               <Icon size={22} strokeWidth={2} aria-hidden="true" />
               <span>{label}</span>
             </NavLink>
           ))}
+          <NavLink to="/settings">
+            <CircleUser size={22} strokeWidth={2} aria-hidden="true" />
+            <span>You</span>
+          </NavLink>
         </nav>
       )}
     </div>

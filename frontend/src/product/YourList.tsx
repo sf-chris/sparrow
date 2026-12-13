@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { ThumbsDown, ThumbsUp } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { api, post } from "./api";
-import { Cover, Page } from "./ui";
+import { Cover, useRememberedState } from "./ui";
 import { Dropdown } from "./Dropdown";
-import { restoreMarks, sendMarks, statusChoices, unrateMarks } from "./marks";
+import { restoreMarks, sendMarks, unrateMarks } from "./marks";
+import MarkControls from "./Marks";
+import { useWithin } from "./search";
 import { useUndo } from "./Undo";
 
 type Mark = "liked" | "seen" | "want";
@@ -52,20 +54,16 @@ const SHOWS: [Status | "loved" | "", string][] = [
   ["not_for_me", "Not for me"],
 ];
 const MARK_NAME: Record<Mark, string> = { liked: "Loved", want: "To watch", seen: "Watched" };
-const CONTENTS: ["stored" | "coming" | "not_stored" | "", string][] = [
-  ["", "Any"],
-  ["stored", "Stored"],
-  ["coming", "Coming"],
-  ["not_stored", "Not stored"],
-];
+/** Where it is, in words, for what the cover's colour doesn't say: here is in
+ *  colour and not here grey, so only coming and asked for are named. */
 const CONTENT_NAME: Record<Content, string> = {
-  stored: "Stored",
+  stored: "",
   coming: "Coming",
   asked: "Asked for",
-  not_stored: "Not stored",
+  not_stored: "",
 };
 /** Where they are with a title, as its menu offers it, and the mark each
- *  sends. What they thought is apart: the thumbs beside it. */
+ *  sends. What they thought is apart: the heart and broken heart beside it. */
 const CHOICES: [Status, string, string][] = [
   ["want", "To watch", "want"],
   ["watching", "Watching", "watching"],
@@ -84,7 +82,8 @@ const SHOW = 120;
  *  adds to it by itself; you can change any title's status or take it off.
  *  For you is made from exactly this list. Nothing downloads from here. */
 export default function YourList() {
-  const [list, setList] = useState<List>();
+  // The list as last seen shows at once while it's read again.
+  const [list, setList] = useRememberedState<List>("/recommendations/list");
   const [error, setError] = useState("");
   const [show, setShow] = useState<Status | "loved" | "">("");
   const [content, setContent] = useState<"stored" | "coming" | "not_stored" | "">("");
@@ -194,10 +193,14 @@ export default function YourList() {
       });
   }
 
+  const [query, setQuery] = useState("");
+  const searchKeys = useMemo(() => (list?.titles || []).map((t) => t.key), [list]);
+  const { matches, why } = useWithin(query, searchKeys);
   const titles = useMemo(
     () =>
       (list?.titles || []).filter(
         (t) =>
+          matches(t.title, t.key) &&
           (show === "loved"
             ? t.rating === "loved"
             : show
@@ -207,153 +210,163 @@ export default function YourList() {
             t.content === content ||
             (content === "not_stored" && t.content === "asked")),
       ),
-    [list, show, content],
+    [list, show, content, matches],
   );
   const total = (list?.titles || []).filter((t) => t.status !== "not_for_me").length;
   const empty = list && !list.titles.length && !running;
   const counts = list?.counts || {};
   const contents = list?.contents || {};
+  const away = (contents.not_stored || 0) + (contents.asked || 0);
   return (
-    <Page
-      title="Your list"
-      className="your-list for-you"
-      lede={
-        <>
-          {total ? `${total.toLocaleString()} titles` : "Titles"} you’ve watched, rated or saved.
-          For you is made from these.
-        </>
-      }
-      action={
-        <button
-          type="button"
-          className="btn"
-          aria-expanded={bringing || !!empty}
-          onClick={() => setBringing(!bringing)}
-        >
-          Bring your list
-        </button>
-      }
-    >
-      {(bringing || empty) && <Bring onStarted={setList} />}
-      {list?.import && <ImportNote state={list.import} />}
-      {error && <p className="muted for-you-note">{error}</p>}
-      {list && list.titles.length > 0 && (
-        <div className="segmented list-marks" role="radiogroup" aria-label="Show">
-          {SHOWS.map(([value, label]) => (
-            <label key={value || "all"}>
-              <input
-                type="radio"
-                name="show"
-                checked={show === value}
-                onChange={() => {
-                  setShow(value);
-                  setShown(SHOW);
-                }}
-              />
-              <span>
-                {label}
-                {value && counts[value] ? ` ${counts[value]}` : ""}
-              </span>
-            </label>
-          ))}
+    <main id="main-content" className="page guide library your-list for-you">
+      {/* The same band and search box as Tonight and the Library. */}
+      <header className="dayband home-band">
+        <div className="dayband-inner">
+          <h1 className="display">Your list</h1>
+          {list && list.titles.length > 0 && (
+            <form className="finder" role="search" onSubmit={(event) => event.preventDefault()}>
+              <label className="finder-field">
+                <Search size={24} strokeWidth={2.25} aria-hidden="true" />
+                <span className="finder-input">
+                  <input
+                    type="search"
+                    data-search
+                    aria-label="Search your list"
+                    placeholder={`Search ${list.titles.length.toLocaleString()} titles`}
+                    maxLength={200}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={query}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setShown(SHOW);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && query) setQuery("");
+                    }}
+                  />
+                </span>
+                {query && (
+                  <button type="button" className="finder-clear" aria-label="Clear the search" onClick={() => setQuery("")}>
+                    <X size={16} strokeWidth={2.75} />
+                  </button>
+                )}
+              </label>
+            </form>
+          )}
         </div>
-      )}
-      {list && list.titles.length > 0 && (
-        <div className="segmented list-marks" role="radiogroup" aria-label="Stored">
-          {CONTENTS.map(([value, label]) => (
-            <label key={value || "everything"}>
-              <input
-                type="radio"
-                name="content"
-                checked={content === value}
-                onChange={() => {
-                  setContent(value);
-                  setShown(SHOW);
-                }}
-              />
-              <span>
-                {label}
-                {value === "not_stored"
-                  ? (contents.not_stored || 0) + (contents.asked || 0)
-                    ? ` ${(contents.not_stored || 0) + (contents.asked || 0)}`
-                    : ""
-                  : value && contents[value]
-                    ? ` ${contents[value]}`
-                    : ""}
-              </span>
-            </label>
-          ))}
-        </div>
-      )}
-      {list && list.titles.length > 0 && !titles.length && (
-        <p className="muted for-you-note">Nothing here yet.</p>
-      )}
-      {titles.length > 0 && (
-        <ul className="covers list-covers">
-          {titles.slice(0, shown).map((t) => (
-            <li key={t.key} className="pick level">
-              <Link
-                className="cover-card"
-                data-nav
-                to={`/title/${t.media_type}/${t.tmdb_id}`}
-                state={{ from: location.pathname }}
-              >
-                <span className="cover-wrap">
-                  <Cover title={t.title} src={t.poster_url || undefined} />
-                </span>
-                <span className="cover-title">{t.title || "Untitled"}</span>
-                <span className="meta num">
-                  {[t.year, t.media_type === "tv" ? "Series" : "Film"].filter(Boolean).join(" · ")}
-                </span>
-                <span className={`content-state ${t.content}`}>
-                  {[
-                    CONTENT_NAME[t.content],
-                    t.episodes ? `${t.episodes} episode${t.episodes === 1 ? "" : "s"}` : "",
-                    !t.verdict && t.status === "want" ? (t.requested ? "Requested" : t.following ? "Following" : "") : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </Link>
-              <span className="list-controls">
+      </header>
+      <section className="lib" aria-label="Your list">
+        {list && list.titles.length > 0 && (
+          <div className="lib-tools">
+            <div className="lib-filters">
+              <div className="lib-chips" role="group" aria-label="Show">
+                {SHOWS.map(([value, label]) => (
+                  <button
+                    key={value || "all"}
+                    type="button"
+                    aria-pressed={show === value}
+                    disabled={!!value && !counts[value] && show !== value}
+                    onClick={() => {
+                      setShow(value);
+                      setShown(SHOW);
+                    }}
+                  >
+                    {label}
+                    <span className="num">{(value ? counts[value] || 0 : total).toLocaleString()}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="lib-dropdowns">
                 <Dropdown
-                  variant="pill"
-                  className="list-status"
-                  ariaLabel={`${t.title}: on your list as`}
-                  title={t.title}
-                  value={t.status as Status | "remove" | ""}
-                  options={statusChoices(true)}
-                  onChange={(value) => change(t, value)}
+                  label="Where"
+                  title="Where it is"
+                  value={content}
+                  onChange={(value) => {
+                    setContent(value);
+                    setShown(SHOW);
+                  }}
+                  options={[
+                    { value: "", label: "Here or not", short: "Any" },
+                    { separator: true },
+                    { value: "stored", label: "Here", count: contents.stored || 0 },
+                    { value: "coming", label: "Coming", count: contents.coming || 0 },
+                    { value: "not_stored", label: "Not here", count: away },
+                  ]}
                 />
-                {RATES.map(([rating, label]) => {
-                  const on = t.rating === rating;
-                  const Icon = rating === "loved" ? ThumbsUp : ThumbsDown;
-                  return (
-                    <button
-                      key={rating}
-                      type="button"
-                      className={`icon-button list-rate ${on ? "on" : ""}`}
-                      aria-pressed={on}
-                      aria-label={`${label}: ${t.title}`}
-                      title={label}
-                      onClick={() => rate(t, rating)}
-                    >
-                      <Icon size={15} strokeWidth={2.25} fill={on ? "currentColor" : "none"} />
-                    </button>
-                  );
-                })}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {titles.length > shown && (
-        <button type="button" className="btn quiet list-more" onClick={() => setShown(shown + SHOW)}>
-          Show more
-        </button>
-      )}
+                <button
+                  type="button"
+                  className="btn list-bring"
+                  aria-expanded={bringing || !!empty}
+                  onClick={() => setBringing(!bringing)}
+                >
+                  Bring your list
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        <p className="muted list-lede">
+          {total ? `${total.toLocaleString()} titles` : "Titles"} you’ve watched, rated or saved. For you is
+          made from these.
+        </p>
+        {(bringing || empty) && <Bring onStarted={setList} />}
+        {list?.import && <ImportNote state={list.import} />}
+        {error && <p className="muted for-you-note">{error}</p>}
+        {list && list.titles.length > 0 && !titles.length && (
+          <p className="muted for-you-note">{query ? "Nothing on your list matches." : "Nothing here yet."}</p>
+        )}
+        {titles.length > 0 && (
+          <ul className="covers list-covers">
+            {titles.slice(0, shown).map((t) => (
+              // Not here: the cover is grey (as in the Library), no words.
+              <li key={t.key} className={`pick level ${t.content === "stored" ? "" : "away"}`}>
+                <Link
+                  className="cover-card"
+                  data-nav
+                  to={`/title/${t.media_type}/${t.tmdb_id}`}
+                  state={{ from: location.pathname }}
+                >
+                  <span className="cover-wrap">
+                    <Cover title={t.title} src={t.poster_url || undefined} />
+                  </span>
+                  <span className="cover-title">{t.title || "Untitled"}</span>
+                  <span className="meta num">
+                    {[t.year, t.media_type === "tv" ? "Series" : "Film", why(t.key)].filter(Boolean).join(" · ")}
+                  </span>
+                  <span className={`content-state ${t.content}`}>
+                    {[
+                      CONTENT_NAME[t.content],
+                      t.episodes ? `${t.episodes} episode${t.episodes === 1 ? "" : "s"}` : "",
+                      !t.verdict && t.status === "want" ? (t.requested ? "Requested" : t.following ? "Following" : "") : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </Link>
+                <MarkControls
+                  className="list-controls"
+                  menuClassName="list-status"
+                  title={t.title}
+                  status={t.status}
+                  rating={t.rating}
+                  onList
+                  onStatus={(value) => change(t, value)}
+                  onLove={() => rate(t, "loved")}
+                  onDislike={() => rate(t, "disliked")}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {titles.length > shown && (
+          <button type="button" className="btn quiet list-more" onClick={() => setShown(shown + SHOW)}>
+            Show more
+          </button>
+        )}
+      </section>
       {undoBar}
-    </Page>
+    </main>
   );
 }
 

@@ -27,12 +27,13 @@ type Entry = {
 };
 type Diary = { titles: Entry[] };
 
-/** Where a title on their list stands, in their words. */
+/** Where a title on their list stands, in their words. Not here says
+ *  nothing: its cover is grey, as in the Library. */
 const STANDS: Record<Entry["content"], string> = {
   stored: "Ready",
   coming: "On its way",
   asked: "Waiting for OK",
-  not_stored: "Not here",
+  not_stored: "",
 };
 const ORDER: Entry["content"][] = ["stored", "coming", "asked", "not_stored"];
 const READY_FOR = 3 * 86400; // a finished request shows as Ready this long
@@ -40,7 +41,7 @@ const TONIGHT_FOR = 14 * 86400; // left this long, it leaves Tonight (Library â€
 const TONIGHT_SHOWS = 2;
 
 /** The home page under the search box: the person's own things first
- *  (carry on, their collection of titles to watch, what they asked for),
+ *  (carry on, the titles on their list to watch, what they asked for),
  *  then picks. The household's Library is its own page. */
 export default function Home({
   user,
@@ -54,12 +55,17 @@ export default function Home({
   const location = useLocation();
   const from = { from: location.pathname + location.search };
   const watchOnly = user.role === "viewer";
-  const diary = useResource(() =>
-    api<Diary>("/recommendations/list").catch(() => ({ titles: [] }) as Diary),
+  // Kept between visits (the key), so coming back shows them at once.
+  const diary = useResource(
+    () => api<Diary>("/recommendations/list").catch(() => ({ titles: [] }) as Diary),
+    [],
+    "/recommendations/list",
   );
-  const jobs = useResource(() => api<Job[]>("/jobs").catch(() => [] as Job[]));
-  const asks = useResource(() =>
-    api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
+  const jobs = useResource(() => api<Job[]>("/jobs").catch(() => [] as Job[]), [], "/jobs");
+  const asks = useResource(
+    () => api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
+    [],
+    "/asks",
   );
   // For someone who can only watch, For you is what's here that suits
   // them, best first (in code, no model call).
@@ -69,6 +75,8 @@ export default function Home({
           titles: [] as Suggestion[],
         }))
       : Promise.resolve({ titles: [] as Suggestion[] }),
+    [],
+    "/recommendations/here",
   );
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   useWebSocket(() => {
@@ -91,7 +99,7 @@ export default function Home({
     )
     .sort((a, b) => b.updated_at - a.updated_at);
   const myAsks = (asks.data?.asks || []).filter((a) => a.mine && a.state !== "done");
-  // What's under Requested isn't repeated in Collection.
+  // What's under Requested isn't repeated in Your list.
   const requestedKeys = new Set([
     ...myAsks.map((a) => a.key),
     ...mine.map((job) => `${job.media_type}:${job.tmdb_id}`),
@@ -227,14 +235,14 @@ export default function Home({
     meta: string,
     content?: Entry["content"],
   ) => (
-    <li key={key} className={`pick ${content ? "level" : ""}`}>
+    <li key={key} className={`pick ${content ? "level" : ""} ${content && content !== "stored" ? "away" : ""}`}>
       <Link className="cover-card" data-nav to={to} state={from}>
         <span className="cover-wrap">
           <Cover title={title} src={poster || undefined} />
         </span>
         <span className="cover-title">{title}</span>
         <span className="meta num">{meta}</span>
-        {content && (
+        {content && STANDS[content] && (
           <span className={`content-state ${content}`}>{STANDS[content]}</span>
         )}
       </Link>
@@ -266,8 +274,8 @@ export default function Home({
         </div>
       )}
       <div className="guide-main home-main">
-        <section aria-labelledby="collection">
-          <Bar id="collection" title="Collection">
+        <section aria-labelledby="your-list">
+          <Bar id="your-list" title="Your list">
             {upNext.length > 0 && <Link to="/your-list">See all</Link>}
           </Bar>
           {upNext.length > 0 ? (
