@@ -11,6 +11,7 @@ import ForYou, {
   type Verdict,
 } from "./ForYou";
 import { Bar, Cover, RequestProgress, inProgress, useResource } from "./ui";
+import MoreRows from "./MoreRows";
 
 /** A title on their list, as `/recommendations/list` gives it. */
 type Entry = {
@@ -318,6 +319,7 @@ export default function Home({
           </section>
         )}
         {!watchOnly && <ForYou owned={owned} row fresh title="New for you" />}
+        <MoreRows owned={owned} watchOnly={watchOnly} />
       </div>
     </div>
   );
