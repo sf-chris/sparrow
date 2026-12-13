@@ -291,7 +291,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.goto(base + "/your-list");
   await page.locator(".list-covers .pick").first().waitFor();
   const status = (title) =>
-    page.locator(".list-covers .pick", { hasText: title }).locator("select.list-status").inputValue();
+    page.locator(".list-covers .pick", { hasText: title }).locator(".list-status").getAttribute("data-value");
   assert.equal(await status("The Glass Orchard"), "want");
   assert.match(
     await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).locator(".content-state").innerText(),
@@ -315,7 +315,7 @@ const headers = { "X-Sparrow-Request": "1" };
     const rows = new Map();
     for (const card of cards) {
       const top = Math.round(card.getBoundingClientRect().top);
-      rows.set(top, [...(rows.get(top) || []), card.querySelector("select").getBoundingClientRect().top]);
+      rows.set(top, [...(rows.get(top) || []), card.querySelector(".list-status").getBoundingClientRect().top]);
     }
     return [...rows.values()].filter((tops) => Math.max(...tops) - Math.min(...tops) > 1).length;
   });
@@ -343,12 +343,13 @@ const headers = { "X-Sparrow-Request": "1" };
   }
   await page.setViewportSize({ width: 1440, height: 710 });
 
-  // Saving is personal: the household's collection lists what's stored or
-  // coming, not what one person saved.
+  // Saving is personal: their Library holds what's here plus their own list,
+  // and what they saved that isn't here is in grey (no words for it).
   await page.goto(base + "/library?view=covers");
-  await page.locator(".guide-main .cover-card").first().waitFor();
-  assert.equal(await page.locator(".guide-main .cover-card[href='/title/movie/202']").count(), 0);
-  assert.doesNotMatch(await page.locator(".guide-main").innerText(), /Salt and Iron/);
+  await page.locator(".lib-covers .cover-card").first().waitFor();
+  await page.locator(".lib-card.not_here .cover-card[href='/title/movie/202']").waitFor();
+  assert.equal(await page.locator(".lib-card.here .cover-card[href='/title/movie/202']").count(), 0);
+  assert.doesNotMatch(await page.locator(".lib-card.here").allInnerTexts().then((t) => t.join("\n")), /Glass Orchard/);
 
   // Save from anywhere: a For you cover and a search result, a bookmark
   // each; saved stays put. Titles in the collection have none.

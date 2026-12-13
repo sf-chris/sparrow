@@ -6,13 +6,16 @@ import {
   useOutletContext,
   useSearchParams,
 } from "react-router-dom";
-import { Play, Search, List, LayoutGrid } from "lucide-react";
+import { ArrowRight, Heart, LayoutGrid, List, Play, Search, X } from "lucide-react";
+import { Dropdown } from "./Dropdown";
+import { STATUSES, mark, statusChoices, verdictOf, type Entry, type Status } from "./marks";
 import { Circled, Still } from "./Brand";
 import { api, post, type Item, type Job, type User } from "./api";
 import { PickCard, Row, type Pick as Suggestion, type Reason, type Verdict } from "./ForYou";
 import {
   Bar,
   Cover,
+  Page,
   Empty,
   ErrorNote,
   Flag,
@@ -179,7 +182,7 @@ export function Tonight({
   const from = { from: location.pathname + location.search };
   return (
     <section aria-labelledby="tonight">
-      <Bar id="tonight" title="Tonight">
+      <Bar id="tonight" title="Carry on">
         {all && <Link to={all}>See all</Link>}
       </Bar>
       <ol className="tonight">
@@ -283,44 +286,72 @@ export type Asked = Elsewhere & {
   by: string;
   mine: boolean;
 };
+type Diary = { titles: Entry[] };
 
-/** Coming or not stored, as guide entries that open their title page. */
-const asItems = (titles: Elsewhere[], state: string): Item[] =>
-  titles.map((title) => ({
-    id: `${state}:${title.key}`,
-    title: title.title || "Untitled",
-    media_type: title.media_type,
-    tmdb_id: title.tmdb_id,
-    year: Number(title.year) || undefined,
-    overview: "",
-    poster_url: title.poster_url || undefined,
-    library_id: "",
-    state,
-    ready_count: 0,
-    assets: [],
-    size_bytes: 0,
-  }));
+/** Here (stored), coming (a request under way) or not here (on their list,
+ *  or the household's, with nothing stored). */
+type Where = "here" | "coming" | "not_here";
+type LibraryTitle = {
+  key: string;
+  media_type: "movie" | "tv";
+  tmdb_id?: number;
+  title: string;
+  year?: number;
+  poster?: string;
+  /** Stored here: the item, with its files and watch progress. */
+  item?: Item;
+  where: Where;
+  /** Waiting for an administrator's OK. */
+  asked?: boolean;
+  /** On their list: status and rating. */
+  entry?: Entry;
+  /** When it came (stored) or went on their list. */
+  at: number;
+};
+type Show = "" | "here" | "not_here" | "coming";
+type Sort = "title" | "recent" | "year" | "oldest";
+const VIEW_KEY = "sparrow.library-view";
+const PAGE = 200;
 
+const titleLink = (t: LibraryTitle) =>
+  t.item ? itemLink(t.item) : `/title/${t.media_type}/${t.tmdb_id}`;
+const watchingOf = (t: LibraryTitle) => t.item?.assets.find(inProgress);
+/** What Play starts: where they left off, else a film's own file. */
+const playable = (t: LibraryTitle) => {
+  const going = watchingOf(t);
+  if (going?.state === "ready") return { asset: going, resume: true };
+  if (t.media_type === "movie") {
+    const ready = t.item?.assets.find((a) => a.state === "ready");
+    if (ready) return { asset: ready, resume: false };
+  }
+  return null;
+};
+const statusOf = (t: LibraryTitle) =>
+  t.entry?.status || (watchingOf(t) ? ("watching" as Status) : undefined);
+function readView(): "list" | "covers" {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "covers" ? "covers" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+/** The household's collection and their own list in one place: what's here
+ *  (in colour), what's coming, and what's on their list but not here (grey).
+ *  Search, filters and the List/Covers switch sit at the top. */
 export default function Collection({ user }: { user: User }) {
   const resource = useResource(() => api<Item[]>("/catalogue"));
   const requests = useResource(() => api<Job[]>("/jobs"));
   const shelf = useResource(() =>
     api<Shelf>("/shelf").catch(() => ({ coming: [], not_stored: [] }) as Shelf),
   );
+  const diary = useResource(() =>
+    api<Diary>("/recommendations/list").catch(() => ({ titles: [] }) as Diary),
+  );
   const asks = useResource(() =>
     api<{ asks: Asked[] }>("/asks").catch(() => ({ asks: [] as Asked[] })),
   );
   const watchOnly = user.role === "viewer";
-  // Someone who can only watch: For you from what's here, at the top.
-  const here = useResource(() =>
-    watchOnly
-      ? api<{ titles: Suggestion[]; cold: boolean }>("/recommendations/here").catch(() => ({
-          titles: [] as Suggestion[],
-          cold: true,
-        }))
-      : Promise.resolve({ titles: [] as Suggestion[], cold: true }),
-  );
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
   useWebSocket(() => {
     void resource.refresh();
     void requests.refresh();
@@ -332,85 +363,220 @@ export default function Collection({ user }: { user: User }) {
     return () => clearInterval(timer);
   }, [resource.refresh]);
   const location = useLocation();
-  const { notice } = useOutletContext<{ notice: ReactNode }>() || {
-    notice: null,
-  };
   const [params, setParams] = useSearchParams();
+  // Addresses from before: ?state=unfinished|coming|not_stored.
+  const old = params.get("state") || "";
   const query = params.get("q") || "";
   const type = params.get("type") || "";
-  const state = params.get("state") || "";
-  const sort = params.get("sort") || "title";
-  const view = params.get("view") === "covers" ? "covers" : "list";
+  const show = (params.get("show") ||
+    (old === "coming" ? "coming" : old === "not_stored" ? "not_here" : "")) as Show;
+  const status = params.get("status") || (old === "unfinished" ? "watching" : "");
+  const sort = (params.get("sort") || "title") as Sort;
+  const view = params.get("view") === "covers" ? "covers" : params.get("view") === "list" ? "list" : readView();
   // Typed text stays local: syncing it back from a lagging address drops letters.
   const [search, setSearch] = useState(query);
-  const [sortShown, setSortShown] = useShown(sort);
-  const [stateShown, setStateShown] = useShown(state);
+  const [shown, setShown] = useState(PAGE);
   function filter(key: string, value: string) {
     // History updates before React finishes the navigation render. Reading it
-    // here preserves a preceding filter change when the next input arrives
-    // during that render; useSearchParams' callback still sees the old render.
+    // here keeps a preceding change when the next arrives during that render.
     const next = new URLSearchParams(window.location.search);
+    next.delete("state");
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
+    setShown(PAGE);
   }
+  function setView(next: "list" | "covers") {
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      /* private browsing: the address still has it */
+    }
+    filter("view", next);
+  }
+
   const library = resource.data || [];
-  // Stored (the collection itself), or the household's titles coming or not stored.
-  const elsewhere =
-    state === "coming"
-      ? asItems(shelf.data?.coming || [], "coming")
-      : state === "not_stored" && !watchOnly
-        ? asItems(shelf.data?.not_stored || [], "not_stored")
-        : null;
-  const all = elsewhere || library;
-  const items = useMemo(() => {
-    const result = all.filter(
-      (item) =>
-        (!query || item.title.toLowerCase().includes(query.toLowerCase())) &&
-        (!type || item.media_type === type) &&
-        (elsewhere ||
-          !state ||
-          (state === "unfinished"
-            ? item.assets.some(inProgress)
-            : item.state === state)),
+  const titles = useMemo(() => {
+    const out = new Map<string, LibraryTitle>();
+    for (const item of library) {
+      const key = item.tmdb_id ? `${item.media_type}:${item.tmdb_id}` : `item:${item.id}`;
+      if (out.has(key)) continue;
+      out.set(key, {
+        key,
+        media_type: item.media_type,
+        tmdb_id: item.tmdb_id,
+        title: item.title,
+        year: item.year,
+        poster: item.poster_url,
+        item,
+        where: "here",
+        at: Math.max(0, ...item.assets.map((a) => a.verified_at || 0)),
+      });
+    }
+    const elsewhere = (t: Elsewhere, where: Where) =>
+      !out.has(t.key) &&
+      out.set(t.key, {
+        key: t.key,
+        media_type: t.media_type,
+        tmdb_id: t.tmdb_id,
+        title: t.title || "Untitled",
+        year: Number(t.year) || undefined,
+        poster: t.poster_url || undefined,
+        where,
+        at: 0,
+      });
+    for (const t of shelf.data?.coming || []) elsewhere(t, "coming");
+    if (!watchOnly) for (const t of shelf.data?.not_stored || []) elsewhere(t, "not_here");
+    for (const entry of diary.data?.titles || []) {
+      const known = out.get(entry.key);
+      if (known) {
+        known.entry = entry;
+        known.at = known.at || entry.at || 0;
+        known.poster = known.poster || entry.poster_url || undefined;
+        continue;
+      }
+      // Turned down and not here: not part of the library.
+      if (entry.status === "not_for_me") continue;
+      out.set(entry.key, {
+        key: entry.key,
+        media_type: entry.media_type,
+        tmdb_id: entry.tmdb_id,
+        title: entry.title || "Untitled",
+        year: Number(entry.year) || undefined,
+        poster: entry.poster_url || undefined,
+        where: entry.content === "stored" ? "here" : entry.content === "coming" ? "coming" : "not_here",
+        asked: entry.content === "asked",
+        entry,
+        at: entry.at || 0,
+      });
+    }
+    return [...out.values()];
+  }, [library, shelf.data, diary.data, watchOnly]);
+
+  // Search, type and status first; the counts on Here/Not here/Coming follow them.
+  const matching = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return titles.filter(
+      (t) =>
+        (!q || t.title.toLowerCase().includes(q)) &&
+        (!type || t.media_type === type) &&
+        (!status ||
+          (status === "loved" ? t.entry?.rating === "loved" : statusOf(t) === status)),
     );
-    // Not finished: the last one watched first.
-    const watched = (item: Item) =>
-      Math.max(0, ...item.assets.filter(inProgress).map((a) => a.watch!.updated));
-    if (state === "unfinished" && sort === "title")
-      result.sort((a, b) => watched(b) - watched(a));
-    else if (sort === "title")
-      result.sort((a, b) => sortKey(a.title).localeCompare(sortKey(b.title)));
-    if (sort === "year") result.sort((a, b) => (b.year || 0) - (a.year || 0));
+  }, [titles, query, type, status]);
+  const counts = useMemo(
+    () => ({
+      "": matching.length,
+      here: matching.filter((t) => t.where === "here").length,
+      not_here: matching.filter((t) => t.where === "not_here").length,
+      coming: matching.filter((t) => t.where === "coming").length,
+    }),
+    [matching],
+  );
+  const items = useMemo(() => {
+    const result = matching.filter((t) => !show || t.where === show);
+    const az = (a: LibraryTitle, b: LibraryTitle) =>
+      sortKey(a.title).localeCompare(sortKey(b.title));
+    // Part way through: the last one watched first.
+    const watched = (t: LibraryTitle) =>
+      Math.max(0, ...(t.item?.assets.filter(inProgress).map((a) => a.watch!.updated) || []));
+    if (sort === "recent") result.sort((a, b) => b.at - a.at || az(a, b));
+    else if (sort === "year") result.sort((a, b) => (b.year || 0) - (a.year || 0) || az(a, b));
+    else if (sort === "oldest") result.sort((a, b) => (a.year || 9999) - (b.year || 9999) || az(a, b));
+    else if (status === "watching") result.sort((a, b) => watched(b) - watched(a) || az(a, b));
+    else result.sort(az);
     return result;
-  }, [all, query, type, state, sort]);
+  }, [matching, show, sort, status]);
   const groups = useMemo(() => {
-    const keyed = new Map<string, Item[]>();
-    for (const item of items) {
-      const first = sortKey(item.title)[0] || "";
+    const keyed = new Map<string, LibraryTitle[]>();
+    for (const t of items.slice(0, shown)) {
+      const first = sortKey(t.title)[0] || "";
       const key =
-        state === "unfinished" && sort === "title"
-          ? ""
-          : sort === "title"
+        sort === "title" && status !== "watching"
           ? /[a-z]/i.test(first)
             ? first.toUpperCase()
             : "#"
-          : sort === "year"
-            ? String(item.year || "Undated")
-            : "";
-      keyed.set(key, [...(keyed.get(key) || []), item]);
+          : "";
+      keyed.set(key, [...(keyed.get(key) || []), t]);
     }
     return [...keyed.entries()];
-  }, [items, sort]);
-  const continuing = continuingOf(library);
+  }, [items, sort, status, shown]);
+  const statusCount = (value: string) =>
+    titles.filter((t) =>
+      value === "loved" ? t.entry?.rating === "loved" : statusOf(t) === value,
+    ).length;
+
+  // Marks: shown at once, sent, then the list read again.
+  function changeDiary(key: string, change: (entry: Entry) => Entry | null, fresh?: Entry) {
+    const list = diary.data?.titles || [];
+    const had = list.some((e) => e.key === key);
+    const next = had
+      ? list.flatMap((e) => {
+          if (e.key !== key) return [e];
+          const changed = change(e);
+          return changed ? [changed] : [];
+        })
+      : fresh
+        ? [...list, change(fresh)!]
+        : list;
+    diary.setData({ ...(diary.data || { titles: [] }), titles: next });
+  }
+  function blank(t: LibraryTitle): Entry {
+    return {
+      key: t.key,
+      media_type: t.media_type,
+      tmdb_id: t.tmdb_id!,
+      title: t.title,
+      year: t.year ? String(t.year) : "",
+      poster_url: t.poster,
+      status: "want",
+      rating: null,
+      verdict: null,
+      episodes: 0,
+      requested: false,
+      following: false,
+      content: t.where === "here" ? "stored" : t.where === "coming" ? "coming" : "not_stored",
+      at: Date.now() / 1000,
+    };
+  }
+  function send(t: LibraryTitle, verdict: string) {
+    if (!t.tmdb_id) return;
+    mark(t.media_type, t.tmdb_id, verdict).then(
+      () => void diary.refresh(),
+      () => void diary.refresh(),
+    );
+  }
+  function setStatus(t: LibraryTitle, value: Status | "remove" | "") {
+    if (!value) return;
+    if (value === "remove")
+      changeDiary(t.key, () => null);
+    else
+      changeDiary(
+        t.key,
+        (e) => ({ ...e, status: value, rating: value === "not_for_me" ? null : e.rating }),
+        blank(t),
+      );
+    send(t, verdictOf(value));
+  }
+  function toggleLoved(t: LibraryTitle) {
+    const loved = t.entry?.rating === "loved";
+    changeDiary(
+      t.key,
+      (e) => ({
+        ...e,
+        rating: loved ? null : "loved",
+        status: !loved && e.status === "not_for_me" ? "watched" : e.status,
+      }),
+      { ...blank(t), status: "watched" },
+    );
+    send(t, loved ? "unrate" : "liked");
+  }
+
   const coming = (requests.data || [])
     .filter((job) => job.status !== "complete")
     .sort((a, b) => b.updated_at - a.updated_at);
-  const today = new Date();
   const from = { from: location.pathname + location.search };
-  const filtered = !!(query || type || (state && !elsewhere));
-  // One entry a title, however many asked for it; their own asks for
-  // someone who can only watch.
+  // One entry a title, however many asked for it.
   const asked = useMemo(() => {
     const byTitle = new Map<string, Asked & { people: Asked[] }>();
     for (const ask of asks.data?.asks || []) {
@@ -481,12 +647,7 @@ export default function Collection({ user }: { user: User }) {
         ))}
         {coming.map((job) => (
           <li key={job.id}>
-            <Link
-              className="slot"
-              data-nav
-              to={`/request/${job.id}`}
-              state={from}
-            >
+            <Link className="slot" data-nav to={`/request/${job.id}`} state={from}>
               <Age seconds={job.updated_at} />
               <span className="slot-body">
                 <Circled>
@@ -502,276 +663,372 @@ export default function Collection({ user }: { user: User }) {
       </ol>
     </section>
   );
-  const picks = (here.data?.titles || []).filter((pick) => !hidden.has(pick.key));
-  function say(pick: Suggestion, verdict: Verdict, reason: Reason) {
-    setHidden((was) => new Set(was).add(pick.key));
-    post("/recommendations/feedback", {
-      media_type: pick.media_type,
-      tmdb_id: pick.tmdb_id,
-      verdict,
-      reason,
-    }).catch(() => undefined);
-  }
-  const forYou = watchOnly && picks.length >= 3 && (
-    <div className="guide-for-you">
-    <Row id="guide-for-you" title="For you">
-      {picks.map((pick) => (
-        <PickCard
-          key={pick.key}
-          pick={pick}
-          owned={new Set()}
-          tick={false}
-          reason
-          onSay={(verdict, reason) => say(pick, verdict, reason)}
+
+  /** Their status (coloured ball) and a heart for Loved. */
+  const mine = (t: LibraryTitle) =>
+    t.tmdb_id ? (
+      <span className="lib-mine">
+        <Dropdown
+          variant="pill"
+          value={(t.entry?.status || "") as Status | "remove" | ""}
+          options={statusChoices(!!t.entry)}
+          placeholder="Add to your list"
+          ariaLabel={`${t.title}, on your list as`}
+          title={t.title}
+          className={t.entry ? "" : "dd-empty"}
+          onChange={(value) => setStatus(t, value)}
         />
-      ))}
-    </Row>
-    </div>
-  );
+        <button
+          type="button"
+          className={`heart ${t.entry?.rating === "loved" ? "on" : ""}`}
+          aria-pressed={t.entry?.rating === "loved"}
+          aria-label={`Loved: ${t.title}`}
+          title={t.entry?.rating === "loved" ? "Loved" : "Love it"}
+          onClick={() => toggleLoved(t)}
+        >
+          <Heart
+            size={16}
+            strokeWidth={2.25}
+            fill={t.entry?.rating === "loved" ? "currentColor" : "none"}
+          />
+        </button>
+      </span>
+    ) : null;
+  /** Play or Resume what's here; Request (or Ask) what isn't. */
+  const action = (t: LibraryTitle) => {
+    if (t.where === "here") {
+      const play = playable(t);
+      return play ? (
+        <Link className="btn primary lib-play" to={`/watch/${play.asset.id}`} data-nav>
+          <Play size={14} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+          {play.resume ? "Resume" : "Play"}
+        </Link>
+      ) : null;
+    }
+    if (t.where === "coming")
+      return <span className="lib-quiet">{t.asked ? "Waiting for OK" : "On its way"}</span>;
+    if (t.asked) return <span className="lib-quiet">Waiting for OK</span>;
+    if (!t.tmdb_id) return null;
+    return (
+      <Link
+        className="btn lib-request"
+        to={`/title/${t.media_type}/${t.tmdb_id}${watchOnly ? "" : "?request=1"}`}
+        state={from}
+      >
+        {watchOnly ? "Ask for it" : "Request"}
+      </Link>
+    );
+  };
+  const progressOf = (t: LibraryTitle) => {
+    const watching = watchingOf(t);
+    return watching ? (
+      <span className="lib-progress">
+        <Meter value={progress(watching)} label={`Watch progress for ${t.title}`} />
+        <span className="meta num">
+          {[episodeCode(watching), `${progress(watching)}%`].filter(Boolean).join(" ")}
+        </span>
+      </span>
+    ) : null;
+  };
+
+  const loading = !resource.data || !diary.data;
+  const nothing =
+    !loading && !titles.length && !shelf.data?.coming.length;
+  const filtered = !!(query || type || status || show);
+  const where = (w: Where) => titles.filter((t) => t.where === w).length;
+  const lede =
+    !loading && titles.length > 0
+      ? [
+          `${where("here").toLocaleString()} here`,
+          where("coming") && `${where("coming").toLocaleString()} coming`,
+          where("not_here") && `${where("not_here").toLocaleString()} more on your list`,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
   return (
-    <main id="main-content" className="page library">
-      <header className="page-head">
-        <div>
-          <h1 className="display">Library</h1>
-        </div>
-      </header>
+    <Page title="Library" lede={lede} className="library">
       <ErrorNote error={resource.error} retry={resource.refresh} />
-      {!resource.data ? (
-        resource.loading && <Loading page label="Loading the library" />
-      ) : !library.length &&
-        !shelf.data?.coming.length &&
-        (watchOnly || !shelf.data?.not_stored.length) ? (
+      {loading ? (
+        (resource.loading || diary.loading) && <Loading page label="Loading the library" />
+      ) : nothing ? (
         <>
-        {comingUp && <div className="guide-coming-only">{comingUp}</div>}
-        <Empty
-          title="Nothing listed yet."
-          action={
-            user.role === "admin" ? (
-              <>
-                <Link className="btn primary" to="/settings/computers">
-                  Import your files
-                </Link>
-                <Link className="btn" to="/">
+          {comingUp && <div className="guide-coming-only">{comingUp}</div>}
+          <Empty
+            title="Nothing listed yet."
+            action={
+              user.role === "admin" ? (
+                <>
+                  <Link className="btn primary" to="/settings/computers">
+                    Import your files
+                  </Link>
+                  <Link className="btn" to="/">
+                    Find a title
+                  </Link>
+                </>
+              ) : user.role === "requester" ? (
+                <Link className="btn primary" to="/">
                   Find a title
                 </Link>
-              </>
-            ) : user.role === "requester" ? (
-              <Link className="btn primary" to="/">
-                Find a title
-              </Link>
-            ) : undefined
-          }
-        >
-          {user.role === "viewer"
-            ? "Films and series you can watch will be listed here."
-            : user.role === "admin"
-              ? "Import films and series you have, or request something new."
-              : "Find a film or series and request it."}
-        </Empty>
+              ) : undefined
+            }
+          >
+            {user.role === "viewer"
+              ? "Films and series you can watch will be listed here."
+              : user.role === "admin"
+                ? "Import films and series you have, or request something new."
+                : "Find a film or series and request it."}
+          </Empty>
         </>
       ) : (
-        <>
-        <div className="guide-columns single">
-          <section className="guide-main" aria-labelledby="collection">
-            <Bar id="collection" title="Collection">
-              <span className="num">
-                {filtered ? `${items.length} of ${all.length}` : all.length}
-              </span>
-              <Choice
-                name="view"
-                label="View"
-                className="on-bar"
-                value={view}
-                onChange={(value) =>
-                  filter("view", value === "list" ? "" : value)
-                }
-                options={[
-                  [
-                    "list",
-                    <List size={16} strokeWidth={2.5} key="l" />,
-                    "List",
-                  ],
-                  [
-                    "covers",
-                    <LayoutGrid size={16} strokeWidth={2.5} key="c" />,
-                    "Covers",
-                  ],
-                ]}
-              />
-            </Bar>
-            <div className="filters">
-              <label className="search-field">
-                <Search size={18} strokeWidth={2.25} aria-hidden="true" />
+        <section className="lib" aria-label="Collection">
+          <div className="lib-tools">
+            <div className="lib-row-top">
+              <label className="lib-search">
+                <Search size={19} strokeWidth={2.4} aria-hidden="true" />
                 <input
                   type="search"
                   data-search
-                  aria-label="Search the collection"
-                  placeholder="Search"
+                  aria-label="Search the library"
+                  placeholder={`Search ${titles.length.toLocaleString()} titles`}
+                  autoComplete="off"
+                  spellCheck={false}
                   value={search}
                   onChange={(event) => {
                     setSearch(event.target.value);
                     filter("q", event.target.value);
                   }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && search) {
+                      setSearch("");
+                      filter("q", "");
+                    }
+                  }}
                 />
+                {search ? (
+                  <button
+                    type="button"
+                    className="lib-clear"
+                    aria-label="Clear the search"
+                    onClick={() => {
+                      setSearch("");
+                      filter("q", "");
+                    }}
+                  >
+                    <X size={15} strokeWidth={2.75} />
+                  </button>
+                ) : (
+                  <kbd className="lib-key" aria-hidden="true">
+                    /
+                  </kbd>
+                )}
               </label>
-              <Choice
-                name="type"
-                label="Media type"
-                value={type}
-                onChange={(value) => filter("type", value)}
-                options={[
-                  ["", "All"],
-                  ["movie", "Films"],
-                  ["tv", "Series"],
-                ]}
-              />
-              <select
-                aria-label="Sort titles"
-                value={sortShown}
-                onChange={(event) => {
-                  setSortShown(event.target.value);
-                  filter(
-                    "sort",
-                    event.target.value === "title" ? "" : event.target.value,
-                  );
-                }}
-              >
-                <option value="title">A–Z</option>
-                <option value="year">Year</option>
-                <option value="recent">Library order</option>
-              </select>
-              <select
-                aria-label="Availability"
-                value={stateShown}
-                onChange={(event) => {
-                  setStateShown(event.target.value);
-                  filter("state", event.target.value);
-                }}
-              >
-                <option value="">Stored</option>
-                <option value="unfinished">Not finished</option>
-                <option value="ready">Playable</option>
-                <option value="subtitles_pending">Needs subtitles</option>
-                <option value="unavailable">Offline</option>
-                <option value="verifying">Checking</option>
-                <option value="coming">Coming</option>
-                {!watchOnly && <option value="not_stored">Not stored</option>}
-              </select>
+              <div className="lib-view" role="group" aria-label="View">
+                <button
+                  type="button"
+                  aria-pressed={view === "list"}
+                  title="List"
+                  onClick={() => setView("list")}
+                >
+                  <List size={17} strokeWidth={2.5} aria-hidden="true" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={view === "covers"}
+                  title="Covers"
+                  onClick={() => setView("covers")}
+                >
+                  <LayoutGrid size={16} strokeWidth={2.5} aria-hidden="true" />
+                  <span>Covers</span>
+                </button>
+              </div>
             </div>
-            {!items.length ? (
-              <Empty
-                title={
-                  elsewhere && !query && !type
-                    ? state === "coming"
-                      ? "Nothing coming."
-                      : "Everything saved is stored."
-                    : library.length || elsewhere
-                      ? "Nothing matches."
-                      : "Nothing stored yet."
-                }
-                action={
+            <div className="lib-filters">
+              <div className="lib-chips" role="group" aria-label="Show">
+                {(
+                  [
+                    ["", "All"],
+                    ["here", "Here"],
+                    ["not_here", "Not here"],
+                    ["coming", "Coming"],
+                  ] as [Show, string][]
+                ).map(([value, label]) => (
+                  <button
+                    key={value || "all"}
+                    type="button"
+                    aria-pressed={show === value}
+                    disabled={!!value && !counts[value] && show !== value}
+                    onClick={() => filter("show", value)}
+                  >
+                    {label}
+                    <span className="num">{counts[value].toLocaleString()}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="lib-dropdowns">
+                <Dropdown
+                  label="Type"
+                  value={type}
+                  onChange={(value) => filter("type", value)}
+                  options={[
+                    { value: "", label: "Films and series", short: "All", count: titles.length },
+                    { value: "movie", label: "Films", count: titles.filter((t) => t.media_type === "movie").length },
+                    { value: "tv", label: "Series", count: titles.filter((t) => t.media_type === "tv").length },
+                  ]}
+                />
+                <Dropdown
+                  label="Status"
+                  title="Your status"
+                  value={status}
+                  onChange={(value) => filter("status", value)}
+                  options={[
+                    { value: "", label: "Any status", short: "Any", count: titles.length },
+                    { separator: true },
+                    ...STATUSES.filter((s) => s.value !== "not_for_me").map((s) => ({
+                      value: s.value as string,
+                      label: s.label,
+                      dot: s.dot,
+                      count: statusCount(s.value),
+                    })),
+                    { value: "loved", label: "Loved", count: statusCount("loved") },
+                  ]}
+                />
+                <Dropdown
+                  label="Sort"
+                  title="Sort by"
+                  value={sort}
+                  onChange={(value) => filter("sort", value === "title" ? "" : value)}
+                  options={[
+                    { value: "title", label: "A–Z" },
+                    { value: "recent", label: "Recently added" },
+                    { value: "year", label: "Newest first", short: "Newest" },
+                    { value: "oldest", label: "Oldest first", short: "Oldest" },
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+          {!items.length ? (
+            <Empty
+              title={
+                show === "coming" && !query && !type && !status
+                  ? "Nothing coming."
+                  : "Nothing in the library matches."
+              }
+              action={
+                filtered ? (
                   <button
                     className="btn"
                     onClick={() => {
                       setSearch("");
-                      setParams({});
+                      setParams({ ...(params.get("view") ? { view } : {}) });
                     }}
                   >
                     Clear filters
                   </button>
-                }
-              />
-            ) : view === "covers" ? (
-              <ul className="covers">
-                {items.map((item) => {
-                  const watching = item.assets.find(inProgress);
-                  return (
-                    <li key={item.id}>
-                      <Link
-                        className="cover-card"
-                        data-nav
-                        to={itemLink(item)}
-                        state={from}
-                        aria-label={`Open ${item.title}`}
-                      >
-                        <span className="cover-wrap">
-                          <Cover title={item.title} src={item.poster_url} />
-                          {watching && (
-                            <Meter
-                              value={progress(watching)}
-                              label={`Watch progress for ${item.title}`}
-                            />
-                          )}
-                        </span>
-                        <span className="cover-title">
-                          <Marked text={item.title} query={query} />
-                        </span>
-                        <span className="meta">
-                          {[item.year, kind(item)].filter(Boolean).join(" · ")}
-                        </span>
-                        <Flag value={item.state} />
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <div className="index">
-                {groups.map(([key, rows]) => (
-                  <section key={key || "all"} className="index-group">
-                    {key && <h3 className="index-tab">{key}</h3>}
-                    <ul>
-                      {rows.map((item) => {
-                        const watching = item.assets.find(inProgress);
-                        return (
-                          <li key={item.id}>
-                            <Link
-                              className="entry"
-                              data-nav
-                              to={itemLink(item)}
-                              state={from}
-                              aria-label={`Open ${item.title}`}
-                            >
-                              <Cover title={item.title} src={item.poster_url} />
-                              <span className="entry-line">
-                                <span className="entry-title">
-                                  <Marked text={item.title} query={query} />
-                                </span>
-                                <span className="leader" aria-hidden="true" />
-                                <span className="entry-meta num">
-                                  {[item.year, kind(item)]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </span>
-                              </span>
-                              <span className="entry-notes">
-                                <Flag value={item.state} />
-                                {watching && (
-                                  <>
-                                    <Meter
-                                      value={progress(watching)}
-                                      label={`Watch progress for ${item.title}`}
-                                    />
-                                    <span className="meta">
-                                      {episodeCode(watching)}{" "}
-                                      {progress(watching)}%
-                                    </span>
-                                  </>
-                                )}
-                              </span>
-                            </Link>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
-        </>
+                ) : undefined
+              }
+            />
+          ) : view === "covers" ? (
+            <ul className="covers lib-covers">
+              {items.slice(0, shown).map((t) => {
+                const watching = watchingOf(t);
+                return (
+                  <li key={t.key} className={`lib-card ${t.where}`}>
+                    <Link
+                      className="cover-card"
+                      data-nav
+                      to={titleLink(t)}
+                      state={from}
+                      aria-label={`Open ${t.title}${t.where === "here" ? "" : t.where === "coming" ? " (coming)" : " (not here)"}`}
+                    >
+                      <span className="cover-wrap">
+                        <Cover title={t.title} src={t.poster} />
+                        {watching && (
+                          <Meter value={progress(watching)} label={`Watch progress for ${t.title}`} />
+                        )}
+                      </span>
+                      <span className="cover-title">
+                        <Marked text={t.title} query={query} />
+                      </span>
+                      <span className="meta">
+                        {[t.year, kind(t), watching && episodeCode(watching)].filter(Boolean).join(" · ")}
+                      </span>
+                      {t.item && t.item.state !== "ready" && <Flag value={t.item.state} />}
+                    </Link>
+                    <div className="lib-card-foot">
+                      {mine(t)}
+                      {t.where !== "here" && action(t)}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="index lib-index">
+              {groups.map(([key, rows]) => (
+                <section key={key || "all"} className="index-group">
+                  {key && <h3 className="index-tab">{key}</h3>}
+                  <ul>
+                    {rows.map((t) => (
+                      <li key={t.key} className={`lib-entry ${t.where}`}>
+                        {/* The cover opens it too; the title is the one link keys reach. */}
+                        <Link
+                          className="lib-cover"
+                          to={titleLink(t)}
+                          state={from}
+                          tabIndex={-1}
+                          aria-hidden="true"
+                        >
+                          <Cover title={t.title} src={t.poster} />
+                        </Link>
+                        <Link
+                          className="lib-link"
+                          data-nav
+                          to={titleLink(t)}
+                          state={from}
+                          aria-label={`Open ${t.title}${t.where === "here" ? "" : t.where === "coming" ? " (coming)" : " (not here)"}`}
+                        >
+                          <span className="entry-line">
+                            <span className="entry-title">
+                              <Marked text={t.title} query={query} />
+                            </span>
+                            <span className="leader" aria-hidden="true" />
+                            <span className="entry-meta num">
+                              {[t.year, kind(t)].filter(Boolean).join(" · ")}
+                            </span>
+                          </span>
+                        </Link>
+                        <div className="lib-notes">
+                          {mine(t)}
+                          {progressOf(t)}
+                          {t.item && t.item.state !== "ready" && <Flag value={t.item.state} />}
+                        </div>
+                        <div className="lib-act">{action(t)}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+          {items.length > shown && (
+            <button type="button" className="btn quiet lib-more" onClick={() => setShown(shown + PAGE)}>
+              Show {Math.min(PAGE, items.length - shown).toLocaleString()} more
+            </button>
+          )}
+          {query.trim() && (
+            <Link className="lib-elsewhere" to={`/?q=${encodeURIComponent(query.trim())}`}>
+              <Search size={18} strokeWidth={2.25} aria-hidden="true" />
+              <span>
+                <strong>Not here?</strong> Look for “{query.trim()}” in everything Sparrow can get
+              </span>
+              <ArrowRight size={18} strokeWidth={2.25} aria-hidden="true" />
+            </Link>
+          )}
+        </section>
       )}
-    </main>
+    </Page>
   );
 }

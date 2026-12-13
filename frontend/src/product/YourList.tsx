@@ -3,6 +3,8 @@ import { Link, useLocation } from "react-router-dom";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, post } from "./api";
 import { Cover, Page } from "./ui";
+import { Dropdown } from "./Dropdown";
+import { statusChoices } from "./marks";
 
 type Mark = "liked" | "seen" | "want";
 type Status = "watching" | "watched" | "want" | "dropped" | "not_for_me";
@@ -280,19 +282,15 @@ export default function YourList() {
                 </span>
               </Link>
               <span className="list-controls">
-                <select
+                <Dropdown
+                  variant="pill"
                   className="list-status"
-                  aria-label={`${t.title}: on your list as`}
-                  value={t.status}
-                  onChange={(event) => change(t, event.target.value)}
-                >
-                  {CHOICES.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                  <option value="remove">Take off your list</option>
-                </select>
+                  ariaLabel={`${t.title}: on your list as`}
+                  title={t.title}
+                  value={t.status as Status | "remove" | ""}
+                  options={statusChoices(true)}
+                  onChange={(value) => change(t, value)}
+                />
                 {RATES.map(([rating, label]) => {
                   const on = t.rating === rating;
                   const Icon = rating === "loved" ? ThumbsUp : ThumbsDown;

@@ -172,58 +172,105 @@ fs.mkdirSync(out, { recursive: true });
   // Chromium only: other engines (WebKit for Safari) run the same steps unthrottled.
   const cpu = await page.context().newCDPSession(page).catch(() => null);
   await cpu?.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-  const types = page.getByRole("group", { name: "Media type", exact: true });
-  await types.getByLabel("Films", { exact: true }).check();
-  await page.getByLabel("Sort titles", { exact: true }).selectOption("year");
+  // The shared dropdown: a button, then a listbox of options.
+  const choose = async (control, option) => {
+    await page.getByRole("button", { name: control }).click();
+    await page
+      .getByRole("listbox")
+      .getByRole("option")
+      .filter({ has: page.locator(".dd-text > span", { hasText: option }) })
+      .click();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+  };
+  await choose(/^Type: /, /^Films$/);
+  await choose(/^Sort: /, /^Newest first$/);
   await page
-    .getByLabel("Search the collection", { exact: true })
+    .getByLabel("Search the library", { exact: true })
     .pressSequentially("quiet", { delay: 20 });
   assert.equal(new URL(page.url()).searchParams.get("sort"), "year");
   assert.equal(new URL(page.url()).searchParams.get("type"), "movie");
   await cpu?.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   assert.equal(
-    await page.getByLabel("Search the collection").inputValue(),
+    await page.getByLabel("Search the library").inputValue(),
     "quiet",
   );
-  await expect(page.locator(".entry")).toHaveCount(1);
+  await expect(page.locator(".lib-entry")).toHaveCount(1);
+  // Keyboard: the dropdown opens on Enter, arrows move, Escape closes it.
+  await page.getByRole("button", { name: /^Status: / }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("listbox").waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  assert.equal(new URL(page.url()).searchParams.get("status"), null);
   await page
     .getByRole("link", { name: "Open The Quiet Planet", exact: true })
     .click();
   await page.getByRole("link", { name: "Back to Library", exact: true }).click();
   assert.equal(
-    await page.getByLabel("Search the collection").inputValue(),
+    await page.getByLabel("Search the library").inputValue(),
     "quiet",
   );
-  await expect(types.getByLabel("Films", { exact: true })).toBeChecked();
-  assert.equal(await page.getByLabel("Sort titles").inputValue(), "year");
+  await page.getByRole("button", { name: "Type: Films", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Sort: Newest", exact: true }).waitFor();
   await page.reload();
   assert.equal(
-    await page.getByLabel("Search the collection").inputValue(),
+    await page.getByLabel("Search the library").inputValue(),
     "quiet",
   );
   await snapshot("library-filtered", true, [360, 390, 768, 1440]);
-  await page.getByLabel("Search the collection").fill("not in this collection");
-  await page.getByRole("heading", { name: "Nothing matches." }).waitFor();
+  await page.getByLabel("Search the library").fill("not in this collection");
+  await page.getByRole("heading", { name: "Nothing in the library matches." }).waitFor();
+  // Not here: a way to look for it among everything Sparrow can get.
+  assert.equal(
+    await page.locator(".lib-elsewhere").getAttribute("href"),
+    "/?q=not%20in%20this%20collection",
+  );
   await page
     .getByRole("button", { name: "Clear filters", exact: true })
     .click();
-  await expect(page.locator(".entry")).toHaveCount(6);
+  const all = Number(
+    (await page.getByRole("button", { name: /^All/ }).locator(".num").innerText()).replace(/\D/g, ""),
+  );
+  assert.ok(all >= 6, "everything here and on their list");
+  await expect(page.locator(".lib-entry")).toHaveCount(all);
+  // Here in colour; not here in grey, with no words for it.
+  await expect(page.locator(".lib-entry.here")).toHaveCount(
+    Number((await page.getByRole("button", { name: /^Here/ }).locator(".num").innerText()).replace(/\D/g, "")),
+  );
+  assert.equal(await page.getByLabel("Search the library").inputValue(), "");
   const key = (title) => title.replace(/^(the|a|an)\s+/i, "");
   const names = await page.locator(".entry-title").allTextContents();
   await expect(page.locator(".entry-title")).toHaveText(
     [...names].sort((a, b) => key(a).localeCompare(key(b))),
   );
   // Remote-style arrow keys move between listed titles.
-  await page.locator(".entry").first().focus();
+  await page.locator(".lib-link").first().focus();
   await page.keyboard.press("ArrowDown");
   assert.equal(
     await page.evaluate(() => document.activeElement.getAttribute("aria-label")),
     `Open ${names[1]}`,
   );
-  await page.getByRole("radio", { name: "Covers", exact: true }).check();
-  await expect(page.locator(".cover-card")).toHaveCount(6);
+  await page.getByRole("button", { name: "Covers", exact: true }).click();
+  await expect(page.locator(".cover-card")).toHaveCount(all);
   await snapshot("library-covers", true, [390, 1440]);
+  // The view is remembered.
+  await go("/library");
+  await expect(page.locator(".cover-card")).toHaveCount(all);
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.locator(".lib-entry")).toHaveCount(all);
 
+  // ⌘K: the Library's own search here; Tonight's everywhere else.
+  await page.keyboard.press("Control+k");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.getAttribute("aria-label")),
+    "Search the library",
+  );
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Tonight", exact: true })
+    .click();
+  await page.locator(".dayband").waitFor();
   await page.keyboard.press("Control+k");
   const finder = page.getByRole("searchbox", {
     name: "Find a film or series",
@@ -242,7 +289,7 @@ fs.mkdirSync(out, { recursive: true });
   await page.getByRole("heading", { name: "In the collection", exact: true }).waitFor();
   await snapshot("search-results");
   await page.locator(".results .entry").first().click();
-  await page.getByRole("link", { name: "Back to Home", exact: true }).click();
+  await page.getByRole("link", { name: "Back to Tonight", exact: true }).click();
   assert.equal(await finder.inputValue(), "quiet");
   await finder.fill("");
   await expect(page.getByRole("status")).toHaveCount(0);

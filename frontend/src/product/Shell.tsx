@@ -16,9 +16,9 @@ import TvMini from "./TvMini";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
-/** Home is the person's own, with search on it; Library is everything here. */
+/** Tonight is the person's own, with search on it; Library is everything here. */
 const tabs = [
-  { to: "/", label: "Home", icon: Tv },
+  { to: "/", label: "Tonight", icon: Tv },
   { to: "/library", label: "Library", icon: Library },
 ];
 /** `requests`: only for people who can request (viewers don't follow titles). */
@@ -59,7 +59,7 @@ const settingsGroups: {
   },
 ];
 const titles: Record<string, string> = {
-  "/": "Home",
+  "/": "Tonight",
   "/library": "Library",
   ...Object.fromEntries(
     settingsGroups.flatMap((group) => group.items.map((i) => [i.to, i.label])),
@@ -94,7 +94,9 @@ export default function Shell({
   const settings = pathname.startsWith("/settings") && user.welcomed;
   const watching = pathname.startsWith("/watch/");
   const guide = pathname === "/" && user.welcomed;
-  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
+  // Search lives on the page now (Tonight's under the date, the Library's in
+  // its own toolbar), not in the top bar.
+  const searchSlot: HTMLElement | null = null;
   useSpatialNavigation();
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -109,8 +111,13 @@ export default function Shell({
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        // This page's search (the Library's), else Tonight's.
+        const here = document.querySelector<HTMLElement>("[data-search]");
+        if (here) {
+          here.focus();
+          return;
+        }
         navigate("/");
-        // Home's search box, once it's there.
         window.setTimeout(
           () => document.querySelector<HTMLElement>("[data-search]")?.focus(),
           50,
@@ -182,11 +189,13 @@ export default function Shell({
           <Link to="/" className="brand" aria-label="Sparrow guide">
             <Logotype />
           </Link>
-          {/* Home puts its search box here on a wide screen. */}
-          {guide && <div className="masthead-search" ref={setSearchSlot} />}
           {user.welcomed && (
             <nav className="primary-nav" aria-label="Main">
-              <NavLink to="/library">Library</NavLink>
+              {tabs.map(({ to, label }) => (
+                <NavLink key={to} to={to} end={to === "/"}>
+                  {label}
+                </NavLink>
+              ))}
             </nav>
           )}
           {user.welcomed && (

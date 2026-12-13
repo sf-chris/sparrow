@@ -75,10 +75,15 @@ const path = require('node:path');
     await page.reload(); await prompt.waitFor();
     if (await prompt.inputValue() !== 'zzqx vrrb') throw new Error('Search draft lost after reload');
     // Controlled UI states only; the server's collection stays intact.
+    // Empty: nothing stored, coming or on their own list (the Library shows all three).
     await page.route('**/api/v1/catalogue', route => route.fulfill({ json: [] }));
+    await page.route('**/api/v1/shelf', route => route.fulfill({ json: { coming: [], not_stored: [] } }));
+    await page.route('**/api/v1/recommendations/list', route => route.fulfill({ json: { titles: [] } }));
     await page.goto(base + '/library'); await page.getByRole('heading', { name: 'Nothing listed yet.' }).waitFor();
     await audit('empty-library', [390, 1440]);
     await page.unroute('**/api/v1/catalogue');
+    await page.unroute('**/api/v1/shelf');
+    await page.unroute('**/api/v1/recommendations/list');
     await page.route('**/api/v1/catalogue', route => route.fulfill({ status: 503, json: { detail: 'The collection is temporarily unavailable. Try again.' } }));
     await page.reload(); await page.getByRole('alert').waitFor();
     if (await page.getByRole('heading', { name: /^(Nothing matches|Nothing listed yet)\./ }).count()) throw new Error('Load failure was presented as an empty result');
