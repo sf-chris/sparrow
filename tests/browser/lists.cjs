@@ -204,6 +204,32 @@ const headers = { "X-Sparrow-Request": "1" };
   const kidNotHere = await kid.page.locator(".lib-card.not_here a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
   assert.ok(kidNotHere.every((h) => mineHrefs.has(h)), "someone who can only watch: no kept titles");
 
+  // Taking the heart off a title whose heart was all there was: it stays on
+  // their list (Watched), and Undo shows for five seconds.
+  const kidList = async () => (await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles;
+  const lovedOne = async () => (await kidList()).find((t) => t.tmdb_id === 102);
+  const lovedTitle = named[102].title;
+  await kid.page.goto(base + "/library?view=list");
+  const heart = (pressed) => kid.page.getByRole("button", { name: `Loved: ${lovedTitle}`, exact: true, pressed });
+  await heart(true).waitFor();
+  await heart(true).click();
+  const undo = kid.page.getByRole("status").getByRole("button", { name: "Undo" });
+  await undo.waitFor();
+  await heart(false).waitFor();
+  await kid.page.screenshot({ path: `${out}/library-undo.png` });
+  await audit(kid.page, "library-undo");
+  await undo.click();
+  await heart(true).waitFor();
+  for (let i = 0; i < 30 && (await lovedOne())?.rating !== "loved"; i++) await kid.page.waitForTimeout(150);
+  assert.equal((await lovedOne())?.rating, "loved", "Undo puts the heart back");
+  await heart(true).click();
+  await undo.waitFor();
+  for (let i = 0; i < 30 && (await lovedOne())?.rating; i++) await kid.page.waitForTimeout(150);
+  const kept = await lovedOne();
+  assert.ok(kept, "the heart off: still on their list");
+  assert.deepEqual([kept.status, kept.rating], ["watched", null]);
+  await kid.page.getByRole("status").waitFor({ state: "detached", timeout: 8000 });
+
   fs.writeFileSync(`${out}/lists-results.json`, JSON.stringify({ errors, audits }, null, 2));
   await browser.close();
   if (errors.length || audits.some((a) => a.violations.length))

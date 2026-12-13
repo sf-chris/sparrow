@@ -254,6 +254,21 @@ fs.mkdirSync(out, { recursive: true });
   await page.getByRole("button", { name: "Covers", exact: true }).click();
   await expect(page.locator(".cover-card")).toHaveCount(all);
   await snapshot("library-covers", true, [390, 1440]);
+  // Each card's status and Request sit level across its row, however long the titles.
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.waitForTimeout(150);
+    const uneven = await page.$$eval(".lib-card", (cards) => {
+      const rows = new Map();
+      for (const card of cards) {
+        const top = Math.round(card.getBoundingClientRect().top);
+        const mine = card.querySelector(".lib-card-mine").getBoundingClientRect().top;
+        rows.set(top, [...(rows.get(top) || []), mine]);
+      }
+      return [...rows.values()].filter((tops) => Math.max(...tops) - Math.min(...tops) > 1).length;
+    });
+    assert.equal(uneven, 0, `covers level across each row at ${width}`);
+  }
   // The view is remembered.
   await go("/library");
   await expect(page.locator(".cover-card")).toHaveCount(all);

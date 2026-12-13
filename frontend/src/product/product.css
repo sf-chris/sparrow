@@ -6975,86 +6975,27 @@ button.link:hover {
 
 /* ─── Library: what's here in colour, the rest grey ─────────────── */
 
-.library .page-head {
-  margin-bottom: 0;
-}
 .lib-tools {
   position: sticky;
   top: calc(4rem + 3px);
   z-index: 12;
-  padding-top: 0.85rem;
+  margin-top: -0.6rem;
   background: var(--paper);
 }
-.lib-row-top {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-.lib-search {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 0.6rem;
-  min-width: 0;
-  height: 2.75rem;
-  padding: 0 0.45rem 0 0.85rem;
-  border: 2px solid var(--ink);
-  border-radius: var(--pill);
-  background: var(--paper-lift);
-  color: var(--ink);
-  cursor: text;
-  transition: box-shadow 0.15s;
-}
-.lib-search:focus-within {
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 75%, transparent);
-}
-.lib-search > svg {
-  flex: none;
-  color: var(--ink-2);
-}
-.lib-search input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 1.0625rem;
-  font-weight: 650;
-}
-.lib-search input::placeholder {
-  color: var(--ink-3);
-  font-weight: 550;
-}
-.lib-search input::-webkit-search-cancel-button {
-  display: none;
-}
-.lib-key {
-  flex: none;
-  margin-right: 0.4rem;
-  padding: 0.05rem 0.45rem;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  color: var(--ink-3);
-  font: inherit;
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-.lib-clear {
+/* Clearing the search: a small round button inside the box, as on Find. */
+.finder-clear {
   display: grid;
   flex: none;
   place-items: center;
-  width: 1.9rem;
-  height: 1.9rem;
+  width: 2rem;
+  height: 2rem;
   border: 0;
   border-radius: 50%;
   background: var(--paper-sink);
   color: var(--ink);
   cursor: pointer;
 }
-.lib-clear:hover {
+.finder-clear:hover {
   background: var(--ink);
   color: var(--paper);
 }
@@ -7062,18 +7003,19 @@ button.link:hover {
   display: inline-flex;
   flex: none;
   gap: 2px;
-  padding: 3px;
-  border: 2px solid var(--ink);
-  border-radius: var(--pill);
+  padding: 2px;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper-lift);
 }
 .lib-view button {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  height: 2.15rem;
-  padding: 0 0.8rem;
+  height: calc(2.5rem - 7px);
+  padding: 0 0.75rem;
   border: 0;
-  border-radius: var(--pill);
+  border-radius: 4px;
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -7095,8 +7037,7 @@ button.link:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem 1rem;
+  gap: 0.6rem 0.35rem;
   padding: 0.65rem 0;
   border-bottom: 2px solid var(--ink);
 }
@@ -7105,6 +7046,9 @@ button.link:hover {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+.lib-chips {
+  margin-right: auto;
 }
 .lib-chips button {
   display: inline-flex;
@@ -7269,24 +7213,28 @@ button.link:hover {
 }
 .lib-card {
   display: grid;
-  align-content: start;
-  gap: 0.45rem;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0.5rem;
   min-width: 0;
 }
 .lib-card .cover-card {
   justify-items: stretch;
+  align-content: start;
 }
-.lib-card-foot {
+.lib-card-mine,
+.lib-card-act {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
   min-width: 0;
 }
-.lib-card-foot .lib-request {
+.lib-card-act .lib-request {
   min-height: 2rem;
   padding: 0 0.8rem;
   font-size: var(--t-meta);
+}
+.lib-card-act .lib-quiet {
+  line-height: 2rem;
 }
 .lib-more {
   display: flex;
@@ -7315,16 +7263,31 @@ button.link:hover {
   .lib-tools {
     top: calc(3.5rem + 3px);
   }
-  .lib-view button span,
-  .lib-key {
+  .lib-view button span {
     display: none;
   }
   .lib-view button {
     padding: 0 0.65rem;
   }
+  /* Phone: the show chips (scrolling) with List/Covers beside them, then the
+     dropdowns. */
   .lib-filters {
     display: grid;
-    gap: 0.55rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "chips view"
+      "dds dds";
+    gap: 0.55rem 0.5rem;
+  }
+  .lib-chips {
+    grid-area: chips;
+    margin-right: 0;
+  }
+  .lib-view {
+    grid-area: view;
+  }
+  .lib-dropdowns {
+    grid-area: dds;
   }
   .lib-chips,
   .lib-dropdowns {
@@ -7333,6 +7296,10 @@ button.link:hover {
     padding: 2px var(--gutter);
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  .lib-chips {
+    margin-right: 0;
+    padding-right: 0;
   }
   .lib-chips::-webkit-scrollbar,
   .lib-dropdowns::-webkit-scrollbar {
@@ -7349,12 +7316,99 @@ button.link:hover {
   .lib-covers {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .lib-card-foot .dd-pill .dot {
+  .lib-card-mine .dd-pill .dot {
     display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .heart {
     transition: none;
+  }
+}
+
+/* Undo: a bar at the foot of the screen for a few seconds after something is
+   taken away. Above the tab bar on a phone. */
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  z-index: 140;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--gutter));
+  padding: 0.55rem 0.55rem 0.55rem 1.1rem;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--reverse);
+  color: var(--on-reverse);
+  box-shadow: 0 14px 32px -10px oklch(0% 0 0 / 0.45);
+  font-size: var(--t-small);
+  font-weight: 600;
+  transform: translateX(-50%);
+  animation: undo-in 0.2s var(--ease);
+}
+@keyframes undo-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+.undo-text {
+  min-width: 0;
+}
+.undo-text strong {
+  font-weight: 800;
+}
+.undo-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.3rem;
+  padding: 0 0.9rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--reverse-accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.undo-button:hover {
+  filter: brightness(1.06);
+}
+.undo-button:focus-visible {
+  outline: 3px solid var(--on-reverse);
+  outline-offset: 2px;
+}
+/* The time left, running out along the bottom edge. */
+.undo-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--reverse-accent);
+  transform-origin: left;
+  animation: undo-time linear forwards;
+}
+.undo-bar.held .undo-time {
+  animation-play-state: paused;
+}
+@keyframes undo-time {
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (max-width: 47.99rem) {
+  .undo-bar {
+    bottom: calc(4.9rem + env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .undo-bar {
+    animation: none;
   }
 }

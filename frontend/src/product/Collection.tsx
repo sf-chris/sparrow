@@ -1,5 +1,5 @@
 import { useWebSocket } from "../hooks/useWebSocket";
-import { useMemo, useEffect, useState, type ReactNode } from "react";
+import { useMemo, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Link,
   useLocation,
@@ -8,7 +8,17 @@ import {
 } from "react-router-dom";
 import { ArrowRight, Heart, LayoutGrid, List, Play, Search, X } from "lucide-react";
 import { Dropdown } from "./Dropdown";
-import { STATUSES, mark, statusChoices, verdictOf, type Entry, type Status } from "./marks";
+import {
+  STATUSES,
+  restoreMarks,
+  sendMarks,
+  statusChoices,
+  unrateMarks,
+  verdictOf,
+  type Entry,
+  type Status,
+} from "./marks";
+import { useUndo } from "./Undo";
 import { Circled, Still } from "./Brand";
 import { api, post, type Item, type Job, type User } from "./api";
 import { PickCard, Row, type Pick as Suggestion, type Reason, type Verdict } from "./ForYou";
@@ -376,6 +386,7 @@ export default function Collection({ user }: { user: User }) {
   // Typed text stays local: syncing it back from a lagging address drops letters.
   const [search, setSearch] = useState(query);
   const [shown, setShown] = useState(PAGE);
+  const [undoBar, offerUndo] = useUndo();
   function filter(key: string, value: string) {
     // History updates before React finishes the navigation render. Reading it
     // here keeps a preceding change when the next arrives during that render.
@@ -539,37 +550,85 @@ export default function Collection({ user }: { user: User }) {
       at: Date.now() / 1000,
     };
   }
-  function send(t: LibraryTitle, verdict: string) {
+  // Marks go one at a time, in order (an Undo follows what it undoes); the
+  // list is read again once none are waiting.
+  const queue = useRef(Promise.resolve());
+  const waiting = useRef(0);
+  function send(t: LibraryTitle, verdicts: string[]) {
     if (!t.tmdb_id) return;
-    mark(t.media_type, t.tmdb_id, verdict).then(
-      () => void diary.refresh(),
-      () => void diary.refresh(),
-    );
+    const { media_type, tmdb_id } = t;
+    waiting.current++;
+    const done = () => {
+      if (--waiting.current === 0) void diary.refresh();
+    };
+    queue.current = queue.current.then(() => sendMarks(media_type, tmdb_id!, verdicts)).then(done, done);
+  }
+  /** Put a title back as it was before a change, here at once and on the server. */
+  function restore(t: LibraryTitle, prev: Entry | undefined, removed: boolean) {
+    const list = (diary.data?.titles || []).filter((e) => e.key !== t.key);
+    diary.setData({ ...(diary.data || { titles: [] }), titles: prev ? [...list, prev] : list });
+    send(t, restoreMarks(prev, removed));
   }
   function setStatus(t: LibraryTitle, value: Status | "remove" | "") {
     if (!value) return;
-    if (value === "remove")
-      changeDiary(t.key, () => null);
+    const prev = t.entry;
+    if (value === "remove") changeDiary(t.key, () => null);
     else
       changeDiary(
         t.key,
-        (e) => ({ ...e, status: value, rating: value === "not_for_me" ? null : e.rating }),
+        (e) => ({
+          ...e,
+          status: value,
+          verdict: verdictOf(value),
+          rating: value === "not_for_me" ? null : e.rating,
+        }),
         blank(t),
       );
-    send(t, verdictOf(value));
+    send(t, [verdictOf(value)]);
+    const label = STATUSES.find((s) => s.value === value)?.label;
+    offerUndo(
+      value === "remove" ? (
+        <>
+          Took <strong>{t.title}</strong> off your list
+        </>
+      ) : prev ? (
+        <>
+          <strong>{t.title}</strong> is now {label}
+        </>
+      ) : (
+        <>
+          Added <strong>{t.title}</strong> to your list
+        </>
+      ),
+      () => restore(t, prev, value === "remove"),
+    );
   }
   function toggleLoved(t: LibraryTitle) {
-    const loved = t.entry?.rating === "loved";
+    const prev = t.entry;
+    if (prev?.rating === "loved") {
+      // Off: it stays on their list (Watched, if the heart was all there was).
+      const marks = unrateMarks(prev);
+      changeDiary(t.key, (e) => ({ ...e, rating: null, verdict: marks.length > 1 ? "seen" : e.verdict }));
+      send(t, marks);
+      offerUndo(
+        <>
+          Took the heart off <strong>{t.title}</strong>
+        </>,
+        () => restore(t, prev, false),
+      );
+      return;
+    }
     changeDiary(
       t.key,
       (e) => ({
         ...e,
-        rating: loved ? null : "loved",
-        status: !loved && e.status === "not_for_me" ? "watched" : e.status,
+        rating: "loved",
+        status: e.status === "not_for_me" ? "watched" : e.status,
+        verdict: !e.verdict || e.verdict === "dismiss" ? "liked" : e.verdict,
       }),
       { ...blank(t), status: "watched" },
     );
-    send(t, loved ? "unrate" : "liked");
+    send(t, ["liked"]);
   }
 
   const coming = (requests.data || [])
@@ -735,19 +794,49 @@ export default function Collection({ user }: { user: User }) {
   const nothing =
     !loading && !titles.length && !shelf.data?.coming.length;
   const filtered = !!(query || type || status || show);
-  const where = (w: Where) => titles.filter((t) => t.where === w).length;
-  const lede =
-    !loading && titles.length > 0
-      ? [
-          `${where("here").toLocaleString()} here`,
-          where("coming") && `${where("coming").toLocaleString()} coming`,
-          where("not_here") && `${where("not_here").toLocaleString()} more on your list`,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : undefined;
+  const clear = () => {
+    setSearch("");
+    filter("q", "");
+  };
   return (
-    <Page title="Library" lede={lede} className="library">
+    <main id="main-content" className="page guide library">
+      {/* The same band and search box as Tonight. */}
+      <header className="dayband home-band">
+        <div className="dayband-inner">
+          <h1 className="display">Library</h1>
+          {titles.length > 0 && (
+            <form className="finder" role="search" onSubmit={(event) => event.preventDefault()}>
+              <label className="finder-field">
+                <Search size={24} strokeWidth={2.25} aria-hidden="true" />
+                <span className="finder-input">
+                  <input
+                    type="search"
+                    data-search
+                    aria-label="Search the library"
+                    placeholder={`Search ${titles.length.toLocaleString()} titles`}
+                    maxLength={200}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={search}
+                    onChange={(event) => {
+                      setSearch(event.target.value);
+                      filter("q", event.target.value);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && search) clear();
+                    }}
+                  />
+                </span>
+                {search && (
+                  <button type="button" className="finder-clear" aria-label="Clear the search" onClick={clear}>
+                    <X size={16} strokeWidth={2.75} />
+                  </button>
+                )}
+              </label>
+            </form>
+          )}
+        </div>
+      </header>
       <ErrorNote error={resource.error} retry={resource.refresh} />
       {loading ? (
         (resource.loading || diary.loading) && <Loading page label="Loading the library" />
@@ -783,67 +872,6 @@ export default function Collection({ user }: { user: User }) {
       ) : (
         <section className="lib" aria-label="Collection">
           <div className="lib-tools">
-            <div className="lib-row-top">
-              <label className="lib-search">
-                <Search size={19} strokeWidth={2.4} aria-hidden="true" />
-                <input
-                  type="search"
-                  data-search
-                  aria-label="Search the library"
-                  placeholder={`Search ${titles.length.toLocaleString()} titles`}
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                    filter("q", event.target.value);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape" && search) {
-                      setSearch("");
-                      filter("q", "");
-                    }
-                  }}
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    className="lib-clear"
-                    aria-label="Clear the search"
-                    onClick={() => {
-                      setSearch("");
-                      filter("q", "");
-                    }}
-                  >
-                    <X size={15} strokeWidth={2.75} />
-                  </button>
-                ) : (
-                  <kbd className="lib-key" aria-hidden="true">
-                    /
-                  </kbd>
-                )}
-              </label>
-              <div className="lib-view" role="group" aria-label="View">
-                <button
-                  type="button"
-                  aria-pressed={view === "list"}
-                  title="List"
-                  onClick={() => setView("list")}
-                >
-                  <List size={17} strokeWidth={2.5} aria-hidden="true" />
-                  <span>List</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={view === "covers"}
-                  title="Covers"
-                  onClick={() => setView("covers")}
-                >
-                  <LayoutGrid size={16} strokeWidth={2.5} aria-hidden="true" />
-                  <span>Covers</span>
-                </button>
-              </div>
-            </div>
             <div className="lib-filters">
               <div className="lib-chips" role="group" aria-label="Show">
                 {(
@@ -907,6 +935,26 @@ export default function Collection({ user }: { user: User }) {
                   ]}
                 />
               </div>
+              <div className="lib-view" role="group" aria-label="View">
+                <button
+                  type="button"
+                  aria-pressed={view === "list"}
+                  title="List"
+                  onClick={() => setView("list")}
+                >
+                  <List size={17} strokeWidth={2.5} aria-hidden="true" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={view === "covers"}
+                  title="Covers"
+                  onClick={() => setView("covers")}
+                >
+                  <LayoutGrid size={16} strokeWidth={2.5} aria-hidden="true" />
+                  <span>Covers</span>
+                </button>
+              </div>
             </div>
           </div>
           {!items.length ? (
@@ -957,10 +1005,8 @@ export default function Collection({ user }: { user: User }) {
                       </span>
                       {t.item && t.item.state !== "ready" && <Flag value={t.item.state} />}
                     </Link>
-                    <div className="lib-card-foot">
-                      {mine(t)}
-                      {t.where !== "here" && action(t)}
-                    </div>
+                    <div className="lib-card-mine">{mine(t)}</div>
+                    <div className="lib-card-act">{t.where !== "here" && action(t)}</div>
                   </li>
                 );
               })}
@@ -1029,6 +1075,7 @@ export default function Collection({ user }: { user: User }) {
           )}
         </section>
       )}
-    </Page>
+      {undoBar}
+    </main>
   );
 }

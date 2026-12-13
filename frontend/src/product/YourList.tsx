@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, post } from "./api";
 import { Cover, Page } from "./ui";
 import { Dropdown } from "./Dropdown";
-import { statusChoices } from "./marks";
+import { restoreMarks, sendMarks, statusChoices, unrateMarks } from "./marks";
+import { useUndo } from "./Undo";
 
 type Mark = "liked" | "seen" | "want";
 type Status = "watching" | "watched" | "want" | "dropped" | "not_for_me";
@@ -109,6 +110,7 @@ export default function YourList() {
     return () => clearInterval(timer);
   }, [running]);
 
+  const [undoBar, offerUndo] = useUndo();
   function change(entry: Entry, value: string) {
     if (!list) return;
     const verdict = value === "remove" ? "remove" : CHOICES.find(([v]) => v === value)?.[2];
@@ -127,37 +129,69 @@ export default function YourList() {
                 }
               : t,
           );
-    send(entry, verdict, titles);
+    send(entry, [verdict], titles);
+    const label = CHOICES.find(([v]) => v === value)?.[1];
+    offerUndo(
+      value === "remove" ? (
+        <>
+          Took <strong>{entry.title}</strong> off your list
+        </>
+      ) : (
+        <>
+          <strong>{entry.title}</strong> is now {label}
+        </>
+      ),
+      () => restore(entry, value === "remove"),
+    );
   }
-  /** Loved or Didn’t like, apart from where they are with it; again takes it away. */
+  /** Loved or Didn’t like, apart from where they are with it; again takes it
+   *  away, and the title stays on the list. */
   function rate(entry: Entry, rating: "loved" | "disliked") {
     if (!list) return;
     const off = entry.rating === rating;
-    const verdict = off ? "unrate" : RATES.find(([r]) => r === rating)![2];
+    const marks = off ? unrateMarks(entry) : [RATES.find(([r]) => r === rating)![2]];
     const titles = list.titles.map((t) =>
       t.key === entry.key
         ? {
             ...t,
             rating: off ? null : rating,
+            verdict: off && marks.length > 1 ? "seen" : t.verdict,
             // Rated: watched after all, unless they said where they are.
             status: !off && t.status === "not_for_me" ? ("watched" as Status) : t.status,
           }
         : t,
     );
-    send(entry, verdict, titles);
+    send(entry, marks, titles);
+    if (off)
+      offerUndo(
+        <>
+          Took {rating === "loved" ? "Loved" : "Didn’t like"} off <strong>{entry.title}</strong>
+        </>,
+        () => restore(entry, false),
+      );
   }
-  function send(entry: Entry, verdict: string, titles: Entry[]) {
-    if (!list) return;
-    setList({ ...list, titles });
-    post("/recommendations/feedback", {
-      media_type: entry.media_type,
-      tmdb_id: entry.tmdb_id,
-      verdict,
-      reason: "",
-    }).then(load, (e) => {
-      setError((e as Error).message);
-      load();
-    });
+  /** Put a title back as it was (Undo). */
+  function restore(prev: Entry, removed: boolean) {
+    setList((now) =>
+      now && { ...now, titles: [...now.titles.filter((t) => t.key !== prev.key), prev] },
+    );
+    send(prev, restoreMarks(prev, removed));
+  }
+  // Marks go one at a time, in order; the list is read again once none wait.
+  const queue = useRef(Promise.resolve());
+  const waiting = useRef(0);
+  function send(entry: Entry, verdicts: string[], titles?: Entry[]) {
+    if (titles && list) setList({ ...list, titles });
+    waiting.current++;
+    const done = () => {
+      if (--waiting.current === 0) load();
+    };
+    queue.current = queue.current
+      .then(() => sendMarks(entry.media_type, entry.tmdb_id, verdicts))
+      .then(done, (e) => {
+        setError((e as Error).message);
+        done();
+      });
   }
 
   const titles = useMemo(
@@ -318,6 +352,7 @@ export default function YourList() {
           Show more
         </button>
       )}
+      {undoBar}
     </Page>
   );
 }
