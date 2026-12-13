@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, post } from "./api";
 import { Cover, Page } from "./ui";
 
@@ -60,25 +61,20 @@ const CONTENT_NAME: Record<Content, string> = {
   asked: "Asked for",
   not_stored: "Not stored",
 };
-/** One title's status, as its menu offers it, and the mark each sends. */
-const CHOICES: [string, string, string][] = [
+/** Where they are with a title, as its menu offers it, and the mark each
+ *  sends. What they thought is apart: the thumbs beside it. */
+const CHOICES: [Status, string, string][] = [
+  ["want", "To watch", "want"],
   ["watching", "Watching", "watching"],
   ["watched", "Watched", "seen"],
-  ["loved", "Loved", "liked"],
-  ["disliked", "Didn’t like", "disliked"],
-  ["want", "To watch", "want"],
   ["dropped", "Dropped", "dropped"],
   ["not_for_me", "Not for me", "dismiss"],
 ];
-const STATUS_OF: Record<string, [Status, Entry["rating"]]> = {
-  watching: ["watching", null],
-  watched: ["watched", null],
-  loved: ["watched", "loved"],
-  disliked: ["watched", "disliked"],
-  want: ["want", null],
-  dropped: ["dropped", null],
-  not_for_me: ["not_for_me", null],
-};
+/** A rating and the mark it sends. */
+const RATES: ["loved" | "disliked", string, "liked" | "disliked"][] = [
+  ["loved", "Loved", "liked"],
+  ["disliked", "Didn’t like", "disliked"],
+];
 const SHOW = 120;
 
 /** Your list: what you watch, rate and want to watch. Watching in Sparrow
@@ -120,9 +116,36 @@ export default function YourList() {
         ? list.titles.filter((t) => t.key !== entry.key)
         : list.titles.map((t) =>
             t.key === entry.key
-              ? { ...t, status: STATUS_OF[value][0], rating: STATUS_OF[value][1], verdict }
+              ? {
+                  ...t,
+                  status: value as Status,
+                  // Not for me and a rating don't go together.
+                  rating: value === "not_for_me" ? null : t.rating,
+                  verdict,
+                }
               : t,
           );
+    send(entry, verdict, titles);
+  }
+  /** Loved or Didn’t like, apart from where they are with it; again takes it away. */
+  function rate(entry: Entry, rating: "loved" | "disliked") {
+    if (!list) return;
+    const off = entry.rating === rating;
+    const verdict = off ? "unrate" : RATES.find(([r]) => r === rating)![2];
+    const titles = list.titles.map((t) =>
+      t.key === entry.key
+        ? {
+            ...t,
+            rating: off ? null : rating,
+            // Rated: watched after all, unless they said where they are.
+            status: !off && t.status === "not_for_me" ? ("watched" as Status) : t.status,
+          }
+        : t,
+    );
+    send(entry, verdict, titles);
+  }
+  function send(entry: Entry, verdict: string, titles: Entry[]) {
+    if (!list) return;
     setList({ ...list, titles });
     post("/recommendations/feedback", {
       media_type: entry.media_type,
@@ -232,7 +255,7 @@ export default function YourList() {
       {titles.length > 0 && (
         <ul className="covers list-covers">
           {titles.slice(0, shown).map((t) => (
-            <li key={t.key} className="pick">
+            <li key={t.key} className="pick level">
               <Link
                 className="cover-card"
                 data-nav
@@ -256,19 +279,38 @@ export default function YourList() {
                     .join(" · ")}
                 </span>
               </Link>
-              <select
-                className="list-status"
-                aria-label={`${t.title}: on your list as`}
-                value={t.rating || t.status}
-                onChange={(event) => change(t, event.target.value)}
-              >
-                {CHOICES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-                <option value="remove">Take off your list</option>
-              </select>
+              <span className="list-controls">
+                <select
+                  className="list-status"
+                  aria-label={`${t.title}: on your list as`}
+                  value={t.status}
+                  onChange={(event) => change(t, event.target.value)}
+                >
+                  {CHOICES.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                  <option value="remove">Take off your list</option>
+                </select>
+                {RATES.map(([rating, label]) => {
+                  const on = t.rating === rating;
+                  const Icon = rating === "loved" ? ThumbsUp : ThumbsDown;
+                  return (
+                    <button
+                      key={rating}
+                      type="button"
+                      className={`icon-button list-rate ${on ? "on" : ""}`}
+                      aria-pressed={on}
+                      aria-label={`${label}: ${t.title}`}
+                      title={label}
+                      onClick={() => rate(t, rating)}
+                    >
+                      <Icon size={15} strokeWidth={2.25} fill={on ? "currentColor" : "none"} />
+                    </button>
+                  );
+                })}
+              </span>
             </li>
           ))}
         </ul>

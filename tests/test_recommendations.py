@@ -581,14 +581,14 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
             "media_type": "movie", "tmdb_id": 1, "verdict": "liked"})
         self.assertNotIn("movie:1", [r["key"] for r in liked.json()["rate"]])
         verdict = await self.client.get("/api/v1/recommendations/verdict/movie/1")
-        self.assertEqual(verdict.json(), {"verdict": "liked", "reason": ""})
+        self.assertEqual(verdict.json(), {"verdict": "", "rating": "liked", "reason": ""})
         # Seen it from a shelf takes it off the shelf.
         shelf = view["shelves"][0]["titles"][0]
         after = (await self.client.post("/api/v1/recommendations/feedback", json={
             "media_type": shelf["media_type"], "tmdb_id": shelf["tmdb_id"], "verdict": "disliked"})).json()
         self.assertNotIn(shelf["key"], [c["key"] for s in after["shelves"] for c in s["titles"]])
         cleared = await self.client.post("/api/v1/recommendations/feedback", json={
-            "media_type": "movie", "tmdb_id": 1, "verdict": "clear"})
+            "media_type": "movie", "tmdb_id": 1, "verdict": "unrate"})
         self.assertIn("movie:1", [r["key"] for r in cleared.json()["rate"]])
         kinds = {(s.key, s.kind) for s in self.recs.signals(self.owner)}
         self.assertIn((shelf["key"], "disliked"), kinds)

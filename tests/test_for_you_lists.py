@@ -107,6 +107,37 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(t["title"] for t in mine["titles"]))
         self.assertEqual(mine["counts"]["want"], 1)
 
+    async def test_loved_and_to_watch_go_together(self):
+        """What they thought and where they are with it are apart: Loved and
+        To watch is a rewatch; taking one away leaves the other."""
+        self.recs.catalog.fetch = fetch
+        mark = lambda verdict, reason="": self.recs.feedback(  # noqa: E731
+            self.owner["id"], Feedback(media_type="movie", tmdb_id=1, verdict=verdict, reason=reason))
+        entry = lambda: next(t for t in self.recs.diary(self.owner)["titles"] if t["key"] == "movie:1")  # noqa: E731
+        mark("liked")
+        self.assertEqual((entry()["status"], entry()["rating"]), ("watched", "loved"))
+        mark("want")
+        self.assertEqual((entry()["status"], entry()["rating"]), ("want", "loved"))
+        self.assertEqual(self.recs.verdict(self.owner["id"], "movie", 1), {"verdict": "want", "rating": "liked",
+                                                                          "reason": ""})
+        kinds = {s.kind for s in self.recs.signals(self.owner) if s.key == "movie:1"}
+        self.assertEqual(kinds, {"liked", "wanted"})
+        mark("clear")  # off To watch: still Loved, so watched
+        self.assertEqual((entry()["status"], entry()["rating"]), ("watched", "loved"))
+        mark("want")
+        mark("unrate")  # the rating taken away: still To watch
+        self.assertEqual((entry()["status"], entry()["rating"]), ("want", None))
+        mark("disliked", "slow")
+        self.assertEqual(self.recs.verdict(self.owner["id"], "movie", 1), {"verdict": "want", "rating": "disliked",
+                                                                          "reason": "slow"})
+        mark("dismiss", "dark")  # Not for me replaces a rating
+        self.assertEqual(self.recs.verdict(self.owner["id"], "movie", 1), {"verdict": "dismiss", "rating": "",
+                                                                          "reason": "dark"})
+        mark("liked")  # and a rating replaces Not for me
+        self.assertEqual((entry()["status"], entry()["rating"]), ("watched", "loved"))
+        mark("remove")
+        self.assertFalse(any(t["key"] == "movie:1" for t in self.recs.diary(self.owner)["titles"]))
+
     async def test_a_rating_replaces_an_older_mark_but_seen_doesnt(self):
         self.recs.catalog.fetch = fetch
         self.recs.soon = lambda *a: None

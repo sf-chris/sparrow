@@ -6025,6 +6025,43 @@ button.link:hover {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
 }
+/* Where they are with it, then what they thought: two thumbs, apart. */
+.list-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.05rem;
+  width: 100%;
+  margin-top: 0.4rem;
+}
+.list-controls .list-status {
+  flex: 0 1 auto;
+  width: 7.4rem;
+  min-width: 0;
+  margin: 0 0.2rem 0 0;
+}
+.list-rate {
+  width: 1.65rem;
+  height: 1.85rem;
+}
+.list-rate.on {
+  color: var(--ink);
+}
+/* Cards with a state under them: the state and controls sit at the foot,
+   level across a row, however many lines a title takes. */
+.pick.level {
+  display: flex;
+  flex-direction: column;
+}
+.pick.level > .cover-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.pick.level .content-state {
+  margin-top: auto;
+  padding-top: 0.15rem;
+}
 .list-more {
   margin-top: 1rem;
 }
@@ -6565,7 +6602,7 @@ button.link:hover {
   .home-columns > .guide-main > * { order: 5; }
   .home-columns [aria-labelledby="for-you"] { order: 6; }
   .home-columns [aria-labelledby="tonight"] { order: 1; }
-  .home-columns [aria-labelledby="up-next"] { order: 2; }
+  .home-columns [aria-labelledby="collection"] { order: 2; }
   .home-columns [aria-labelledby="requested"] { order: 3; }
   .home-columns [aria-labelledby="waiting"] { order: 4; }
 }

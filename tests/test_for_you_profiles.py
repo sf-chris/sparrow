@@ -323,7 +323,7 @@ class PageTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(prompt["ready"])
             self.assertTrue(launch.called)  # a new set, to make their shelf
         verdict = (await self.client.get("/api/v1/recommendations/verdict/movie/4")).json()
-        self.assertEqual(verdict, {"verdict": "disliked", "reason": "dark"})
+        self.assertEqual(verdict, {"verdict": "", "rating": "disliked", "reason": "dark"})
         work = await self.recs.prepare(self.owner, self.recs.row(self.owner["id"]))
         self.assertEqual(work["taste"].limits, {"dark": {"max": 3.5}})
         picks = [{"id": k, "title": name(k), "reason": "Crime, like what you watched"}

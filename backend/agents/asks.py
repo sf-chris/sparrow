@@ -121,12 +121,15 @@ class Asks:
                 "VALUES (?,?,?,?,?,?,'open',?) ON CONFLICT(user_id, media_type, tmdb_id) DO UPDATE SET "
                 "state='open', at=excluded.at, answered_by='', answered_at=0, title=excluded.title",
                 (user["id"], body.media_type, body.tmdb_id, t.title, str(t.year or ""), t.poster_path or "", now))
-            # On their list to watch, unless they've said something already.
-            mark = db.execute("SELECT verdict FROM recommendation_feedback WHERE user_id=? AND media_type=? AND "
-                              "tmdb_id=?", (user["id"], body.media_type, body.tmdb_id)).fetchone()
-            if not mark or mark["verdict"] in ("removed", "dismiss"):
-                db.execute("INSERT OR REPLACE INTO recommendation_feedback(user_id, media_type, tmdb_id, verdict, "
-                           "at, reason) VALUES (?,?,?,'want',?,'')", (user["id"], body.media_type, body.tmdb_id, now))
+            # On their list to watch, unless they've said where they are with it
+            # already (a rating stays as it is).
+            mark = db.execute("SELECT verdict, at, rating, rated_at FROM recommendation_feedback WHERE user_id=? "
+                              "AND media_type=? AND tmdb_id=?", (user["id"], body.media_type, body.tmdb_id)).fetchone()
+            from .recommendations import put_mark, split_mark
+
+            status = split_mark(mark)[0] if mark else ""
+            if status in ("", "removed", "dismiss"):
+                put_mark(db, user["id"], body.media_type, body.tmdb_id, "want", at=now)
         log.info("Title asked for", extra={"user": user["id"], "title": key})
         return {"asked": True}
 

@@ -59,9 +59,9 @@ const headers = { "X-Sparrow-Request": "1" };
   await say(kid, "movie", 103, "seen");
   await say(kid, "tv", 104, "seen");
 
-  // Home: what's here, the picks from it first; nothing from the wider catalogue.
+  // Home: For you is what's here, best first; nothing from the wider catalogue.
   await kid.page.goto(base + "/");
-  const row = kid.page.locator("section:has(#in-the-collection)");
+  const row = kid.page.locator("section:has(#for-you-here)");
   await row.locator("a.cover-card").first().waitFor({ timeout: 30000 });
   const hrefs = await row.locator("a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
   const here = await (await kid.ctx.request.get(base + "/api/v1/catalogue")).json();
@@ -76,9 +76,9 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(await kid.page.locator(".for-you").count(), 0, "no picks from beyond the collection");
   await kid.page.screenshot({ path: `${out}/guide-watch-only.png` });
   await audit(kid.page, "guide-watch-only");
-  // The collection starts on the first screen.
+  // For you starts on the first screen.
   const top = await row.evaluate((section) => section.getBoundingClientRect().top);
-  assert.ok(top <= 710, `the collection starts on the first screen (${Math.round(top)})`);
+  assert.ok(top <= 710, `For you starts on the first screen (${Math.round(top)})`);
   await kid.page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await wide(kid.page), false, "Guide with For you: no sideways scroll at 390");
   await kid.page.screenshot({ path: `${out}/guide-watch-only-390.png` });

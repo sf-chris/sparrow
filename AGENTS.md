@@ -96,10 +96,13 @@ Everything new lives in `backend/agents/`:
   each person's list are separate things: the collection (stored titles, plus
   what's coming and, for people who can request, titles no longer stored) is
   shared; Your list (`/your-list`, `recommendations.diary`) is theirs alone and
-  is exactly what For you reads. Every title on it has a status (Watching,
-  Watched, To watch, Dropped, Not for me), a rating (Loved, Didn't like) and
-  where it stands (stored, coming, asked for, not stored), chosen from a menu
-  on each cover or taken off the list (`remove`, which also forgets earlier
+  is exactly what For you reads. Every title on it has a status (To watch,
+  Watching, Watched, Dropped, Not for me) and, apart from it, a rating
+  (Loved, Didn't like: Loved and To watch is a rewatch; Not for me and a
+  rating replace each other), kept in one row (`put_mark`, `split_mark`;
+  `unrate` takes the rating away, `clear` the status), and where it stands
+  (stored, coming, asked for, not stored); a menu on each cover sets the
+  status, thumbs beside it the rating, or it comes off the list (`remove`, which also forgets earlier
   watches, requests and follows of it: someone else watched on their
   account). Watching in Sparrow adds titles by itself (finished: Watched; part
   way: Watching; a tenth or less and a month untouched: Dropped). Marks come
@@ -112,9 +115,9 @@ Everything new lives in `backend/agents/`:
   requested a children's film look like a child; follows count while they
   last. People who can only watch get For you from what's stored (code only,
   no model, refreshed as they watch; `GET …/here`), never more grown-up than
-  the ratings they already watch once three rated titles show it, first in
-  Home's In the collection row (everyone gets that row from `…/here`; New for
-  you leaves out what's here); in search and on a title page they Ask for a
+  the ratings they already watch once three rated titles show it, as For you
+  on their Home (New for you, for everyone else, leaves out what's here); in
+  search and on a title page they Ask for a
   title that isn't here (`asks.py`): it shows under Asked for on
   administrators' Home, with Request and Not now, and closes by itself once
   requested or stored. Without a TMDB key For you shows the steps to connect

@@ -34,7 +34,7 @@ if(needsSetup){
 await page.getByLabel('Username',{exact:true}).fill('owner');await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');await page.getByRole('button',{name:needsSetup?'Create owner account':'Sign in',exact:true}).click();
 if(needsSetup){await page.getByRole('button',{name:'Continue setup',exact:true}).waitFor();await page.screenshot({path:path.join(out,'owner-defaults-desktop.png')});await page.getByRole('button',{name:'Continue setup',exact:true}).click();await page.getByRole('button',{name:'Finish later',exact:true}).click();}
 await page.getByRole('heading',{level:1,name:/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/}).waitFor({timeout:10000}).catch(async()=>{const welcome=page.getByRole('button',{name:'Continue',exact:true});if(await welcome.isVisible())await welcome.click();});
-await page.getByRole('heading',{name:'In the collection',exact:true}).waitFor();
+await page.getByRole('heading',{name:'Collection',exact:true}).waitFor();
 await page.screenshot({path:path.join(out,'home-desktop.png'),fullPage:true});
 await page.goto(url+'/library');await page.getByRole('link',{name:'Open The Quiet Planet'}).click();await page.getByRole('heading',{name:'The Quiet Planet',exact:true}).waitFor();
 await page.getByText('Mara Ellison, Tomas Reyes',{exact:false}).first().waitFor();await page.getByRole('button',{name:'Details',exact:true}).click();if(!(await page.getByRole('dialog').getByText('Directed by',{exact:true}).count()))throw new Error('Title details (cast, director) missing');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
