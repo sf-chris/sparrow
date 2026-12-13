@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { post } from "./api";
 import { PickCard, Row, track, type Pick, type Reason, type Verdict } from "./ForYou";
+import { useRememberedState } from "./ui";
 
 type MoreRow = { id: string; title: string; kind: string; titles: Pick[] };
 type Answer = { rows: MoreRow[]; done: boolean; message: string };
+/** What More has added this visit, kept so opening a title and coming
+ *  back still shows it (forgotten on sign-out or a reload). */
+type Kept = { rows: MoreRow[]; done: boolean; note: string; hidden: string[] };
+const NONE: Kept = { rows: [], done: false, note: "", hidden: [] };
 
 /** More at the bottom of Tonight: each press adds a few rows, made from
  *  their taste and what For you found (in code, no model), different each
@@ -16,34 +21,34 @@ export default function MoreRows({
   owned: Set<string>;
   watchOnly?: boolean;
 }) {
-  const [rows, setRows] = useState<MoreRow[]>([]);
+  const [kept, setKept] = useRememberedState<Kept>("/recommendations/more");
+  const { rows, done, note } = kept ?? NONE;
+  const hidden = new Set(kept?.hidden ?? []);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [note, setNote] = useState("");
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const change = (next: Partial<Kept> | ((was: Kept) => Partial<Kept>)) =>
+    setKept((was = NONE) => ({ ...was, ...(typeof next === "function" ? next(was) : next) }));
 
   async function more() {
     setBusy(true);
-    setNote("");
+    change({ note: "" });
     try {
       const answer = await post<Answer>("/recommendations/more", {
         rows: rows.map((row) => row.id),
         seen: rows.flatMap((row) => row.titles.map((t) => t.key)),
       });
-      setRows((was) => [...was, ...answer.rows]);
-      if (answer.done) {
-        setDone(true);
-        setNote(answer.message);
-      }
+      change((was) => ({
+        rows: [...was.rows, ...answer.rows],
+        ...(answer.done ? { done: true, note: answer.message } : {}),
+      }));
     } catch (e) {
-      setNote((e as Error).message || "Couldn’t find more just now. Try again.");
+      change({ note: (e as Error).message || "Couldn’t find more just now. Try again." });
     } finally {
       setBusy(false);
     }
   }
 
   function say(pick: Pick, verdict: Verdict, reason: Reason) {
-    setHidden((was) => new Set(was).add(pick.key));
+    change((was) => ({ hidden: [...was.hidden, pick.key] }));
     post("/recommendations/feedback", {
       media_type: pick.media_type,
       tmdb_id: pick.tmdb_id,

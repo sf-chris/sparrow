@@ -96,6 +96,13 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(await wide(), false);
   await page.locator(".more-end, .more-note").last().scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${out}/more-again.png` });
+  // Open a title from a More row and come back: the rows More added are still there.
+  const moreShown = await page.locator(".more-rows .shelf").count();
+  await page.locator(".more-rows .shelf .pick a.cover-card").first().click();
+  await page.waitForURL((url) => url.pathname !== "/");
+  await page.goBack();
+  await page.locator(".more-rows .shelf").nth(moreShown - 1).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator(".more-rows .shelf").count(), moreShown, "More rows kept on return");
 
   // A shelf with a theme page: See all opens it, read not made, fast. Theme
   // pages are written just after a set; this set's, before the answers and
