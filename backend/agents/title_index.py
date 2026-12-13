@@ -15,6 +15,9 @@ out ("money ball" finds Moneyball, "mony ball" too) or put in where both halves
 are title words ("amazing spiderman" finds The Amazing Spider-Man). Ranking: how
 well known the title is, less a step per typo and half a step for a respaced
 match, plus a lift for the exact title or a title that starts with the query.
+A well-known title also answers to its initials ("lotr", "bttf"), and titles
+found by name bring the rest of their film series when the words typed are in
+the series' name ("indiana" brings Raiders of the Lost Ark).
 No model call.
 """
 
@@ -58,6 +61,13 @@ SHORT_PREFIX = 400  # a word of one to three letters: this many best-known title
 CANDIDATES = 3000  # most a ranking looks at
 MAX_SPLITS = 4  # ways of splitting words in two tried per query
 RESPACED = 0.5  # a respaced match ranks a little below the same title spelled as typed
+INITIALS_VOTES = 1000  # a title needs this many votes to answer to its initials
+INITIALS_LIFT = 1.0  # typing a title's initials: less than its exact name (1.5)
+INITIALS_MOST = 50  # titles kept for one set of initials
+INITIALS_WORDS = 20  # initials that begin a word this many titles hold are a word being typed
+SERIES_STEP = 0.4  # the rest of a film series ranks this far below the title that brought it
+SERIES_FROM = 10  # titles found by name whose film series are looked at
+ARTICLES = ("the", "a", "an")
 
 # One row: (media_type, tmdb_id, title, original_title, year, popularity, votes, rating)
 Row = tuple
@@ -113,6 +123,45 @@ def show_words(tokens: list[str]) -> list[str]:
     return tokens
 
 
+def initials_of(text: str) -> set[str]:
+    """A name's initials, from the part before any subtitle: "The Lord of
+    the Rings: The Two Towers" is "tlotr" and "lotr". Three words or more."""
+    ws = words(re.split(r":| - ", text or "", maxsplit=1)[0])
+    out = set()
+    if len(ws) >= 3:
+        out.add("".join(w[0] for w in ws))
+    if len(ws) >= 4 and ws[0] in ARTICLES:
+        out.add("".join(w[0] for w in ws[1:]))
+    return {k for k in out if len(k) >= 3 and k.isalpha()}
+
+
+def holds(name: str, tokens: list[str], typing: bool) -> bool:
+    """Whether a film series' name holds the words typed: each is one of its
+    words (begun, if still being typed, or within the typo allowance), the
+    words run together are in it ("starwars"), or they're its initials."""
+    ws = words(name)
+    if not ws or not tokens or len("".join(tokens)) < 4 or all(t in ARTICLES for t in tokens):
+        return False
+    last = len(tokens) - 1
+
+    def has(n: int, token: str) -> bool:
+        k = allowance(token)
+        for w in ws:
+            if w == token or _NUMBERS.get(token) == w:
+                return True
+            if typing and n == last and len(token) >= 3 and w.startswith(token):
+                return True
+            if k and OSA.distance(token, w, score_cutoff=k) <= k:
+                return True
+        return False
+
+    if all(has(n, t) for n, t in enumerate(tokens)):
+        return True
+    if "".join(tokens) in "".join(ws):
+        return True
+    return len(tokens) == 1 and tokens[0] in initials_of(name)
+
+
 def allowance(token: str) -> int:
     """Typos a word may carry: none under four letters, one to seven, two after."""
     if token.isdigit():
@@ -132,7 +181,7 @@ class TitleIndex:
     """An immutable, searchable snapshot of the titles. Built in about two
     seconds from 140,000 rows; searched in milliseconds."""
 
-    def __init__(self, rows: Iterable[Row]):
+    def __init__(self, rows: Iterable[Row], initials: bool = True):
         ranked = sorted(rows, key=lambda r: fame(r[6], r[7], r[5]), reverse=True)
         # A title's number is its rank, so every word's title list is already
         # in order of fame and the best matches come off the front.
@@ -186,6 +235,19 @@ class TitleIndex:
         self.squashed_ids = array("I", (i for _, i in squashed))
         self._expansions: dict[tuple[str, bool], dict[int, int]] = {}
         self._shorts: dict[str, dict[int, int]] = {}
+        # Initials of well-known titles ("lotr"), typed whole, find the title;
+        # never ones that are a title word ("war") or begin common ones ("chr").
+        by_initials: dict[str, list[int]] = defaultdict(list)
+        if initials:
+            for i, row in enumerate(ranked):
+                if int(row[6] or 0) >= INITIALS_VOTES:
+                    for k in initials_of(row[2]):
+                        if len(by_initials[k]) < INITIALS_MOST:
+                            by_initials[k].append(i)
+        self.initials = {
+            k: v for k, v in by_initials.items()
+            if k not in self.word_id and sum(len(self.postings[w]) for w in self._span(k)) < INITIALS_WORDS
+        }
 
     def key(self, i: int) -> tuple[str, int]:
         return ("tv" if self.kinds[i] else "movie", self.ids[i])
@@ -250,8 +312,11 @@ class TitleIndex:
         shown = show_words(tokens)
         if len(shown) < len(tokens):
             tokens, typing = shown, False
+        initialled = self.initials.get(tokens[0], ()) if len(tokens) == 1 else ()
         if len(tokens) == 1 and typing and allowance(tokens[0]) == 0 and not tokens[0].isdigit():
-            return self._rank(self._short(tokens[0]), tokens, limit), 0
+            found = dict(self._short(tokens[0]))
+            found.update(dict.fromkeys(initialled, 0))
+            return self._rank(found, tokens, limit, lifted=set(initialled)), 0
         found: dict[int, int] = {}
         respaced: set[int] = set()
         dropped = 0
@@ -275,7 +340,13 @@ class TitleIndex:
             for i in heapq.nsmallest(SHORT_PREFIX, self.squashed_ids[lo:hi]):
                 found[i] = 0
                 respaced.discard(i)
-        return self._rank(found, tokens, limit, respaced), dropped if found else 0
+        if initialled:
+            # Initials typed whole: titles only near the letters go.
+            found = {i: d for i, d in found.items() if d == 0}
+            found.update(dict.fromkeys(initialled, 0))
+            respaced.difference_update(initialled)
+            dropped = 0
+        return self._rank(found, tokens, limit, respaced, set(initialled)), dropped if found else 0
 
     def _respacings(self, tokens: list[str], typing: bool) -> list[tuple[list[str], frozenset[int]]]:
         """The query with one space taken out or put in, and which of its words
@@ -354,7 +425,8 @@ class TitleIndex:
         return out
 
     def _rank(
-        self, found: dict[int, int], tokens: list[str], limit: int, respaced: frozenset | set = frozenset()
+        self, found: dict[int, int], tokens: list[str], limit: int, respaced: frozenset | set = frozenset(),
+        lifted: frozenset | set = frozenset(),
     ) -> list[tuple[int, int, float]]:
         if len(found) > CANDIDATES:
             found = {i: found[i] for i in heapq.nsmallest(CANDIDATES, found)}
@@ -368,6 +440,8 @@ class TitleIndex:
                 score += 1.5
             elif name.startswith(query) or name.replace(" ", "").startswith(squashed):
                 score += 0.6
+            elif i in lifted:
+                score += INITIALS_LIFT
             scored.append((-score, i, typos))
         return [(i, typos, -negative) for negative, i, typos in heapq.nsmallest(limit, scored)]
 
@@ -561,11 +635,12 @@ class TitleSearch:
 
         personal = self._personal(user)
         found, dropped = index.scored(query)
+        tokens = words(query)
+        typing = not query[-1:].isspace()
+        found = self._with_series(found, dropped, tokens, typing)
         title_score = (found[0][2] - (WEIGHTS["titles_dropped"] if dropped else 0)) if found else -99.0
         sections = []
         if concepts is not None:
-            tokens = words(query)
-            typing = not query[-1:].isspace()
             groups = concepts.sections(tokens, typing, personal)
             best = max([title_score] + [g[0]["score"] for g in groups])
             groups = [g for g in groups if g[0]["score"] >= best - WEIGHTS["gap"]][:SECTIONS]
@@ -609,35 +684,95 @@ class TitleSearch:
             "more": (clean == 0 or len(found) < 3) and not clean_section,
         }
 
+    def _series(self, found: list, dropped: int, tokens: list[str], typing: bool) -> list[tuple[int, int, float]]:
+        """Film series the titles found by name belong to, when the words typed
+        are in the series' name ("indiana": Indiana Jones) or are its initials
+        ("lotr"): (series, the typos and score of the title that brought it)."""
+        concepts = self.concepts
+        if concepts is None or dropped or not found:
+            return []
+        tokens = show_words(tokens)
+        out, seen = [], set()
+        for i, typos, score in found[:SERIES_FROM]:
+            c = int(concepts.series_of[i])
+            if c < 0 or c in seen:
+                continue
+            seen.add(c)
+            if holds(concepts.concepts[c].name, tokens, typing):
+                out.append((c, typos, score))
+        return out
+
+    def _with_series(self, found: list, dropped: int, tokens: list[str], typing: bool) -> list:
+        """The titles found, with the rest of their film series: each ranked a
+        step below the title that brought it, or below its own fame if that's
+        lower, so it never outranks a title the words named."""
+        series = self._series(found, dropped, tokens, typing)
+        if not series:
+            return found
+        index = self.index
+        have = {i for i, _, _ in found}
+        added = list(found)
+        for c, typos, score in series:
+            for i in self.concepts.members[c][0].tolist():
+                if i not in have:
+                    have.add(i)
+                    added.append((i, typos, min(score, index.fame[i]) - SERIES_STEP))
+        return sorted(added, key=lambda f: -f[2])[:RESULTS]
+
     def within(self, query: str, keys: list[tuple[str, int]]) -> dict:
         """Which of these titles (someone's Library) the words find, best first,
         with Find's own matching: by name, typos and spacing allowed
         ("starwars", "blde runner"), then by what they are (a person, studio,
         film series, genre, year…, read as Find reads them, the words respaced
-        too, so "starwars" is the Star Wars films). ``why`` names the section
-        for a title found that way only."""
+        too, so "starwars" is the Star Wars films), by initials ("lotr"), and
+        the rest of a film series a title found by name belongs to ("indiana":
+        Raiders too). ``why`` names the section or series for a title found
+        that way only."""
         index, concepts = self.index, self.concepts
         tokens = words(query)
         if not tokens or not keys:
             return {"keys": [], "why": {}}
         rows = self._rows_for(keys)
         found_keys: list[str] = []
+        typing = not query[-1:].isspace()
+        numbers = {}
+        if index is not None:
+            for kind, tmdb_id in keys:
+                n = index.number(kind, tmdb_id)
+                if n is not None:
+                    numbers[n] = f"{kind}:{tmdb_id}"
+        # Initials are the whole catalogue's ("lotr"), so a word that's a title
+        # anywhere is never read as initials here either.
+        initialled = [numbers[i] for i in index.initials.get(tokens[0], ())
+                      if i in numbers] if index is not None and len(tokens) == 1 else []
         if rows:
-            small = TitleIndex(rows)
+            small = TitleIndex(rows, initials=False)
             matched, _ = small.scored(query, limit=len(rows))
+            if initialled:
+                matched = [m for m in matched if m[1] == 0]
             found_keys = [f"{k}:{i}" for k, i in (small.key(n) for n, _, _ in matched)]
+        for key in initialled:
+            if key not in found_keys:
+                found_keys.append(key)
         why: dict[str, str] = {}
         if index is not None and concepts is not None:
             import numpy as np
 
             from .title_concepts import SECTIONS, WEIGHTS
 
-            typing = not query[-1:].isspace()
-            numbers = {}
-            for kind, tmdb_id in keys:
-                n = index.number(kind, tmdb_id)
-                if n is not None:
-                    numbers[n] = f"{kind}:{tmdb_id}"
+            found, dropped = index.scored(query)
+            mine = np.fromiter(numbers, dtype=np.int64)
+            order = np.argsort(-np.array([index.fame[n] for n in mine])) if len(mine) else []
+            mine = mine[order]
+            have = set(found_keys)
+            # The rest of a film series a title found by name belongs to.
+            for c, _, _ in self._series(found, dropped, tokens, typing):
+                for n in mine[np.isin(mine, concepts.members[c][0])]:
+                    key = numbers[int(n)]
+                    if key not in have:
+                        have.add(key)
+                        found_keys.append(key)
+                        why[key] = concepts.concepts[c].name
             # The sections Find would show for these words, and for them
             # respaced as titles are ("starwars" → "star wars").
             groups, seen = [], set()
@@ -647,16 +782,11 @@ class TitleSearch:
                         seen.add(group[0]["key"])
                         groups.append(group)
             if groups and numbers:
-                found, dropped = index.scored(query)
                 title_score = (found[0][2] - (WEIGHTS["titles_dropped"] if dropped else 0)) if found else -99.0
                 exact = bool(found) and found[0][1] == 0 and index.names[found[0][0]] == " ".join(tokens)
                 best = max([title_score] + [g[0]["score"] for g in groups])
                 groups = sorted((g for g in groups if g[0]["score"] >= best - WEIGHTS["gap"]),
                                 key=lambda g: -g[0]["score"])[:SECTIONS]
-                mine = np.fromiter(numbers, dtype=np.int64)
-                order = np.argsort(-np.array([index.fame[n] for n in mine])) if len(mine) else []
-                mine = mine[order]
-                have = set(found_keys)
                 for group in groups:
                     for section in group:
                         # A title named exactly outranks a studio only sharing the word.

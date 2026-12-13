@@ -735,7 +735,8 @@ class ConceptIndex:
             if c is not None:
                 add_form(alias, (c,), "studio")
 
-        # Film series.
+        # Film series, and each title's own (the rest of it follows a title found by name).
+        self.series_of = np.full(n, -1, dtype=np.int32)
         ids, nums, strength, things, starts, ends = links("f")
         source = members.source(nums, strength)
         table = names.get("collections", {})
@@ -746,6 +747,7 @@ class ConceptIndex:
                 continue
             c = concept("franchise", f"f{fid}", name, "Film series", weight_of(nums[a:b]), b - a)
             members.set(c, source, a, b)
+            self.series_of[nums[a:b]] = c
             add_form(name, (c,), "franchise")
             ws = words(name)
             if len(ws) > 1 and ws[0] == "the":

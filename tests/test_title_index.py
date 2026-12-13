@@ -141,6 +141,37 @@ class MatchingTests(unittest.TestCase):
         self.assertLess((time.perf_counter() - began) / 25, 0.05)
 
 
+class InitialsTests(unittest.TestCase):
+    """A well-known title answers to its initials, typed whole."""
+
+    LOTR = {"The Lord of the Rings: The Fellowship of the Ring", "The Lord of the Rings: The Two Towers",
+            "The Lord of the Rings: The Return of the King"}
+
+    def test_initials_find_the_title(self):
+        self.assertEqual(set(top("lotr", 3)), self.LOTR)
+        self.assertEqual(set(top("lotr ", 3)), self.LOTR)  # finished, not still being typed
+        self.assertEqual(top("bttf"), ["Back to the Future"])
+        self.assertEqual(top("mib"), ["Men in Black"])  # three letters, still being typed
+
+    def test_initials_are_whole_well_known_and_never_a_word(self):
+        row = lambda n, title, votes=5000: ("movie", n, title, "", "2000", 10.0, votes, 7.0)
+        index = TitleIndex(
+            [row(1, "Winter And Rain"), row(2, "War"),  # "war" is a title's word
+             row(3, "Cold Hard Rules")]  # "chr" begins a word plenty of titles hold
+            + [row(10 + n, f"Christmas Story {n}", 50) for n in range(25)]
+            + [row(4, "Big Tall Trees", 500),  # too few votes
+               row(5, "Quiet Zebra Xylophone Valley"), row(6, "The Long Quiet Night Sky"), row(7, "Gone: A Story")]
+        )
+        self.assertEqual(set(index.initials), {"qzxv", "tlqns", "lqns"})
+        names = lambda query: [index.names[i] for i, _, _ in index.scored(query)[0]]
+        self.assertEqual(names("qzxv"), ["quiet zebra xylophone valley"])
+        self.assertEqual(names("lqns"), ["the long quiet night sky"])
+        self.assertEqual(names("qzxw"), [])  # no typos in initials
+        self.assertEqual(names("qzx"), [])  # nor begun
+        self.assertNotIn("winter and rain", names("war"))
+        self.assertFalse(TitleIndex(ROWS, initials=False).initials)
+
+
 def release(days: int) -> str:
     return (date.today() + timedelta(days=days)).isoformat()
 
