@@ -6498,3 +6498,131 @@ button.link:hover {
     flex: none;
   }
 }
+
+/* ─── Home: one page, the person's own ──────────────────────────── */
+
+.home-band .dayband-inner {
+  align-items: flex-end;
+  row-gap: 1rem;
+}
+.home-band .finder {
+  flex: 0 1 34rem;
+  margin: 0 0 0.35rem;
+}
+.home-band .finder-field {
+  min-height: 3.25rem;
+  color: var(--ink);
+}
+.home-main {
+  --cols: 6;
+  --gap: 1rem;
+  display: grid;
+  gap: 2.25rem;
+  min-width: 0;
+}
+.home-main > * {
+  min-width: 0;
+}
+.home-main .for-you-persona {
+  margin-top: 0.7rem;
+}
+.home-row {
+  padding-top: 1rem;
+}
+.home-empty {
+  padding: 1rem 0 0;
+}
+.home-main .for-you .shelf {
+  margin-top: 1.6rem;
+}
+@media (max-width: 1180px) {
+  .home-main {
+    --cols: 4;
+  }
+}
+@media (max-width: 760px) {
+  .home-band .finder {
+    flex-basis: 100%;
+  }
+}
+/* One column on a phone or tablet: what they're watching, then their list,
+   then what they asked for, then picks and the library. */
+@media (max-width: 64rem) {
+  .home-columns {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2.25rem;
+  }
+  .home-columns section,
+  .home-columns > .guide-main > * {
+    min-width: 0;
+  }
+  .home-columns > .guide-side,
+  .home-columns > .guide-main {
+    display: contents;
+  }
+  .home-columns > .guide-main > * { order: 5; }
+  .home-columns [aria-labelledby="for-you"] { order: 6; }
+  .home-columns [aria-labelledby="tonight"] { order: 1; }
+  .home-columns [aria-labelledby="up-next"] { order: 2; }
+  .home-columns [aria-labelledby="requested"] { order: 3; }
+  .home-columns [aria-labelledby="waiting"] { order: 4; }
+}
+/* Home's search box in the top bar: part of the band until it's in use. */
+.masthead-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 34rem;
+}
+.masthead-search .finder {
+  margin: 0;
+}
+.masthead-search .finder-field {
+  min-height: 2.6rem;
+  padding: 0 0.85rem;
+  gap: 0.6rem;
+  border: 1.5px solid color-mix(in oklab, var(--on-band) 45%, transparent);
+  background: color-mix(in oklab, var(--on-band) 12%, transparent);
+  color: var(--on-band);
+}
+.masthead-search .finder-field:hover {
+  border-color: color-mix(in oklab, var(--on-band) 75%, transparent);
+}
+.masthead-search .finder-field:focus-within {
+  border-color: var(--on-band);
+  background: var(--paper-lift);
+  color: var(--ink);
+  outline-color: var(--accent);
+}
+.masthead-search .finder-field input,
+.masthead-search .finder-rest {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.masthead-search .finder-field input {
+  color: inherit;
+}
+.masthead-search .finder-field input::placeholder {
+  color: color-mix(in oklab, var(--on-band) 78%, transparent);
+  font-weight: 500;
+}
+.masthead-search .finder-field:focus-within input::placeholder {
+  color: var(--ink-3);
+}
+/* The rest of the best match shows only while typing (on the light field). */
+.masthead-search .finder-field:not(:focus-within) .finder-rest {
+  display: none;
+}
+.masthead-search .finder-field svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+.page.guide.home-results {
+  padding-top: 1.75rem;
+}
+@media (max-width: 760px) {
+  .masthead-search {
+    display: none;
+  }
+}

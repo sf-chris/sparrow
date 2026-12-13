@@ -174,9 +174,9 @@ export default function ThemePage() {
 
 function Back() {
   return (
-    <Link to="/discover" className="theme-back">
+    <Link to="/" className="theme-back">
       <ChevronLeft size={16} strokeWidth={2.75} aria-hidden="true" />
-      For you
+      Home
     </Link>
   );
 }

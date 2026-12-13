@@ -112,12 +112,6 @@ function Guest({
   );
 }
 
-/** The guide is the library; old library links keep their filters. */
-function LibraryAddress() {
-  const { search } = useLocation();
-  return <Navigate to={"/" + search} replace />;
-}
-
 export default function App() {
   const auth = useResource(() => api<AuthState>("/auth/status"));
   const theme = auth.data?.user?.theme;
@@ -204,18 +198,18 @@ export default function App() {
                   !auth.data.server_setup.deferred ? (
                     <Navigate to="/setup" replace />
                   ) : (
-                    <Collection user={user} />
+                    <Discover user={user} home />
                   )
                 }
               />
-              <Route path="/library" element={<LibraryAddress />} />
+              <Route path="/library" element={<Collection user={user} />} />
               <Route
                 path="/title/:mediaType/:tmdbId"
                 element={<Title user={user} />}
               />
               <Route path="/items/:itemId" element={<Title user={user} />} />
               <Route path="/request/:jobId" element={<RequestDetail />} />
-              <Route path="/discover" element={<Discover user={user} />} />
+              <Route path="/discover" element={<ToHome />} />
               <Route path="/for-you/:themeId" element={<ThemePage />} />
               <Route path="/your-list" element={<YourList />} />
               <Route
@@ -250,10 +244,7 @@ export default function App() {
                   <Route path="/settings/defaults" element={<Defaults />} />
                 </>
               )}
-              <Route
-                path="/search"
-                element={<Navigate to="/discover" replace />}
-              />
+              <Route path="/search" element={<ToHome />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </>
           )}
@@ -261,4 +252,10 @@ export default function App() {
       </Routes>
     </BrowserRouter>
   );
+}
+
+/** Find was its own page; its addresses open Home with the same search. */
+function ToHome() {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: "/", search }} replace />;
 }

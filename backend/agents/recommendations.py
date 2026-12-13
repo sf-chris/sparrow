@@ -2957,10 +2957,16 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
         user = request.state.user
         recs.update(user["id"], visited_at=_now())
         data = recs.row(user["id"])
-        if not data.get("generated_at") and data.get("state") != "running" and data["settings"]["cadence"] != "off" \
+        if data.get("state") != "running" and data["settings"]["cadence"] != "off" \
                 and recs._tmdb_key() and recs.reach(user) == "catalogue":
-            recs.update(user["id"], state="running", started_at=_now())
-            recs.launch(user["id"], "first visit")
+            if not data.get("generated_at"):
+                recs.update(user["id"], state="running", started_at=_now())
+                recs.launch(user["id"], "first visit")
+            elif data.get("cold") and recs.due(user, data):
+                # Popular picks from before they'd watched or marked anything:
+                # theirs now, as they look (the schedule would within minutes).
+                recs.update(user["id"], state="running", started_at=_now())
+                recs.launch(user["id"], "first taste")
         return recs.view(user)
 
     @router.put("/settings")

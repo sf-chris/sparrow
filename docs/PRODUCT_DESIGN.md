@@ -80,31 +80,41 @@ Failed and Arrived. Title flags are Offline, Needs subtitles and Checking.
 
 ## Structure
 
-Navigation is **Guide · Find**, plus the account initial for settings.
-Phones use a three-item tab bar (Guide, Find, You). There is no requests
-page: open requests live in the Guide's Coming up, and each opens its own
-page.
-`Ctrl/Cmd+K` opens Find; `/` focuses the page's search field; arrow keys move
-between titles, rows and covers anywhere they are listed.
+There is one page, **Home**, with search in the top bar, plus the account
+initial for settings (Your list is there too). Phones use a two-item tab bar
+(Home, You) and keep the search box under the day. There is no requests
+page: open requests live under Home's Requested, and each opens its own page.
+`Ctrl/Cmd+K` goes to Home's search; `/` focuses the page's search field; arrow
+keys move between titles, rows and covers anywhere they are listed.
 
 - **Cover (public):** a teal magazine cover. Giant logotype, one line
   (“Say what you want to watch.”), one action (Sign in, or Set up Sparrow on a
   new server) and a labelled example listing showing a request, an arrival and
   a resume. Sign-in, setup and invitations are coupons on the same cover.
-- **Guide (`/`):** the day's page and the whole library in one place. The day
-  name, set huge in the teal band that continues from the masthead, is the
-  heading and the only display-size title in the app besides a title's own name. **Tonight** lists up to four resumable items (twelve on
-  demand) with a still, time left and a direct play button. **Coming up** lists
-  every open request with its last update time, circled title and status, and
-  is absent when nothing is open.
-  **Collection** is an A–Z listing with cover thumbnails, or a covers view.
-  Search, type, sort, availability and view persist in the URL. `/library`
-  redirects here with its filters.
-- **Find (`/discover`):** a title search. Matches appear from the first letter,
-  typos and all, and are marked when already in your collection. The rest of
-  the best match's name follows the typing, faded; Tab or → takes it. Text that names no title gets one
-  line (“No film or series called …”) and is never sent to an agent. The draft
-  persists in the URL. Describing a mood is not part of Find.
+- **Home (`/`):** the person's own page. The day name, set huge in the teal
+  band that continues from the masthead, is the heading and the only
+  display-size title in the app besides a title's own name. Beside it:
+  **Tonight** shows the two things they watched most recently in the last two
+  weeks (a still, time left, a direct play button); older ones quietly leave
+  it, and its See all opens Library › Not finished. **Requested** lists their
+  own asks and requests (Waiting for OK, On its way, Paused, and Ready for
+  three days once here); administrators also see **Asked for**: what people
+  who can only watch asked for, with Request and Not now. The main column is
+  **Up next** (their To watch titles not requested, here first; See all opens
+  Your list), **In the collection** (what's here, the titles that suit them
+  first with a reason, then the newest; See all opens Library) and **New for
+  you** (For you's picks and shelves, leaving out anything here; not for
+  people who can only watch). Typing in the search box turns the page into
+  results, typos and all, from the first letter: **In the collection** first,
+  then **Not here yet** (Save, or Ask for people who can only watch), then
+  sections for people, studios and genres. The rest of the best match's name
+  follows the typing, faded; Tab or → takes it. Text that names no title gets
+  one line (“No film or series called …”) and is never sent to an agent. The
+  search persists in the URL; `/discover` and `/search` open Home with it.
+- **Library (`/library`):** the household's collection: an A–Z listing with
+  cover thumbnails, or a covers view. Search, type, sort, availability (with
+  Not finished: what they started and didn't finish, the last one first) and
+  view persist in the URL.
 - **Title:** a feature spread. Big condensed title, facts line, synopsis, one
   primary action (Play or Resume with the episode) and Request. Open requests
   show as a circled “Coming up”. Following is a single line with Edit and

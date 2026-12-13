@@ -153,6 +153,118 @@ function Choice({
   );
 }
 
+/** What they're part way through, most recent first. */
+export const continuingOf = (library: Item[]) =>
+  library
+    .flatMap((item) =>
+      item.assets.filter(inProgress).map((asset) => ({ item, asset })),
+    )
+    .sort((a, b) => b.asset.watch!.updated - a.asset.watch!.updated)
+    .slice(0, 12);
+
+/** Tonight: carry on where they left off. */
+export function Tonight({
+  continuing,
+  limit = 4,
+  all,
+}: {
+  continuing: ReturnType<typeof continuingOf>;
+  /** How many show before "more". */
+  limit?: number;
+  /** Where "See all" goes; with it, no "more" button. */
+  all?: string;
+}) {
+  const location = useLocation();
+  const [more, setMore] = useState(false);
+  const from = { from: location.pathname + location.search };
+  return (
+    <section aria-labelledby="tonight">
+      <Bar id="tonight" title="Tonight">
+        {all && <Link to={all}>See all</Link>}
+      </Bar>
+      <ol className="tonight">
+        {continuing
+          .slice(0, more ? 12 : limit)
+          .map(({ item, asset }) => {
+            const code = episodeCode(asset);
+            const art = (
+              <>
+                <Still
+                  src={item.backdrop_url || item.poster_url}
+                  lazy
+                />
+                {asset.state === "ready" && (
+                  <span className="play-dot" aria-hidden="true">
+                    <Play
+                      size={18}
+                      fill="currentColor"
+                      strokeWidth={0}
+                    />
+                  </span>
+                )}
+              </>
+            );
+            return (
+              <li className="tonight-item" key={asset.id}>
+                {asset.state === "ready" ? (
+                  <Link
+                    className="tonight-art"
+                    data-nav
+                    to={`/watch/${asset.id}`}
+                    aria-label={`Resume ${item.title}${code ? " " + code : ""}`}
+                  >
+                    {art}
+                  </Link>
+                ) : (
+                  <span className="tonight-art">{art}</span>
+                )}
+                <div className="tonight-text">
+                  <h3>
+                    <Link to={itemLink(item)} state={from}>
+                      {item.title}
+                    </Link>
+                  </h3>
+                  <p className="leader-line">
+                    <span>{code || kind(item)}</span>
+                    <span className="leader" aria-hidden="true" />
+                    <span className="num">
+                      {duration(
+                        Math.max(
+                          0,
+                          asset.facts.duration -
+                            asset.watch!.position,
+                        ),
+                      )}{" "}
+                      left
+                    </span>
+                  </p>
+                  <Meter
+                    value={progress(asset)}
+                    label={`Watch progress for ${item.title}`}
+                  />
+                  {asset.state !== "ready" && (
+                    <p className="meta">
+                      <Flag value="unavailable" />
+                    </p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+      </ol>
+      {!all && continuing.length > limit && (
+        <button
+          className="btn quiet more"
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+        >
+          {more ? "Fewer" : `${continuing.length - limit} more`}
+        </button>
+      )}
+    </section>
+  );
+}
+
 /** A household title with nothing stored, beside the collection. */
 type Elsewhere = {
   key: string;
@@ -224,7 +336,6 @@ export default function Collection({ user }: { user: User }) {
     notice: null,
   };
   const [params, setParams] = useSearchParams();
-  const [more, setMore] = useState(false);
   const query = params.get("q") || "";
   const type = params.get("type") || "";
   const state = params.get("state") || "";
@@ -257,9 +368,18 @@ export default function Collection({ user }: { user: User }) {
       (item) =>
         (!query || item.title.toLowerCase().includes(query.toLowerCase())) &&
         (!type || item.media_type === type) &&
-        (elsewhere || !state || item.state === state),
+        (elsewhere ||
+          !state ||
+          (state === "unfinished"
+            ? item.assets.some(inProgress)
+            : item.state === state)),
     );
-    if (sort === "title")
+    // Not finished: the last one watched first.
+    const watched = (item: Item) =>
+      Math.max(0, ...item.assets.filter(inProgress).map((a) => a.watch!.updated));
+    if (state === "unfinished" && sort === "title")
+      result.sort((a, b) => watched(b) - watched(a));
+    else if (sort === "title")
       result.sort((a, b) => sortKey(a.title).localeCompare(sortKey(b.title)));
     if (sort === "year") result.sort((a, b) => (b.year || 0) - (a.year || 0));
     return result;
@@ -269,7 +389,9 @@ export default function Collection({ user }: { user: User }) {
     for (const item of items) {
       const first = sortKey(item.title)[0] || "";
       const key =
-        sort === "title"
+        state === "unfinished" && sort === "title"
+          ? ""
+          : sort === "title"
           ? /[a-z]/i.test(first)
             ? first.toUpperCase()
             : "#"
@@ -280,12 +402,7 @@ export default function Collection({ user }: { user: User }) {
     }
     return [...keyed.entries()];
   }, [items, sort]);
-  const continuing = library
-    .flatMap((item) =>
-      item.assets.filter(inProgress).map((asset) => ({ item, asset })),
-    )
-    .sort((a, b) => b.asset.watch!.updated - a.asset.watch!.updated)
-    .slice(0, 12);
+  const continuing = continuingOf(library);
   const coming = (requests.data || [])
     .filter((job) => job.status !== "complete")
     .sort((a, b) => b.updated_at - a.updated_at);
@@ -412,25 +529,15 @@ export default function Collection({ user }: { user: User }) {
     </div>
   );
   return (
-    <main id="main-content" className="page guide">
-      <header className="dayband">
-        <div className="dayband-inner">
-          <h1 className="display">
-            {today.toLocaleDateString([], { weekday: "long" })}
-            <span className="sr-only">
-              {" "}
-              {today.toLocaleDateString([], { day: "numeric", month: "long" })}
-            </span>
-          </h1>
-          <p aria-hidden="true">
-            {today.toLocaleDateString([], { day: "numeric", month: "long" })}
-          </p>
+    <main id="main-content" className="page library">
+      <header className="page-head">
+        <div>
+          <h1 className="display">Library</h1>
         </div>
       </header>
-      {notice}
       <ErrorNote error={resource.error} retry={resource.refresh} />
       {!resource.data ? (
-        resource.loading && <Loading page label="Loading the guide" />
+        resource.loading && <Loading page label="Loading the library" />
       ) : !library.length &&
         !shelf.data?.coming.length &&
         (watchOnly || !shelf.data?.not_stored.length) ? (
@@ -444,12 +551,12 @@ export default function Collection({ user }: { user: User }) {
                 <Link className="btn primary" to="/settings/computers">
                   Import your files
                 </Link>
-                <Link className="btn" to="/discover">
+                <Link className="btn" to="/">
                   Find a title
                 </Link>
               </>
             ) : user.role === "requester" ? (
-              <Link className="btn primary" to="/discover">
+              <Link className="btn primary" to="/">
                 Find a title
               </Link>
             ) : undefined
@@ -464,100 +571,8 @@ export default function Collection({ user }: { user: User }) {
         </>
       ) : (
         <>
-        <div
-          className={`guide-columns ${continuing.length || comingUp ? "" : "single"}`}
-        >
-          {(continuing.length > 0 || comingUp) && (
-            <div className="guide-side">
-              {continuing.length > 0 && (
-                <section aria-labelledby="tonight">
-                  <Bar id="tonight" title="Tonight" />
-                  <ol className="tonight">
-                    {continuing
-                      .slice(0, more ? 12 : 4)
-                      .map(({ item, asset }) => {
-                        const code = episodeCode(asset);
-                        const art = (
-                          <>
-                            <Still
-                              src={item.backdrop_url || item.poster_url}
-                              lazy
-                            />
-                            {asset.state === "ready" && (
-                              <span className="play-dot" aria-hidden="true">
-                                <Play
-                                  size={18}
-                                  fill="currentColor"
-                                  strokeWidth={0}
-                                />
-                              </span>
-                            )}
-                          </>
-                        );
-                        return (
-                          <li className="tonight-item" key={asset.id}>
-                            {asset.state === "ready" ? (
-                              <Link
-                                className="tonight-art"
-                                data-nav
-                                to={`/watch/${asset.id}`}
-                                aria-label={`Resume ${item.title}${code ? " " + code : ""}`}
-                              >
-                                {art}
-                              </Link>
-                            ) : (
-                              <span className="tonight-art">{art}</span>
-                            )}
-                            <div className="tonight-text">
-                              <h3>
-                                <Link to={itemLink(item)} state={from}>
-                                  {item.title}
-                                </Link>
-                              </h3>
-                              <p className="leader-line">
-                                <span>{code || kind(item)}</span>
-                                <span className="leader" aria-hidden="true" />
-                                <span className="num">
-                                  {duration(
-                                    Math.max(
-                                      0,
-                                      asset.facts.duration -
-                                        asset.watch!.position,
-                                    ),
-                                  )}{" "}
-                                  left
-                                </span>
-                              </p>
-                              <Meter
-                                value={progress(asset)}
-                                label={`Watch progress for ${item.title}`}
-                              />
-                              {asset.state !== "ready" && (
-                                <p className="meta">
-                                  <Flag value="unavailable" />
-                                </p>
-                              )}
-                            </div>
-                          </li>
-                        );
-                      })}
-                  </ol>
-                  {continuing.length > 4 && (
-                    <button
-                      className="btn quiet more"
-                      aria-expanded={more}
-                      onClick={() => setMore(!more)}
-                    >
-                      {more ? "Fewer" : `${continuing.length - 4} more`}
-                    </button>
-                  )}
-                </section>
-              )}
-              {comingUp}
-            </div>
-          )}
+        <div className="guide-columns single">
           <section className="guide-main" aria-labelledby="collection">
-            {forYou}
             <Bar id="collection" title="Collection">
               <span className="num">
                 {filtered ? `${items.length} of ${all.length}` : all.length}
@@ -634,6 +649,7 @@ export default function Collection({ user }: { user: User }) {
                 }}
               >
                 <option value="">Stored</option>
+                <option value="unfinished">Not finished</option>
                 <option value="ready">Playable</option>
                 <option value="subtitles_pending">Needs subtitles</option>
                 <option value="unavailable">Offline</option>

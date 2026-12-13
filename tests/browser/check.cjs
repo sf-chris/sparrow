@@ -34,9 +34,9 @@ if(needsSetup){
 await page.getByLabel('Username',{exact:true}).fill('owner');await page.getByLabel('Password',{exact:true}).fill('fixture-password-123');await page.getByRole('button',{name:needsSetup?'Create owner account':'Sign in',exact:true}).click();
 if(needsSetup){await page.getByRole('button',{name:'Continue setup',exact:true}).waitFor();await page.screenshot({path:path.join(out,'owner-defaults-desktop.png')});await page.getByRole('button',{name:'Continue setup',exact:true}).click();await page.getByRole('button',{name:'Finish later',exact:true}).click();}
 await page.getByRole('heading',{level:1,name:/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/}).waitFor({timeout:10000}).catch(async()=>{const welcome=page.getByRole('button',{name:'Continue',exact:true});if(await welcome.isVisible())await welcome.click();});
-await page.getByRole('link',{name:'Open The Quiet Planet'}).waitFor();
+await page.getByRole('heading',{name:'In the collection',exact:true}).waitFor();
 await page.screenshot({path:path.join(out,'home-desktop.png'),fullPage:true});
-await page.getByRole('link',{name:'Open The Quiet Planet'}).click();await page.getByRole('heading',{name:'The Quiet Planet',exact:true}).waitFor();
+await page.goto(url+'/library');await page.getByRole('link',{name:'Open The Quiet Planet'}).click();await page.getByRole('heading',{name:'The Quiet Planet',exact:true}).waitFor();
 await page.getByText('Mara Ellison, Tomas Reyes',{exact:false}).first().waitFor();await page.getByRole('button',{name:'Details',exact:true}).click();if(!(await page.getByRole('dialog').getByText('Directed by',{exact:true}).count()))throw new Error('Title details (cast, director) missing');await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
 await page.screenshot({path:path.join(out,'movie-desktop.png'),fullPage:true});
 await page.getByRole('link',{name:/^(Play|Resume)\b/}).first().click();
@@ -59,7 +59,7 @@ await page.mouse.move(40,40);await page.getByRole('button',{name:'Back to title'
 const saved=await page.request.get(url+'/api/v1/catalogue');const items=await saved.json();
 const watching=items.find(i=>i.title==='The Quiet Planet').assets[0].watch;
 if(!watching||watching.position<10)throw new Error('Resume progress was not saved: '+JSON.stringify(watching));
-for(const [route,name] of [['/?view=covers','library'],['/settings/following','following'],['/settings','preferences'],['/settings/computers','computers'],['/settings/people','people'],['/settings/server','server'],['/settings/connect','connect'],['/settings/defaults','defaults'],['/discover','discover']]){
+for(const [route,name] of [['/library?view=covers','library'],['/settings/following','following'],['/settings','preferences'],['/settings/computers','computers'],['/settings/people','people'],['/settings/server','server'],['/settings/connect','connect'],['/settings/defaults','defaults'],['/','home']]){
  await page.goto(url+route);await page.locator('h1').waitFor();await page.waitForTimeout(150);
  await page.screenshot({path:path.join(out,name+'-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(out,name+'-mobile.png'),fullPage:true});

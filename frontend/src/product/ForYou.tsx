@@ -124,7 +124,20 @@ if (typeof window !== "undefined")
  *  taste (and past it), their own shelves, rows for watching together and
  *  the titles they watched lately to say whether they liked. Fresh on their
  *  schedule. */
-export default function ForYou({ owned }: { owned: Set<string> }) {
+/** `row`: the picks as one row that scrolls sideways (the home page), not
+ *  two rows of covers. */
+export default function ForYou({
+  owned,
+  row = false,
+  fresh = false,
+  title = "For you",
+}: {
+  owned: Set<string>;
+  row?: boolean;
+  /** Only titles that aren't here (Home shows what's here in its own row). */
+  fresh?: boolean;
+  title?: string;
+}) {
   const [data, setData] = useState<Picks>();
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -184,17 +197,19 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
   if (data.setup && !data.setup.catalogue)
     return (
       <section className="for-you" aria-labelledby="for-you">
-        <Bar id="for-you" title="For you" />
+        <Bar id="for-you" title={title} />
         <Setup admin={data.setup.admin} />
       </section>
     );
   const { cadence, kinds } = data.settings;
   const keep = (pick: Pick) =>
-    !hidden.has(pick.key) && (kinds === "both" || pick.media_type === kinds);
+    !hidden.has(pick.key) &&
+    (kinds === "both" || pick.media_type === kinds) &&
+    !(fresh && (pick.in_library || owned.has(`${pick.media_type}:${pick.tmdb_id}`)));
   const titles = data.titles.filter(keep);
   const shelves = (data.shelves || [])
     .map((shelf) => ({ ...shelf, titles: shelf.titles.filter(keep) }))
-    .filter((shelf) => shelf.titles.length > 0);
+    .filter((shelf) => shelf.titles.length >= (fresh ? 3 : 1));
   const rate = (data.rate || []).filter((title) => !hidden.has(title.key));
   const moment = forNow(data.context || {});
   const momentTitles = moment ? moment.titles.filter(keep) : [];
@@ -244,7 +259,7 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
     );
   return (
     <section className="for-you" aria-labelledby="for-you" aria-busy={running}>
-      <Bar id="for-you" title="For you">
+      <Bar id="for-you" title={title}>
         {running && <span className="bar-note">Choosing…</span>}
         {on && (
           <select
@@ -331,7 +346,7 @@ export default function ForYou({ owned }: { owned: Set<string> }) {
       {on && data.setup && !data.setup.model && <ModelNote admin={data.setup.admin} />}
       {note && <p className="muted for-you-note">{note}</p>}
       {on && titles.length > 0 && (
-        <ul className="covers for-you-picks">
+        <ul className={row ? "shelf-row for-you-row" : "covers for-you-picks"}>
           {titles.map((pick) => (
             <PickCard
               key={pick.key}
