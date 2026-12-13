@@ -64,6 +64,46 @@ const headers = { "X-Sparrow-Request": "1" };
   }
   assert.equal(await wide(), false);
 
+  // More at the bottom of Tonight adds rows each press, named unlike any row
+  // already on the page, without moving the page.
+  const shelfNames = () => page.$$eval(".home-main .shelf h3", (h) => h.map((x) => x.textContent.trim()));
+  const onPage = await shelfNames();
+  const moreButton = page.locator(".more-button");
+  await moreButton.scrollIntoViewIfNeeded();
+  const scrolledTo = await page.evaluate(() => scrollY);
+  await moreButton.click();
+  await page.locator(".more-rows .shelf").first().waitFor({ timeout: 30000 });
+  const moreNames = await page.$$eval(".more-rows .shelf h3", (h) => h.map((x) => x.textContent.trim()));
+  assert.ok(moreNames.length >= 1, "More adds rows");
+  for (const name of moreNames) assert.ok(!onPage.includes(name), `${name} was already on the page`);
+  assert.equal(new Set(moreNames).size, moreNames.length);
+  const morePresses = [moreNames];
+  assert.ok(Math.abs((await page.evaluate(() => scrollY)) - scrolledTo) < 4, "the page stays put");
+  await page.locator(".more-rows .shelf .pick").first().waitFor();
+  await page.screenshot({ path: `${out}/more.png` });
+  // Again: more new rows, or an honest word that there's nothing else.
+  if (await moreButton.isVisible()) {
+    await moreButton.click();
+    await page.waitForFunction(
+      (n) => document.querySelectorAll(".more-rows .shelf").length > n || document.querySelector(".more-note"),
+      moreNames.length,
+    );
+    const moreAgain = await page.$$eval(".more-rows .shelf h3", (h) => h.map((x) => x.textContent.trim()));
+    assert.equal(new Set(moreAgain).size, moreAgain.length, "no row twice");
+    for (const name of moreAgain) assert.ok(!onPage.includes(name), `${name} was already on the page`);
+    morePresses.push(moreAgain.slice(moreNames.length));
+  }
+  assert.equal(await wide(), false);
+  await page.locator(".more-end, .more-note").last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${out}/more-again.png` });
+  // Open a title from a More row and come back: the rows More added are still there.
+  const moreShown = await page.locator(".more-rows .shelf").count();
+  await page.locator(".more-rows .shelf .pick a.cover-card").first().click();
+  await page.waitForURL((url) => url.pathname !== "/");
+  await page.goBack();
+  await page.locator(".more-rows .shelf").nth(moreShown - 1).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator(".more-rows .shelf").count(), moreShown, "More rows kept on return");
+
   // A shelf with a theme page: See all opens it, read not made, fast. Theme
   // pages are written just after a set; this set's, before the answers and
   // the taste below narrow the fixture's small catalogue.
@@ -440,7 +480,7 @@ const headers = { "X-Sparrow-Request": "1" };
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, talk: true, theme: true, save: true, list: true, guide: true, setup: true, opened_ms: opened }));
+  console.log(JSON.stringify({ passed: true, shelves: true, liked: true, why: true, taste: true, talk: true, theme: true, save: true, list: true, guide: true, setup: true, opened_ms: opened, more: morePresses }));
 })().catch((error) => {
   console.error(error);
   process.exit(1);

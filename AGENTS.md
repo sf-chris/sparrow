@@ -207,6 +207,12 @@ Everything new lives in `backend/agents/`:
   plain names. Nothing watched yet: popular this week, with shelves of the best
   rated to say what they thought of; once they watch or mark something, the
   next time they look makes the set theirs.
+  More at the bottom of Tonight (`more_rows.py`, `POST …/more`, code only, no
+  model) adds four new rows a press within everything For you keeps to (like
+  their favourites, their people, the last set's unshown shelves, their genres
+  by decade, the best and classics by genre), titles not shown yet first, then
+  what's been shown under new names, until it says nothing else suits them;
+  people who can only watch get rows from what's stored.
   Picks authorise nothing; they open the title page. Catalogue answers and
   title profiles are cached in `taste.sqlite3`. `tests/evals/recommend_bench.py`
   runs eighteen synthetic viewers (common viewing habits) through it with

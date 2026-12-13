@@ -262,6 +262,20 @@ class Catalog:
         data = json.loads(row["data"]) if row else None
         return T.Title.from_dict(data) if data else None
 
+    def cached_titles(self, keys) -> dict[str, T.Title]:
+        """The details already fetched for some titles, in one read (no
+        catalogue call): key -> title, for those it has."""
+        keys = list(dict.fromkeys(keys))
+        out: dict[str, T.Title] = {}
+        with self._db() as db:
+            for start in range(0, len(keys), 500):
+                part = [VERSION + k for k in keys[start:start + 500]]
+                for row in db.execute(f"SELECT key, data FROM titles WHERE key IN ({','.join('?' * len(part))})", part):
+                    data = json.loads(row["data"])
+                    if data:
+                        out[row["key"][len(VERSION):]] = T.Title.from_dict(data)
+        return out
+
     async def title(self, key: str) -> Optional[T.Title]:
         with self._db() as db:
             row = db.execute("SELECT data, fetched FROM titles WHERE key=?", (VERSION + key,)).fetchone()
@@ -746,6 +760,14 @@ class RowEvent(BaseModel):
 class RowEvents(BaseModel):
     model_config = ConfigDict(extra="forbid")
     events: list[RowEvent]
+
+
+class MoreAsk(BaseModel):
+    """More on Tonight: the More rows already shown, and their titles."""
+
+    model_config = ConfigDict(extra="forbid")
+    rows: list[str] = Field(default_factory=list, max_length=400)
+    seen: list[str] = Field(default_factory=list, max_length=4000)
 
 
 def _now() -> float:
@@ -1302,6 +1324,7 @@ class Recommendations:
         data.update(
             picks=picks, reserves=reserves if reserves is not None else [], shown=shown, persona=persona,
             shelves=shelves if shelves is not None else [], context=context or {}, impressions=[],
+            spare=self.spare(work, shelves or []),
             tone=P.tone_words(taste) if taste else [],
             usual=taste.usual if taste else data.get("usual", {}),
             facts=facts, source=source, generated_at=now, fingerprint=work["fingerprint"], state="ready",
@@ -1309,6 +1332,21 @@ class Recommendations:
         )
         self.save(user_id, data)
         return data
+
+    def spare(self, work: dict, shown: list[dict]) -> list[dict]:
+        """The rows the set built but didn't show, kept for More."""
+        from .more_rows import SPARE, SPARE_TITLES
+
+        ids = {row["id"] for row in shown}
+        out = []
+        for shelf in work.get("shelves", []):
+            if shelf.id in ids or len(out) >= SPARE:
+                continue
+            cards = [self.card(s, "Best rated" if work.get("cold") else T.reason(s, work["titles"]), work["library"])
+                     for s in shelf.items[:SPARE_TITLES]]
+            if len(cards) >= S.FEWEST:
+                out.append({"id": shelf.id, "title": shelf.title, "kind": shelf.kind, "titles": cards})
+        return out
 
     def shelf_cards(self, work: dict, chosen: list, taken: set, broad_first: bool = False) -> list[dict]:
         """Chosen shelves as the page shows them: each title once on the page."""
@@ -1602,7 +1640,7 @@ class Recommendations:
         counted = 0
         with self.accounts.connect() as db:
             for e in events[:60]:
-                kind = kinds.get(e.shelf) or (e.kind if e.shelf.startswith("theme:") else "")
+                kind = kinds.get(e.shelf) or (e.kind if e.shelf.startswith(("theme:", "more:")) else "")
                 if kind not in ROW_KINDS:
                     continue
                 mark = f"{e.action}:{e.shelf}"
@@ -2933,6 +2971,26 @@ class Recommendations:
 
     # The page -------------------------------------------------------------
 
+    def page_taken(self, user: dict, data: Optional[dict] = None) -> tuple[set[str], set[str]]:
+        """Row names and titles Tonight shows this person now (More leaves
+        those names for another press and puts those titles last)."""
+        data = data or self.row(user["id"])
+        if self.reach(user) == "here":
+            return {"For you"}, {c["key"] for c in (data.get("here") or {}).get("titles", [])}
+        view = self.view(user)
+        names = {r["title"] for r in view["shelves"]} | {"New for you", "For you"}
+        keys = {c["key"] for c in view["titles"]} | {c["key"] for r in view["shelves"] for c in r["titles"]}
+        keys |= {c["key"] for cards in view["context"].values() for c in cards}
+        return names, keys
+
+    def more_rows(self, user: dict, rows: list[str], seen: list[str]) -> dict:
+        """A few more rows for Tonight, in code (more_rows.py)."""
+        if getattr(self, "_more", None) is None:
+            from .more_rows import More
+
+            self._more = More(self)
+        return self._more.press(user, rows, seen)
+
     @staticmethod
     def state(data: dict) -> str:
         if data.get("state") == "running" and _now() - data.get("started_at", 0) < 1800:
@@ -3127,6 +3185,12 @@ def install_recommendations(app, accounts, storage, get_service, catalog: Option
             raise HTTPException(404, "This page isn't ready. It's made with each new set.")
         # The moods they usually keep to, marked among the page's moods.
         return {**page, "usual": recs.row(request.state.user["id"]).get("usual", {}).get("moods", [])}
+
+    @router.post("/more")
+    async def more(body: MoreAsk, request: Request):
+        """A few more rows at the bottom of Tonight, made in code (no model
+        call), different each press."""
+        return await asyncio.to_thread(recs.more_rows, request.state.user, body.rows, body.seen)
 
     @router.post("/events")
     async def events(body: RowEvents, request: Request):

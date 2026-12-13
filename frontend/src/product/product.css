@@ -7444,3 +7444,31 @@ button.link:hover {
 .list-controls .heart {
   width: 1.75rem;
 }
+
+/* ─── More on Tonight (MoreRows.tsx): rows added a press at a time ─── */
+.home-main > .more-rows {
+  /* Its rows sit as close as For you's own (the column's gap is wider). */
+  margin-top: -0.65rem;
+}
+.home-main .more-rows .shelf {
+  margin-top: 1.6rem;
+}
+.home-main .more-rows .shelf:first-child {
+  margin-top: 0;
+}
+.more-end {
+  display: flex;
+  justify-content: center;
+  padding: 2rem 0 1rem;
+}
+.more-button {
+  min-width: min(14rem, 100%);
+}
+.more-button[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+.more-note {
+  margin-top: 1.6rem;
+  text-align: center;
+}
