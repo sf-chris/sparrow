@@ -189,7 +189,7 @@ fs.mkdirSync(out, { recursive: true });
   await page
     .getByRole("link", { name: "Open The Quiet Planet", exact: true })
     .click();
-  await page.getByRole("link", { name: "Back to Guide", exact: true }).click();
+  await page.getByRole("link", { name: "Back to Library", exact: true }).click();
   assert.equal(
     await page.getByLabel("Search the collection").inputValue(),
     "quiet",
@@ -239,10 +239,10 @@ fs.mkdirSync(out, { recursive: true });
   await snapshot("search-draft", true);
   await finder.fill("quiet");
   await page.locator(".results .entry").first().waitFor();
-  await page.getByRole("heading", { name: "Titles", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "In the collection", exact: true }).waitFor();
   await snapshot("search-results");
   await page.locator(".results .entry").first().click();
-  await page.getByRole("link", { name: "Back to Find", exact: true }).click();
+  await page.getByRole("link", { name: "Back to Home", exact: true }).click();
   assert.equal(await finder.inputValue(), "quiet");
   await finder.fill("");
   await expect(page.getByRole("status")).toHaveCount(0);

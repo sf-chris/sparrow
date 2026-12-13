@@ -1,11 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams, useLocation } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+  Link,
+  useLocation,
+  useOutletContext,
+  useSearchParams,
+} from "react-router-dom";
 import { Search } from "lucide-react";
 import { api, post, type Item, type User } from "./api";
 import type { Asked } from "./Collection";
 import { Tick } from "./Brand";
 import { Bar, Cover, ErrorNote, useResource } from "./ui";
 import ForYou, { SaveButton } from "./ForYou";
+import Home from "./Home";
 import { useSaved } from "./saved";
 
 type Card = {
@@ -49,7 +56,26 @@ const answers = new Map<string, Answer>();
  *  type), one of those in full, and, before anything is typed, picks for
  *  you. Someone who can only watch has their picks on the Guide (from
  *  what's here) and asks for a title that isn't. */
-export default function Discover({ user }: { user: User }) {
+export default function Discover({
+  user,
+  home = false,
+}: {
+  user: User;
+  /** The home page: the day and the search box, then the person's own rows. */
+  home?: boolean;
+}) {
+  const { notice, searchSlot } = useOutletContext<{
+    notice: ReactNode;
+    searchSlot?: HTMLElement | null;
+  }>() || { notice: null, searchSlot: null };
+  // On a wide screen Home's search box sits in the top bar.
+  const [wide, setWide] = useState(() => matchMedia("(min-width: 761px)").matches);
+  useEffect(() => {
+    const query = matchMedia("(min-width: 761px)");
+    const update = () => setWide(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") || "");
@@ -92,7 +118,7 @@ export default function Discover({ user }: { user: User }) {
     [owned.data],
   );
   useEffect(() => {
-    if (!params.get("q") && matchMedia("(pointer: fine)").matches)
+    if (!home && !params.get("q") && matchMedia("(pointer: fine)").matches)
       input.current?.focus();
   }, []);
   // Every keystroke searches; the previous titles stay until the next arrive.
@@ -261,7 +287,7 @@ export default function Discover({ user }: { user: User }) {
   // Without a taste to go on, the section's own order is by how well known.
   const chosen = page?.personal ? "" : "popular";
   const all = (section: Section) =>
-    `/discover?${new URLSearchParams({ q: text, see: section.key })}`;
+    `/?${new URLSearchParams({ q: text, see: section.key })}`;
   const blocks = sections.map((section) => (
     <section key={section.key} aria-labelledby={`s-${section.key}`}>
       <Bar id={`s-${section.key}`} title={section.name}>
@@ -278,73 +304,144 @@ export default function Discover({ user }: { user: User }) {
       {list(section.titles)}
     </section>
   ));
-  if (typed && (titles.length > 0 || (searching && !sections.length)))
+  // What's already here comes first: matching titles in the collection,
+  // found by the search or by name in the collection itself.
+  const key = (card: { media_type: string; tmdb_id?: number }) =>
+    `${card.media_type}:${card.tmdb_id}`;
+  const folded = (value: string) =>
+    value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+  const here: Card[] = [];
+  if (typed) {
+    const seen = new Set<string>();
+    for (const card of titles)
+      if (inGuide.has(key(card)) && !seen.has(key(card))) {
+        seen.add(key(card));
+        here.push(card);
+      }
+    // Words that start as typed: "the" finds The Quiet Planet, not Northern.
+    const words = ` ${folded(text)}`;
+    for (const item of owned.data || [])
+      if (item.tmdb_id && !seen.has(key(item)) && ` ${folded(item.title)}`.includes(words)) {
+        seen.add(key(item));
+        here.push({
+          tmdb_id: item.tmdb_id,
+          media_type: item.media_type,
+          title: item.title,
+          year: item.year ? String(item.year) : "",
+          poster_url: item.poster_url,
+        });
+      }
+  }
+  const elsewhere = titles.filter((card) => !inGuide.has(key(card)));
+  if (typed && (elsewhere.length > 0 || (searching && !sections.length)))
     blocks.splice(
       Math.min(titlesAt, blocks.length),
       0,
       <section key="titles" aria-labelledby="titles">
-        <Bar id="titles" title="Titles">
+        <Bar id="titles" title={here.length ? "Not here yet" : "Titles"}>
           {searching && !titles.length && <span>Searching…</span>}
         </Bar>
-        {list(titles)}
+        {list(elsewhere)}
       </section>,
     );
+  if (here.length)
+    blocks.unshift(
+      <section key="here" aria-labelledby="in-collection">
+        <Bar id="in-collection" title="In the collection" />
+        {list(here)}
+      </section>,
+    );
+  const today = new Date();
+  const up = home && wide && !!searchSlot;
+  const finder = (
+    <form
+      className="finder"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        document
+          .querySelector<HTMLElement>(".find .results [data-nav]")
+          ?.focus();
+      }}
+    >
+      <label className="finder-field">
+        <Search size={24} strokeWidth={2.25} aria-hidden="true" />
+        <span className="finder-input">
+          <input
+            ref={input}
+            type="search"
+            data-search
+            aria-label="Find a film or series"
+            placeholder={home ? "Find a film or series" : "A title, person, studio or genre"}
+            maxLength={500}
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => change(e.target.value)}
+            onKeyDown={(e) => {
+              const end = e.currentTarget.selectionStart === query.length;
+              if (
+                rest &&
+                ((e.key === "Tab" && !e.shiftKey) ||
+                  (e.key === "ArrowRight" && end))
+              ) {
+                e.preventDefault();
+                change(best!);
+              }
+            }}
+          />
+          {rest && (
+            <span className="finder-rest" aria-hidden="true">
+              <span>{query}</span>
+              {rest}
+            </span>
+          )}
+        </span>
+      </label>
+    </form>
+  );
   return (
-    <main id="main-content" className="page find">
-      <header className="page-head">
-        <h1 className="display">Find</h1>
-      </header>
-      <form
-        className="finder"
-        role="search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          document
-            .querySelector<HTMLElement>(".find .results [data-nav]")
-            ?.focus();
-        }}
-      >
-        <label className="finder-field">
-          <Search size={24} strokeWidth={2.25} aria-hidden="true" />
-          <span className="finder-input">
-            <input
-              ref={input}
-              type="search"
-              data-search
-              aria-label="Find a film or series"
-              placeholder="A title, person, studio or genre"
-              maxLength={500}
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(e) => change(e.target.value)}
-              onKeyDown={(e) => {
-                const end = e.currentTarget.selectionStart === query.length;
-                if (
-                  rest &&
-                  ((e.key === "Tab" && !e.shiftKey) ||
-                    (e.key === "ArrowRight" && end))
-                ) {
-                  e.preventDefault();
-                  change(best!);
-                }
-              }}
-            />
-            {rest && (
-              <span className="finder-rest" aria-hidden="true">
-                <span>{query}</span>
-                {rest}
-              </span>
-            )}
-          </span>
-        </label>
-      </form>
+    <main
+      id="main-content"
+      className={`page find ${home ? "guide home" : ""} ${up && typed ? "home-results" : ""}`}
+    >
+      {!home && (
+        <header className="page-head">
+          <h1 className="display">Find</h1>
+        </header>
+      )}
+      {home && up && createPortal(finder, searchSlot!)}
+      {home ? (
+        !(up && typed) && (
+          <header className={`dayband ${up ? "" : "home-band"}`}>
+            <div className="dayband-inner">
+              <h1 className="display">
+                {today.toLocaleDateString([], { weekday: "long" })}
+                <span className="sr-only">
+                  {" "}
+                  {today.toLocaleDateString([], { day: "numeric", month: "long" })}
+                </span>
+              </h1>
+              {up ? (
+                <p aria-hidden="true">
+                  {today.toLocaleDateString([], { day: "numeric", month: "long" })}
+                </p>
+              ) : (
+                finder
+              )}
+            </div>
+          </header>
+        )
+      ) : (
+        finder
+      )}
+      {home && notice}
       <ErrorNote error={error} />
       {see ? (
         <section aria-labelledby="section" aria-busy={!page}>
           <Link
             className="back"
-            to={`/discover${text ? `?${new URLSearchParams({ q: text })}` : ""}`}
+            to={`/${text ? `?${new URLSearchParams({ q: text })}` : ""}`}
           >
             ‹ All results
           </Link>
@@ -383,7 +480,10 @@ export default function Discover({ user }: { user: User }) {
           No film or series called “{text}”. Check the spelling.
         </p>
       )}
-      {!typed && !see && !watchOnly && <ForYou owned={inGuide} />}
+      {!typed && !see && home && (
+        <Home user={user} library={owned.data || []} owned={inGuide} />
+      )}
+      {!typed && !see && !home && !watchOnly && <ForYou owned={inGuide} />}
     </main>
   );
 }

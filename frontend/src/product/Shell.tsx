@@ -6,7 +6,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { Tv, Search, CircleUser, LogOut } from "lucide-react";
+import { Tv, CircleUser, LogOut } from "lucide-react";
 import { post, type User } from "./api";
 import { ErrorNote, useSpatialNavigation } from "./ui";
 import { Logotype } from "./Brand";
@@ -16,10 +16,8 @@ import TvMini from "./TvMini";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
-const navigation = [
-  { to: "/", label: "Guide", icon: Tv },
-  { to: "/discover", label: "Find", icon: Search },
-];
+/** One page: home is the person's own, with search on it. */
+const tabs = [{ to: "/", label: "Home", icon: Tv }];
 /** `requests`: only for people who can request (viewers don't follow titles). */
 const settingsGroups: {
   label: string;
@@ -57,8 +55,8 @@ const settingsGroups: {
   },
 ];
 const titles: Record<string, string> = {
-  "/": "Guide",
-  "/discover": "Find",
+  "/": "Home",
+  "/library": "Library",
   ...Object.fromEntries(
     settingsGroups.flatMap((group) => group.items.map((i) => [i.to, i.label])),
   ),
@@ -92,6 +90,7 @@ export default function Shell({
   const settings = pathname.startsWith("/settings") && user.welcomed;
   const watching = pathname.startsWith("/watch/");
   const guide = pathname === "/" && user.welcomed;
+  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
   useSpatialNavigation();
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -106,7 +105,12 @@ export default function Shell({
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        navigate("/discover");
+        navigate("/");
+        // Home's search box, once it's there.
+        window.setTimeout(
+          () => document.querySelector<HTMLElement>("[data-search]")?.focus(),
+          50,
+        );
         return;
       }
       const typing = (event.target as HTMLElement).closest(
@@ -174,15 +178,8 @@ export default function Shell({
           <Link to="/" className="brand" aria-label="Sparrow guide">
             <Logotype />
           </Link>
-          {user.welcomed && (
-            <nav className="primary-nav" aria-label="Main navigation">
-              {navigation.map(({ to, label }) => (
-                <NavLink key={to} to={to} end={to === "/"}>
-                  {label}
-                </NavLink>
-              ))}
-            </nav>
-          )}
+          {/* Home puts its search box here on a wide screen. */}
+          {guide && <div className="masthead-search" ref={setSearchSlot} />}
           {user.welcomed && (
             <AddPhone
               round
@@ -229,13 +226,13 @@ export default function Shell({
             {signOut}
           </aside>
         )}
-        <Outlet context={{ notice: guide ? notice : null }} />
+        <Outlet context={{ notice: guide ? notice : null, searchSlot }} />
       </div>
       <TvMini watching={watching} />
       {user.welcomed && (
         <nav className="tabbar" aria-label="Mobile navigation">
           {[
-            ...navigation,
+            ...tabs,
             { to: "/settings", label: "You", icon: CircleUser },
           ].map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === "/"}>

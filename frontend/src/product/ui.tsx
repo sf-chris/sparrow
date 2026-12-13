@@ -131,9 +131,10 @@ export function Loading({
 }
 
 const backNames: [RegExp, string][] = [
-  [/^\/discover/, "Find"],
+  [/^\/library/, "Library"],
+  [/^\/your-list/, "Your list"],
   [/^\/settings/, "Settings"],
-  [/^\/(\?|$)/, "Guide"],
+  [/^\/(\?|$)/, "Home"],
 ];
 
 /** Back to the screen that opened this one (history back, so its scroll and

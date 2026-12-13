@@ -56,7 +56,7 @@ const path = require('node:path');
     // names no title gets one plain line and is never handed to the agent.
     const asked = [];
     page.on('request', request => { if (request.url().includes('/api/v1/discovery')) asked.push(request.url()); });
-    await page.goto(base + '/discover');
+    await page.goto(base + '/');
     const prompt = page.getByRole('searchbox', { name: 'Find a film or series', exact: true });
     await prompt.fill('quiet plnet');
     await page.locator('.find .results .entry-title').filter({ hasText: 'The Quiet Planet' }).waitFor();

@@ -31,8 +31,8 @@ const out = process.env.SPARROW_SCREENSHOT_OUT || 'docs/screenshots';
     for (const [name, route, context, ready] of [
       ['landing', '/', guest, '.cover-body'],
       ['home', '/', owner, '.tonight-item'],
-      ['library', '/?view=covers', owner, '.cover-card'],
-      ['discover', '/discover', owner, '.for-you-picks .pick'],
+      ['library', '/library?view=covers', owner, '.cover-card'],
+      ['discover', '/?q=the', owner, '.results .entry'],
       ['title', '/title/tv/101', owner, '.hero-main'],
       ['preferences', '/settings', owner, '.preference-groups'],
     ]) {

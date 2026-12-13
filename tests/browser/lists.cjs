@@ -1,6 +1,6 @@
 /* Each person's own list, apart from the household's collection: a child who
    can only watch gets For you from what's here on the Guide and asks for the
-   rest; a parent sees the ask under Coming up and answers it; Your list is
+   rest; a parent sees the ask under Asked for and answers it; Your list is
    theirs alone, each title's status changed where it is. Run after for-you.cjs
    on the isolated fixture server. */
 const { chromium } = require(
@@ -59,31 +59,32 @@ const headers = { "X-Sparrow-Request": "1" };
   await say(kid, "movie", 103, "seen");
   await say(kid, "tv", 104, "seen");
 
-  // The Guide: For you from what's here, nothing else.
+  // Home: what's here, the picks from it first; nothing from the wider catalogue.
   await kid.page.goto(base + "/");
-  const row = kid.page.locator("section.shelf:has(#guide-for-you)");
-  await row.waitFor({ timeout: 30000 });
+  const row = kid.page.locator("section:has(#in-the-collection)");
+  await row.locator("a.cover-card").first().waitFor({ timeout: 30000 });
   const hrefs = await row.locator("a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
   const here = await (await kid.ctx.request.get(base + "/api/v1/catalogue")).json();
   const stored = new Set(here.map((i) => `/title/${i.media_type}/${i.tmdb_id}`));
-  assert.ok(hrefs.length >= 3, "a row of picks");
-  assert.ok(hrefs.every((h) => stored.has(h)), "every pick is here");
+  const picks = (await (await kid.ctx.request.get(base + "/api/v1/recommendations/here")).json()).titles
+    .map((t) => `/title/${t.media_type}/${t.tmdb_id}`);
+  assert.ok(picks.length >= 3, "picks from what's here");
+  assert.deepEqual(hrefs.slice(0, picks.length), picks, "the picks come first");
+  assert.ok(hrefs.every((h) => stored.has(h)), "everything in the row is here");
   for (const watched of ["/title/movie/102", "/title/movie/103", "/title/tv/104"])
-    assert.ok(!hrefs.includes(watched), "nothing they've watched");
-  assert.equal(await kid.page.locator(".for-you-picks").count(), 0);
+    assert.ok(!picks.includes(watched), "no pick they've watched");
+  assert.equal(await kid.page.locator(".for-you").count(), 0, "no picks from beyond the collection");
   await kid.page.screenshot({ path: `${out}/guide-watch-only.png` });
   await audit(kid.page, "guide-watch-only");
-  // The collection still starts on the first screen.
-  const bottom = await kid.page
-    .getByRole("searchbox", { name: "Search the collection" })
-    .evaluate((box) => box.getBoundingClientRect().bottom);
-  assert.ok(bottom <= 710, `the collection starts on the first screen (${Math.round(bottom)})`);
+  // The collection starts on the first screen.
+  const top = await row.evaluate((section) => section.getBoundingClientRect().top);
+  assert.ok(top <= 710, `the collection starts on the first screen (${Math.round(top)})`);
   await kid.page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await wide(kid.page), false, "Guide with For you: no sideways scroll at 390");
   await kid.page.screenshot({ path: `${out}/guide-watch-only-390.png` });
   await kid.page.setViewportSize({ width: 1440, height: 710 });
-  // Find: no catalogue picks; a title that isn't here can be asked for.
-  await kid.page.goto(base + "/discover");
+  // Search: a title that isn't here can be asked for.
+  await kid.page.goto(base + "/");
   await kid.page.getByRole("searchbox", { name: "Find a film or series" }).waitFor();
   assert.equal(await kid.page.locator(".for-you").count(), 0, "no For you on Find for someone who can only watch");
   await kid.page.getByRole("searchbox", { name: "Find a film or series" }).fill("Dust");
@@ -105,7 +106,7 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.equal(await asked.getAttribute("aria-pressed"), "true");
   await kid.page.screenshot({ path: `${out}/title-asked.png` });
 
-  // The parent: under Coming up, Request or Not now.
+  // The parent: under Asked for on Home, Request or Not now.
   await parent.page.goto(base + "/");
   const ask = parent.page.locator(".ask-slot", { hasText: "Dust and Lanterns" });
   await ask.waitFor({ timeout: 15000 });
@@ -162,8 +163,8 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.ok(!theirs.titles.some((t) => [102, 103].includes(t.tmdb_id) && t.verdict === null && !t.seen_here), "Robin's marks aren't the parent's");
   assert.ok(!theirs.titles.some((t) => t.tmdb_id === 242 && t.content === "asked"));
 
-  // The parent's Guide: the household's collection, stored by default, or coming, or not stored.
-  await parent.page.goto(base + "/?view=covers");
+  // The parent's Library: the household's collection, stored by default, or coming, or not stored.
+  await parent.page.goto(base + "/library?view=covers");
   await parent.page.locator(".guide-main .cover-card").first().waitFor();
   const options = await parent.page.locator("select[aria-label='Availability'] option").allInnerTexts();
   assert.deepEqual(options.filter((o) => ["Stored", "Coming", "Not stored"].includes(o)), ["Stored", "Coming", "Not stored"]);
@@ -172,7 +173,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await parent.page.screenshot({ path: `${out}/guide-collection.png` });
   const kidOptions = await (async () => {
     await kid.page.setViewportSize({ width: 1440, height: 710 });
-    await kid.page.goto(base + "/");
+    await kid.page.goto(base + "/library");
     await kid.page.locator("select[aria-label='Availability']").waitFor();
     return kid.page.locator("select[aria-label='Availability'] option").allInnerTexts();
   })();

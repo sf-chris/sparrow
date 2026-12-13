@@ -92,7 +92,7 @@ Everything new lives in `backend/agents/`:
   refetched when TMDB's daily changes list names it. Concepts are rebuilt as
   facts arrive; until there are any, Find is titles alone.
 - `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,
-  `list_import.py` — For you on Find, per person. The household's shelf and
+  `list_import.py` — For you on Home, per person. The household's shelf and
   each person's list are separate things: the collection (stored titles, plus
   what's coming and, for people who can request, titles no longer stored) is
   shared; Your list (`/your-list`, `recommendations.diary`) is theirs alone and
@@ -112,11 +112,12 @@ Everything new lives in `backend/agents/`:
   requested a children's film look like a child; follows count while they
   last. People who can only watch get For you from what's stored (code only,
   no model, refreshed as they watch; `GET …/here`), never more grown-up than
-  the ratings they already watch once three rated titles show it, as a small
-  row above the Guide's collection; on Find and a title page they Ask for a
-  title that isn't here (`asks.py`): it shows on the Guide's Coming up for
-  the people who can request, with Request and Not now, and closes by itself
-  once requested or stored. Without a TMDB key For you shows the steps to connect
+  the ratings they already watch once three rated titles show it, first in
+  Home's In the collection row (everyone gets that row from `…/here`; New for
+  you leaves out what's here); in search and on a title page they Ask for a
+  title that isn't here (`asks.py`): it shows under Asked for on
+  administrators' Home, with Request and Not now, and closes by itself once
+  requested or stored. Without a TMDB key For you shows the steps to connect
   it; without a Z.ai key it works in code and says how to add one. What each person watched (and how far),
   requested, follows, and said (Liked it / Didn't like it from a title, a pick
   or What did you think?; Not for me; and why: too slow, too dark, too violent,
@@ -195,7 +196,8 @@ Everything new lives in `backend/agents/`:
   and order the rows (sampled, so new kinds get a chance). No model key: the
   scored slate and the closest shelves (always one that broadens) show with
   plain names. Nothing watched yet: popular this week, with shelves of the best
-  rated to say what they thought of.
+  rated to say what they thought of; once they watch or mark something, the
+  next time they look makes the set theirs.
   Picks authorise nothing; they open the title page. Catalogue answers and
   title profiles are cached in `taste.sqlite3`. `tests/evals/recommend_bench.py`
   runs eighteen synthetic viewers (common viewing habits) through it with
@@ -266,7 +268,7 @@ Everything new lives in `backend/agents/`:
 - `content.py` — the household's shelf and what is stored for it. `GET
   /api/v1/shelf` lists what's coming (active requests in storage they can
   reach) and, for people who can request, kept titles no longer stored; the
-  Guide's Availability filter shows them. `POST /items/{id}/remove-files` (administrators; `season` for one
+  Library's Availability filter shows them. `POST /items/{id}/remove-files` (administrators; `season` for one
   season) removes each file on its computer (`remove_media`: the exact
   checked version, its subtitle files, emptied folders, its playback
   copies), ends streams of it and keeps watch progress. A title with nothing

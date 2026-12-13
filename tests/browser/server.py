@@ -395,8 +395,8 @@ async def lifespan(app):
     titles = title_index.current()
     titles.store(
         (kind, identity, title, "", "2024", 10.0 - identity / 100, 100, 7.0, f"/art/{identity}.svg")
-        for identity, (title, kind) in [*TITLES.items(), (242, (PICKS[242][0], PICKS[242][1]))]
-    )  # and one title beyond the collection, to save from a search
+        for identity, (title, kind) in [*TITLES.items(), *((i, (p[0], p[1])) for i, p in PICKS.items())]
+    )  # and the fictional catalogue, so a search finds titles that aren't here
     titles.rebuild()
     titles.live = AsyncMock(return_value=[])
     yield

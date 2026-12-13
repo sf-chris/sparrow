@@ -88,11 +88,12 @@ fs.mkdirSync(out, { recursive: true });
   await page.locator(".tonight-item").first().waitFor();
   await audit("home");
   await page.setViewportSize({ width: 360, height: 844 });
+  // Search is on Home: typing turns the page into results.
   await page
-    .getByRole("navigation", { name: "Mobile navigation" })
-    .getByRole("link", { name: "Find", exact: true })
-    .click();
-  assert.equal(new URL(page.url()).pathname, "/discover");
+    .getByRole("searchbox", { name: "Find a film or series" })
+    .fill("harb");
+  await page.locator(".results .entry").first().waitFor();
+  assert.equal(new URL(page.url()).pathname, "/");
   await audit("discover");
   await go("/library");
   await audit("library");

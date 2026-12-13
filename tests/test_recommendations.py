@@ -628,6 +628,21 @@ class RecommendationTests(unittest.IsolatedAsyncioTestCase):
         bad = await self.client.put("/api/v1/recommendations/settings", json={"cadence": "hourly", "kinds": "both"})
         self.assertEqual(bad.status_code, 422)
 
+    async def test_popular_picks_become_theirs_when_they_look_after_a_watch(self):
+        await self.storage.save_config(SparrowConfig(tmdb_api_key="fixture-not-sent"))
+        await self.client.get("/api/v1/recommendations")  # nothing watched yet: popular picks
+        await asyncio.gather(*list(self.recs.tasks))
+        self.assertTrue(self.recs.row(self.owner["id"])["cold"])
+        await self.watch("movie", 1)
+        looked = (await self.client.get("/api/v1/recommendations")).json()
+        self.assertEqual(looked["state"], "running")  # theirs straight away, not at the next check
+        await asyncio.gather(*list(self.recs.tasks))
+        data = self.recs.row(self.owner["id"])
+        self.assertFalse(data["cold"])
+        again = (await self.client.get("/api/v1/recommendations")).json()
+        self.assertEqual(again["state"], "ready")  # a personal set waits for its schedule
+        self.assertEqual(self.recs.row(self.owner["id"])["generated_at"], data["generated_at"])
+
     async def test_a_restart_closes_a_set_that_was_being_chosen(self):
         from backend.agents.models import AgentSession
 

@@ -1,4 +1,4 @@
-/* For you on Find: picks, shelves, Seen it → Liked it?, Not for me → why,
+/* For you on Home: picks, shelves, Seen it → Liked it?, Not for me → why,
    Your taste (set by hand, and talked through), a shelf's theme page with its moods, thumbs on
    a title, Your list and saved titles in the guide. Use the isolated fixture server after check.cjs. */
 const { chromium } = require(
@@ -27,14 +27,21 @@ const headers = { "X-Sparrow-Request": "1" };
     data: { username: "owner", password: "fixture-password-123" },
   });
   assert.equal(login.status(), 200);
+  // Home showed popular picks before anything was watched; looking again
+  // now makes them theirs.
+  for (let i = 0; i < 120; i++) {
+    const now = await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json();
+    if (now.state !== "running" && !now.cold) break;
+    await new Promise((done) => setTimeout(done, 500));
+  }
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const wide = () =>
     page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 
-  await page.goto(base + "/discover");
-  await page.locator(".for-you-picks .pick").first().waitFor({ timeout: 30000 });
+  await page.goto(base + "/");
+  await page.locator(".for-you-row .pick").first().waitFor({ timeout: 30000 });
   // Shelves under the picks, each title once on the page.
   const shelf = page.locator(".for-you .shelf").first();
   await shelf.waitFor();
@@ -52,13 +59,72 @@ const headers = { "X-Sparrow-Request": "1" };
   if (await more.isVisible()) {
     await more.click();
     await page.waitForFunction(
-      () => document.querySelector(".for-you .shelf-row").scrollLeft > 0,
+      () => document.querySelector(".for-you .shelf .shelf-row").scrollLeft > 0,
     );
   }
   assert.equal(await wide(), false);
 
+  // A shelf with a theme page: See all opens it, read not made, fast. Theme
+  // pages are written just after a set; this set's, before the answers and
+  // the taste below narrow the fixture's small catalogue.
+  const themed = async () =>
+    ((await (await context.request.get(`${base}/api/v1/recommendations`, { headers })).json()).shelves || [])
+      .some((row) => row.theme);
+  for (let i = 0; i < 120 && !(await themed()); i++) await new Promise((done) => setTimeout(done, 500));
+  await page.reload();
+  const all = page.locator(".for-you .shelf-all").first();
+  await all.waitFor({ timeout: 60000 });
+  const started = Date.now();
+  await all.click();
+  await page.locator(".theme-head h1").waitFor();
+  await page.locator(".theme-top .pick").first().waitFor();
+  const opened = Date.now() - started;
+  assert.ok(opened < 3000, `theme page opened in ${opened} ms`);
+  const themeKeys = await page.$$eval(".theme-page .pick a.cover-card", (links) =>
+    links.map((link) => link.getAttribute("href")),
+  );
+  assert.equal(themeKeys.length, new Set(themeKeys).size, "a title once on a theme page");
+  assert.ok(themeKeys.length >= 6, `${themeKeys.length} titles on the theme page`); // a row of top picks at least
+  await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
+  // Moods the page's titles differ on; one re-picks the top row from the page.
+  const before = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
+  const themeMoods = page.getByRole("radiogroup", { name: "In the mood for" });
+  assert.equal(await themeMoods.getByRole("radio", { name: "Any" }).getAttribute("aria-checked"), "true");
+  const offered = (await themeMoods.getByRole("radio").allTextContents()).map((t) => t.trim());
+  const moodRadio = (name) => themeMoods.getByRole("radio", { name: new RegExp(`^${name}(,|$)`) });
+  assert.ok(offered.length >= 2 && offered.length <= 6, `moods offered: ${offered}`);
+  let changed = false;
+  for (const name of offered.slice(1)) {
+    await moodRadio(name).click();
+    const after = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
+    changed ||= JSON.stringify(after) !== JSON.stringify(before);
+    const onPage = await page.$$eval(".theme-page .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
+    assert.equal(onPage.length, new Set(onPage).size, "still a title once on the page");
+  }
+  assert.ok(changed, "a mood changes the top picks");
+  await moodRadio(offered[1]).click();
+  await page.screenshot({ path: `${out}/theme-mood.png` });
+  await themeMoods.getByRole("radio", { name: "Any" }).click();
+  assert.deepEqual(
+    await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href"))),
+    before,
+    "Any puts it back",
+  );
+  assert.equal(await wide(), false);
+  const themeUrl = page.url();
+  for (const [width, height] of [[1024, 768], [768, 1024], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(themeUrl);
+    await page.locator(".theme-top .pick").first().waitFor();
+    assert.equal(await wide(), false, `no sideways page scroll at ${width}`);
+    await page.screenshot({ path: `${out}/theme-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base + "/");
+  await page.locator(".for-you-row .pick").first().waitFor({ timeout: 30000 });
+
   // Seen it asks whether they liked it; answering takes the pick away.
-  const first = page.locator(".for-you-picks .pick").first();
+  const first = page.locator(".for-you-row .pick").first();
   const title = (await first.locator(".cover-title").innerText()).trim();
   const href = await first.locator("a.cover-card").getAttribute("href");
   await first.hover();
@@ -82,7 +148,7 @@ const headers = { "X-Sparrow-Request": "1" };
   assert.deepEqual(await verdictOf(href), { verdict: "liked", reason: "" });
 
   // Not for me asks why, in a tap; the answer is kept with it.
-  const next = page.locator(".for-you-picks .pick").first();
+  const next = page.locator(".for-you-row .pick").first();
   const nextTitle = (await next.locator(".cover-title").innerText()).trim();
   const nextHref = await next.locator("a.cover-card").getAttribute("href");
   await next.hover();
@@ -184,59 +250,9 @@ const headers = { "X-Sparrow-Request": "1" };
   await sheet.getByRole("button", { name: "Cancel" }).click();
   await sheet.waitFor({ state: "hidden" });
 
-  // A shelf with a theme page: See all opens it, read not made, fast.
-  await page.reload();
-  const all = page.locator(".for-you .shelf-all").first();
-  await all.waitFor({ timeout: 60000 });
-  const started = Date.now();
-  await all.click();
-  await page.locator(".theme-head h1").waitFor();
-  await page.locator(".theme-top .pick").first().waitFor();
-  const opened = Date.now() - started;
-  assert.ok(opened < 3000, `theme page opened in ${opened} ms`);
-  const themeKeys = await page.$$eval(".theme-page .pick a.cover-card", (links) =>
-    links.map((link) => link.getAttribute("href")),
-  );
-  assert.equal(themeKeys.length, new Set(themeKeys).size, "a title once on a theme page");
-  assert.ok(themeKeys.length >= 6, `${themeKeys.length} titles on the theme page`); // a row of top picks at least
-  await page.screenshot({ path: `${out}/theme.png`, fullPage: true });
-  // Moods the page's titles differ on; one re-picks the top row from the page.
-  const before = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-  const themeMoods = page.getByRole("radiogroup", { name: "In the mood for" });
-  assert.equal(await themeMoods.getByRole("radio", { name: "Any" }).getAttribute("aria-checked"), "true");
-  const offered = (await themeMoods.getByRole("radio").allTextContents()).map((t) => t.trim());
-  const moodRadio = (name) => themeMoods.getByRole("radio", { name: new RegExp(`^${name}(,|$)`) });
-  assert.ok(offered.length >= 2 && offered.length <= 6, `moods offered: ${offered}`);
-  let changed = false;
-  for (const name of offered.slice(1)) {
-    await moodRadio(name).click();
-    const after = await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-    changed ||= JSON.stringify(after) !== JSON.stringify(before);
-    const onPage = await page.$$eval(".theme-page .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href")));
-    assert.equal(onPage.length, new Set(onPage).size, "still a title once on the page");
-  }
-  assert.ok(changed, "a mood changes the top picks");
-  await moodRadio(offered[1]).click();
-  await page.screenshot({ path: `${out}/theme-mood.png` });
-  await themeMoods.getByRole("radio", { name: "Any" }).click();
-  assert.deepEqual(
-    await page.$$eval(".theme-top .pick a.cover-card", (l) => l.map((a) => a.getAttribute("href"))),
-    before,
-    "Any puts it back",
-  );
-  assert.equal(await wide(), false);
-  const themeUrl = page.url();
-  for (const [width, height] of [[1024, 768], [768, 1024], [390, 844]]) {
-    await page.setViewportSize({ width, height });
-    await page.goto(themeUrl);
-    await page.locator(".theme-top .pick").first().waitFor();
-    assert.equal(await wide(), false, `no sideways page scroll at ${width}`);
-    await page.screenshot({ path: `${out}/theme-${width}.png` });
-  }
-  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Rows seen and opened were counted for this person.
-  await page.goto(base + "/discover");
+  await page.goto(base + "/");
   await page.locator(".for-you .shelf").first().waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await page.waitForTimeout(500);
@@ -304,15 +320,15 @@ const headers = { "X-Sparrow-Request": "1" };
 
   // Saving is personal: the household's collection lists what's stored or
   // coming, not what one person saved.
-  await page.goto(base + "/?view=covers");
+  await page.goto(base + "/library?view=covers");
   await page.locator(".guide-main .cover-card").first().waitFor();
   assert.equal(await page.locator(".guide-main .cover-card[href='/title/movie/202']").count(), 0);
   assert.doesNotMatch(await page.locator(".guide-main").innerText(), /Salt and Iron/);
 
   // Save from anywhere: a For you cover and a search result, a bookmark
   // each; saved stays put. Titles in the collection have none.
-  await page.goto(base + "/discover");
-  const firstPick = page.locator(".for-you-picks .pick").first();
+  await page.goto(base + "/");
+  const firstPick = page.locator(".for-you-row .pick").first();
   await firstPick.waitFor({ timeout: 30000 });
   const pickHref = await firstPick.locator("a.cover-card").getAttribute("href");
   await firstPick.hover();
@@ -327,9 +343,10 @@ const headers = { "X-Sparrow-Request": "1" };
   for (let i = 0; i < 20 && !(await listed()).includes(pickHref); i++) await page.waitForTimeout(150);
   assert.ok((await listed()).includes(pickHref), "the pick is on their list");
   await page.reload();
-  const again = page.locator(`.for-you-picks .pick:has(a.cover-card[href='${pickHref}'])`);
+  const again = page.locator(`.for-you-row .pick:has(a.cover-card[href='${pickHref}'])`);
   await again.waitFor({ timeout: 30000 }); // still on the page
-  assert.equal(await again.getByRole("button", { name: /^Save .* to your list$/ }).getAttribute("aria-pressed"), "true");
+  // Filled once the list arrives (it loads beside the picks).
+  await again.getByRole("button", { name: /^Save .* to your list$/, pressed: true }).waitFor({ timeout: 10000 });
   const finder = page.getByRole("searchbox", { name: "Find a film or series" });
   await finder.fill("Dust");
   const dust = page.locator(".results li", { hasText: "Dust and Lanterns" });
@@ -359,7 +376,7 @@ const headers = { "X-Sparrow-Request": "1" };
       const body = await response.json();
       await route.fulfill({ response, json: { ...body, setup: { catalogue, model, admin: true } } });
     });
-    await page.goto(base + "/discover");
+    await page.goto(base + "/");
   };
   await setup(false, false);
   await page.locator(".for-you-setup").waitFor();
@@ -375,7 +392,7 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.screenshot({ path: `${out}/setup-model.png` });
   await page.locator(".for-you-model").getByRole("button", { name: "Hide this" }).click();
   await page.reload();
-  await page.locator(".for-you-picks .pick").first().waitFor();
+  await page.locator(".for-you-row .pick").first().waitFor();
   assert.equal(await page.locator(".for-you-model").count(), 0, "hidden for good");
   await page.unrouteAll();
 
