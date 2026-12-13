@@ -6982,7 +6982,12 @@ button.link:hover {
   margin-top: -0.6rem;
   background: var(--paper);
 }
-/* Clearing the search: a small round button inside the box, as on Find. */
+/* Clearing the search: a small round button inside the box. The browser's
+   own clear cross would sit beside it, so the Library hides that one. */
+.library .finder-field input::-webkit-search-cancel-button {
+  display: none;
+  -webkit-appearance: none;
+}
 .finder-clear {
   display: grid;
   flex: none;
