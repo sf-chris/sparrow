@@ -3315,33 +3315,20 @@ a.tonight-art:hover .still img {
   background: var(--on-screen);
   color: #000;
 }
-/* On the TV: its subtitles chosen right there. */
-.tv-subtitles {
-  display: inline-flex;
-  align-items: center;
+/* On the TV: its subtitles chosen right there, as wide as its choice and
+   in line with the button under it. */
+.screen-status.on-tv .dd.tv-subtitles {
+  min-height: var(--control);
   gap: 0.5rem;
-  pointer-events: auto;
-  font-weight: 650;
-}
-.tv-subtitles .bar-select {
-  min-height: 2.25rem;
-  padding-right: 2.2rem;
-  background-image:
-    linear-gradient(45deg, transparent 50%, currentColor 50%),
-    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-repeat: no-repeat;
-  background-position:
-    right 1.05rem center,
-    right 0.7rem center;
-  background-size: 0.36rem 0.36rem;
-  border-color: oklch(100% 0 0 / 0.55);
-  background-color: oklch(0% 0 0 / 0.35);
-  color: var(--on-screen);
+  padding: 0 0.85rem 0 1rem;
+  border: 2px solid oklch(100% 0 0 / 0.55);
+  border-radius: var(--pill);
+  background: oklch(0% 0 0 / 0.35);
   font-size: 1rem;
+  pointer-events: auto;
 }
-.tv-subtitles option {
-  background: #111;
-  color: var(--on-screen);
+.screen-status.on-tv .dd.tv-subtitles:hover {
+  border-color: var(--on-screen);
 }
 /* Arrived to play on a TV: choose it first, or play here. */
 .tv-prompt {

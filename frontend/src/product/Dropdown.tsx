@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
@@ -53,6 +54,7 @@ export function Dropdown<V extends string>({
   options,
   onChange,
   label,
+  icon,
   title,
   ariaLabel,
   variant = "field",
@@ -65,6 +67,8 @@ export function Dropdown<V extends string>({
   onChange: (value: V) => void;
   /** Shown inside the control before the value. */
   label?: string;
+  /** An icon at the control's start, before the label. */
+  icon?: ReactNode;
   /** The phone sheet's heading; the label otherwise. */
   title?: string;
   /** The control's name for screen readers, before its value. */
@@ -126,6 +130,9 @@ export function Dropdown<V extends string>({
   useLayoutEffect(() => {
     if (!open) return;
     position();
+    // Placed, so shown: a hidden menu can't take focus, and its keys
+    // (Escape, arrows) would go to the control instead.
+    if (list.current) list.current.style.visibility = "";
     list.current?.focus({ preventScroll: true });
   }, [open, position]);
 
@@ -268,7 +275,10 @@ export function Dropdown<V extends string>({
             )}
           </div>
         </>,
-        document.body,
+        // In full screen only that element shows: the menu goes inside it.
+        (document.fullscreenElement instanceof HTMLVideoElement
+          ? null
+          : document.fullscreenElement) || document.body,
       )
     : null;
 
@@ -287,6 +297,7 @@ export function Dropdown<V extends string>({
         onClick={() => (open ? close(true) : show())}
         onKeyDown={onTriggerKey}
       >
+        {icon}
         {label && <span className="dd-label">{label}</span>}
         <span className="dd-value">
           {current?.dot && <i className={`dot ${current.dot}`} aria-hidden="true" />}
