@@ -2775,9 +2775,16 @@ a.tonight-art:hover .still img {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ep-head .meta {
-  flex: none;
-  margin-left: auto;
+/* Status · length · aired, as one line that wraps between its parts. */
+.ep-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.5rem;
+}
+.ep-state > * + *::before {
+  content: "·";
+  margin-right: 0.5rem;
+  color: var(--ink-3);
 }
 .ep-blurb {
   display: -webkit-box;
@@ -2788,7 +2795,7 @@ a.tonight-art:hover .still img {
   color: var(--ink-2);
   font-size: var(--t-small);
 }
-.ep.coming .ep-state {
+.ep.coming .ep-status {
   color: var(--blue);
   font-weight: 700;
 }
@@ -5485,10 +5492,6 @@ button.link:hover {
   }
   .ep-head strong {
     white-space: normal;
-  }
-  .ep-head .meta {
-    display: block;
-    margin: 0.15rem 0 0;
   }
   .ep-blurb {
     -webkit-line-clamp: 3;
