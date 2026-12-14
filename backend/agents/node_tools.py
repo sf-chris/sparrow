@@ -973,12 +973,22 @@ def storage_tools(tb):
     async def upgrade(ctx, args):
         old = await operation(ctx, "probe", args["old_path"])
         new = await operation(ctx, "probe", args["new_path"])
+        job, _, _, stored = reference(tb, ctx, args["old_path"])
+        replacing = job.preferences.get("replacing") or {}
+        # Asked for a smaller copy (swaps.py): the same picture, fewer bytes.
+        smaller = (
+            stored in replacing.get("paths", [])
+            and new["size_bytes"] < old["size_bytes"]
+            and quality_rank(new["quality"]) >= quality_rank(old["quality"])
+        )
         lengths = [at_film_speed(c["duration"], c.get("fps")) for c in (old, new)]
-        if abs(lengths[0] - lengths[1]) > 120 or quality_rank(
-            new["quality"]
-        ) <= quality_rank(old["quality"]):
+        if abs(lengths[0] - lengths[1]) > 120 or (
+            quality_rank(new["quality"]) <= quality_rank(old["quality"]) and not smaller
+        ):
             raise ToolError(
-                "The new copy must have matching duration and higher measured picture quality."
+                "The new copy must have matching duration and higher measured picture quality"
+                + (", or be smaller at the same picture quality" if replacing else "")
+                + "."
             )
         name = args.get("new_name") or PurePosixPath(args["new_path"]).name
         destination = str(PurePosixPath(args["old_path"]).parent / name)
@@ -1099,6 +1109,10 @@ def storage_tools(tb):
         item.year = item.year or title_year(details) or job.year or None
         await tb.storage.add_library_item(item)
         await tb.broadcast({"type": "library_update", "data": item.to_dict()})
+        swaps = getattr(tb, "swaps", None)
+        replacing = job.preferences.get("replacing") and asset not in job.preferences["replacing"]["asset_ids"]
+        if swaps and replacing:
+            swaps.arrived(job, asset)
         subtitles = getattr(tb, "subtitles", None)
         if (
             subtitles
@@ -1124,7 +1138,15 @@ def storage_tools(tb):
                 )
             except ToolError as exc:
                 logger.warning("subtitle preparation not queued for %s: %s", asset, exc)
-        return {"asset_id": asset, "verified": True, "path": args["path"]}
+        return {
+            "asset_id": asset,
+            "verified": True,
+            "path": args["path"],
+            **(
+                {"stored_copy": "Sparrow removes the copy this replaces itself, once nobody is watching it."}
+                if replacing else {}
+            ),
+        }
 
     async def done(ctx, args):
         job = tb.require_authority(ctx)

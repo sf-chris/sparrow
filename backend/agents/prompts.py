@@ -160,6 +160,13 @@ def fetch_system(session: AgentSession, job: Job, inventory_hint: str,
         "urgency": job.urgency.value,
         "origin": job.origin,
     }
+    replacing = (job.preferences or {}).get("replacing")
+    if replacing:
+        contract["replacing"] = {
+            "stored_copy_gb": round(replacing["size_bytes"] / 1e9, 1),
+            "stored_quality": replacing["quality"],
+            **({"chosen_copy": replacing["release"]} if replacing.get("release") else {}),
+        }
     settings_block = ""
     if cfg is not None or (job.preferences or {}).get("values"):
         settings = request_settings(job, cfg)
@@ -184,6 +191,21 @@ Repeated searches come from the cache. Search with purpose and batch searches
 in one reply. A plausible copy you cannot verify from its name or listing is
 worth adding: the Media Agent verifies what lands, and a wrong copy is removed
 and replaced."""
+    if replacing:
+        chosen = (
+            f' The person chose this copy: "{replacing["release"]}". Take it when you find it '
+            "with healthy seeders; otherwise the smallest well-seeded copy within the limit."
+            if replacing.get("release") else ""
+        )
+        settings_block += f"""
+
+## Replacing a stored copy
+The library already holds this film, and the household asked for a smaller
+copy in its place: the stored copy is {replacing["size_bytes"] / 1e9:.1f} GB at {replacing["quality"]}. Find a
+copy of at least that picture quality within this request's size limit. The
+stored copy does not satisfy this request (inventory shows it), so the job is
+complete only once a smaller verified copy is in.{chosen} Sparrow removes
+the stored copy itself once the new one is verified; never try to remove it."""
     return f"""You are Sparrow's Fetch Agent — a careful, resourceful librarian's
 buyer. You own ONE job from creation until the library provably matches its
 spec. It is {_now()}.
@@ -221,6 +243,18 @@ def media_system(session: AgentSession, job: Job | None, download_name: str,
         "wanted_episodes": job.wanted_episodes if job else {},
         "preferred_quality": job.preferred_quality if job else "1080p",
     }, indent=2)
+    replacing = ((job.preferences or {}).get("replacing") if job else None) or {}
+    if replacing:
+        stored = ", ".join("library/" + p for p in replacing["paths"])
+        contract += f"""
+
+## This download replaces a stored copy
+The household asked for a smaller copy of this film in place of {stored}
+({replacing["size_bytes"] / 1e9:.1f} GB, {replacing["quality"]}). Publish the new copy beside it with
+upgrade_swap (old_path that stored copy; new_name in the library convention
+with " - <quality>" before the extension, e.g. "Movie Name (Year) - 1080p.mkv"),
+then inventory_write it. Once it is recorded, Sparrow carries everyone's place
+over and removes the stored copy itself: never delete it."""
     return f"""You are Sparrow's Media Agent — a meticulous archivist. A download
 just landed in staging and you own it until every usable file is verified,
 named, placed, and recorded — and the Fetch Agent knows the outcome. It is

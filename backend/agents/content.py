@@ -28,6 +28,17 @@ from .node_executor import NodeError
 
 log = logging.getLogger(__name__)
 
+def forget_asset(accounts, asset_id):
+    """A removed copy leaves the catalogue. Watch progress is kept."""
+    with accounts.connect() as db:
+        db.execute("DELETE FROM assets WHERE id=?", (asset_id,))
+        try:
+            # Anyone watching it now: their stream ends.
+            db.execute("UPDATE playback_sessions SET closed=1 WHERE asset_id=?", (asset_id,))
+        except sqlite3.OperationalError:
+            pass  # Playback not installed (tests): no streams to end.
+
+
 class Kept:
     """Saved titles with nothing stored (see the module notes)."""
 
@@ -110,15 +121,6 @@ def install_content(app, storage, accounts, nodes, catalogue, broadcast, get_ser
         model_config = ConfigDict(extra="forbid")
         season: int | None = Field(default=None, ge=0, le=1000)
 
-    def forget_asset(asset_id):
-        with accounts.connect() as db:
-            db.execute("DELETE FROM assets WHERE id=?", (asset_id,))
-            try:
-                # Anyone watching it now: their stream ends.
-                db.execute("UPDATE playback_sessions SET closed=1 WHERE asset_id=?", (asset_id,))
-            except sqlite3.OperationalError:
-                pass  # Playback not installed (tests): no streams to end.
-
     @router.post("/items/{item_id}/remove-files")
     async def remove_files(item_id: str, body: Remove, request: Request):
         user = administrator(request)
@@ -157,7 +159,7 @@ def install_content(app, storage, accounts, nodes, catalogue, broadcast, get_ser
             except NodeError as exc:
                 failure = str(exc)
                 break
-            forget_asset(asset["id"])
+            forget_asset(accounts, asset["id"])
             removed.append(asset)
             freed += result.get("bytes") or asset["facts"].get("size_bytes", 0)
         left = catalogue.assets(None, item_id)

@@ -261,6 +261,7 @@ async def lifespan(app: FastAPI):
         pass
     agent_service = AgentService(storage, DATA_DIR, broadcast)
     subtitles.attach(agent_service)
+    swaps.attach(agent_service)
     subtitles.recover()
     await fill_missing_years()
     discovery.register()
@@ -275,6 +276,7 @@ async def lifespan(app: FastAPI):
     log_setup(DATA_DIR)
     migration_task=asyncio.create_task(catalogue.migrate_verified_legacy(broadcast))
     moves_task = asyncio.create_task(moves.loop())
+    swaps_task = asyncio.create_task(swaps.loop())
     found_task = asyncio.create_task(found.loop())
     playable_task = (
         asyncio.create_task(playable.loop())
@@ -295,6 +297,7 @@ async def lifespan(app: FastAPI):
     await subtitles.stop()
     migration_task.cancel()
     moves_task.cancel()
+    swaps_task.cancel()
     found_task.cancel()
     if playable_task:
         playable_task.cancel()
@@ -1394,6 +1397,9 @@ app.state.moves = moves
 from .agents.content import install_content
 # Saved titles and removing what is stored for them.
 kept = install_content(app, storage, accounts, nodes, catalogue, broadcast, lambda: agent_service)
+from .agents.swaps import install_swaps
+# A stored film swapped for a smaller copy.
+swaps = install_swaps(app, accounts, nodes, storage, catalogue, lambda: agent_service, broadcast)
 from .agents.found import install_found
 found = install_found(app, accounts, nodes, storage, catalogue, lambda: agent_service)
 # A folder that changes is looked in straight away.

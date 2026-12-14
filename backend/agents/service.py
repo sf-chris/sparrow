@@ -703,8 +703,11 @@ class AgentService:
         node_id: str = "",
         root_id: str = "",
         authority_check=None,
+        replacing: Optional[dict] = None,
     ) -> Job:
-        """library_id=None places the request by the person's storage choice."""
+        """library_id=None places the request by the person's storage choice.
+        replacing: the stored copies a smaller one replaces (swaps.py); it
+        travels in the request's contract."""
         cfg = self.storage.get_config()
         contract = {}
         if user_id:
@@ -716,6 +719,8 @@ class AgentService:
             ):
                 raise ValueError("This account cannot acquire media in that library.")
             contract = self.accounts.resolve(user_id, preference_overrides)
+            if replacing:
+                contract["replacing"] = replacing
             values = contract["values"]
             preferred_quality, min_quality = (
                 values["preferred_quality"],
