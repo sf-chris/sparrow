@@ -6,6 +6,11 @@ Coming up, and request it or say not now. Asking puts the title on the
 asker's own list to watch, so it counts for their taste like the bookmark.
 An ask closes by itself once the title is coming (anyone requested it) or
 stored; nothing downloads until someone who can request asks for it.
+
+Someone who sees only the titles an administrator allows (``approved_only``)
+is answered differently: their ask stays open until the title is allowed to
+them. A title that's stored or coming gets Allow; one that isn't, Request,
+and an administrator's request made after they asked allows it to them.
 """
 
 import logging
@@ -46,7 +51,9 @@ class Asks:
 
     def settle(self):
         """Close open asks whose title is now stored where the asker can watch
-        it, or requested (after they asked) into storage they can reach."""
+        it, or requested (after they asked) into storage they can reach. For
+        someone who sees only allowed titles: once it's allowed, or requested
+        after they asked by an administrator (which allows it)."""
         with self.accounts.connect() as db:
             rows = db.execute("SELECT user_id, media_type, tmdb_id, at FROM asks WHERE state='open'").fetchall()
         if not rows:
@@ -63,9 +70,18 @@ class Asks:
             if user["id"] not in here:
                 here[user["id"]] = self.recs.household(user)
             key = f'{row["media_type"]}:{row["tmdb_id"]}'
-            if key in here[user["id"]] or any(
-                    f"{j.media_type}:{j.tmdb_id}" == key and j.created_at >= row["at"]
-                    and self.accounts.can_access(user, j.library_id) for j in jobs):
+            if key in here[user["id"]]:
+                done.append((row["user_id"], row["media_type"], row["tmdb_id"]))
+                continue
+            after = [j for j in jobs if f"{j.media_type}:{j.tmdb_id}" == key and j.created_at >= row["at"]
+                     and self.accounts.can_access(user, j.library_id)]
+            if user.get("approved_only"):
+                # Requested from their ask by an administrator: theirs once it lands.
+                by = next((j.user_id for j in after if users.get(j.user_id, {}).get("role") == "admin"), None)
+                if by:
+                    self.accounts.allow(user["id"], [key], by)
+                    done.append((row["user_id"], row["media_type"], row["tmdb_id"]))
+            elif after:
                 done.append((row["user_id"], row["media_type"], row["tmdb_id"]))
         if done:
             with self.accounts.connect() as db:
@@ -94,12 +110,51 @@ class Asks:
             rows = rows.fetchall()
         from .recommendations import poster
 
+        # An administrator answers asks from people who see only allowed
+        # titles with Allow when the title is stored or coming.
+        approved = {u["id"]: u for u in self.accounts.users() if u.get("approved_only")} \
+            if user["role"] == "admin" else {}
+        where = {uid: self.where(person) for uid, person in approved.items()
+                 if any(r["user_id"] == uid for r in rows)}
         return [{
             "key": f'{r["media_type"]}:{r["tmdb_id"]}', "media_type": r["media_type"], "tmdb_id": r["tmdb_id"],
             "title": r["title"], "year": r["year"], "poster_url": poster(r["poster_path"]) if r["poster_path"] else None,
             "state": r["state"], "at": r["at"], "user_id": r["user_id"], "by": names.get(r["user_id"], "Someone"),
             "mine": r["user_id"] == user["id"],
+            "allow": f'{r["media_type"]}:{r["tmdb_id"]}' in where.get(r["user_id"], set()),
         } for r in rows if r["user_id"] in names]
+
+    def where(self, person: dict) -> set[str]:
+        """Titles stored or coming in storage this person can reach, allowed
+        to them or not (what an administrator could allow)."""
+        try:
+            with self.accounts.connect() as db:
+                with_assets = {r["item_id"] for r in db.execute("SELECT DISTINCT item_id FROM assets")}
+        except Exception:
+            with_assets = set()
+        out = {f"{i.media_type.value}:{i.tmdb_id}" for i in self.storage.get_library()
+               if i.tmdb_id and i.id in with_assets
+               and self.accounts.can_access(person, i.metadata.get("library_id", "local"))}
+        from .models import JobStatus
+
+        service = self.get_service()
+        for j in service.store.get_jobs() if service else []:
+            if j.tmdb_id and j.status in (JobStatus.ACTIVE, JobStatus.PAUSED) \
+                    and self.accounts.can_access(person, j.library_id):
+                out.add(f"{j.media_type}:{j.tmdb_id}")
+        return out
+
+    def close(self, user_id: str, keys, by: str):
+        """Asks for these titles answered (an administrator allowed them)."""
+        rows = []
+        for key in keys:
+            kind, _, number = key.partition(":")
+            if kind in ("movie", "tv") and number.isdigit():
+                rows.append((by, time.time(), user_id, kind, int(number)))
+        if rows:
+            with self.accounts.connect() as db:
+                db.executemany("UPDATE asks SET state='done', answered_by=?, answered_at=? WHERE user_id=? AND "
+                               "media_type=? AND tmdb_id=? AND state='open'", rows)
 
     # Changing ----------------------------------------------------------------
 

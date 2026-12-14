@@ -9,7 +9,7 @@ import secrets
 import time
 from pathlib import Path
 
-from .accounts import Accounts
+from .accounts import Accounts, item_key
 from .runtime import ToolError
 from .node_executor import canonical, NodeError
 from .media_state import media_state
@@ -51,7 +51,19 @@ class Catalogue:
         )
 
     def visible_item(self, user, item):
-        return self.accounts.can_access(user, item.metadata.get("library_id", "local"))
+        """Storage they can reach, and for someone who sees only what an
+        administrator allows, a title allowed to them (``Accounts.can_see``)."""
+        return self.accounts.can_see_item(user, item)
+
+    def can_watch(self, user, asset) -> bool:
+        """Checked again during a stream: the storage, and the title allowed."""
+        if not user or not self.accounts.can_access(user, asset["node_id"]):
+            return False
+        allowed = self.accounts.allowed(user)
+        if allowed is None:
+            return True
+        item = self.storage.get_library_item(asset["item_id"])
+        return bool(item) and item_key(item) in allowed
 
     def item(self, user, item_id):
         item = self.storage.get_library_item(item_id)
@@ -83,12 +95,21 @@ class Catalogue:
             if any(r["node_id"] != "local" for r in rows)
             else {}
         )
+        allowed = self.accounts.allowed(user) if user else None
+        keys: dict[str, str] = {}
         out = []
         for row in rows:
             asset = {**dict(row), **json.loads(row["data"])}
             asset.pop("data", None)
             if user and not self.accounts.can_access(user, asset["node_id"]):
                 continue
+            if allowed is not None:
+                # Someone who sees only allowed titles: a file of any other is not theirs.
+                if asset["item_id"] not in keys:
+                    item = self.storage.get_library_item(asset["item_id"])
+                    keys[asset["item_id"]] = item_key(item) if item else ""
+                if keys[asset["item_id"]] not in allowed:
+                    continue
             if asset["node_id"] == "local":
                 try:
                     path = self.nodes.local().path(asset["root_id"], asset["path"])

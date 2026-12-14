@@ -220,7 +220,7 @@ def install_content(app, storage, accounts, nodes, catalogue, broadcast, get_ser
         for job in jobs:
             key = f"{job.media_type}:{job.tmdb_id}"
             if job.status not in (JobStatus.ACTIVE, JobStatus.PAUSED) or not job.tmdb_id or key in seen \
-                    or not accounts.can_access(user, job.library_id):
+                    or not accounts.can_see(user, job.library_id, key):
                 continue
             seen.add(key)
             coming.append({"key": key, "media_type": job.media_type, "tmdb_id": job.tmdb_id, "title": job.title,

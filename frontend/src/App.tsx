@@ -24,6 +24,7 @@ import SparrowConnect from "./product/SparrowConnect";
 import Logs from "./product/Logs";
 import Storage from "./product/Storage";
 import { Defaults, People, ServerSettings } from "./product/Administration";
+import { Family } from "./product/Family";
 import Discover from "./product/Discover";
 import ThemePage from "./product/ThemePage";
 import Watch from "./product/Watch";
@@ -240,6 +241,7 @@ export default function App() {
                     path="/settings/people"
                     element={<People currentUser={user} />}
                   />
+                  <Route path="/settings/family" element={<Family currentUser={user} />} />
                   <Route path="/settings/defaults" element={<Defaults />} />
                 </>
               )}

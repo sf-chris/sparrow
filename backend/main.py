@@ -1417,7 +1417,10 @@ from .agents.recommendations import install_recommendations
 recommendations = install_recommendations(app, accounts, storage, lambda: agent_service)
 from .agents.asks import install_asks
 # Watch-only people ask for titles; people who can request answer on the Guide.
-install_asks(app, accounts, storage, lambda: agent_service, recommendations, broadcast)
+asks = install_asks(app, accounts, storage, lambda: agent_service, recommendations, broadcast)
+from .agents.family import install_family
+# People who see only the titles an administrator allows: Settings › Family.
+install_family(app, accounts, storage, broadcast, asks)
 from .agents import title_index as _title_index
 from .agents.title_concepts import PersonalSource
 if _title_index.current():

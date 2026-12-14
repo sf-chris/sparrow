@@ -43,6 +43,7 @@ const settingsGroups: {
     admin: true,
     items: [
       { to: "/settings/people", label: "People" },
+      { to: "/settings/family", label: "Family" },
       { to: "/settings/defaults", label: "Defaults" },
     ],
   },

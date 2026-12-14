@@ -1,0 +1,169 @@
+/* ─── Family (Family.tsx): titles allowed to people who see only those ─── */
+
+/* A person's name as a toggle: pressed = allowed. On title pages and cards. */
+.who-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.25rem;
+  padding: 0 0.85rem 0 0.7rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+  font-weight: 750;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s;
+}
+.who-person:hover {
+  border-color: var(--ink);
+}
+.who-person[aria-pressed="true"] {
+  border-color: var(--reverse);
+  background: var(--reverse);
+  color: var(--on-reverse);
+}
+
+/* On a title page, under Play / Request, over the backdrop. */
+.who-can-watch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.4rem;
+  margin-top: 1.1rem;
+  font-size: var(--t-small);
+}
+.who-label {
+  margin-right: 0.35rem;
+  font-weight: 750;
+}
+.hero .who-can-watch {
+  color: var(--hero-ink);
+}
+.hero .who-person {
+  border-color: rgb(255 255 255 / 0.6);
+  color: var(--hero-ink);
+}
+.hero .who-person:hover {
+  border-color: var(--hero-ink);
+}
+.hero .who-person[aria-pressed="true"] {
+  border-color: var(--hero-ink);
+  background: var(--hero-ink);
+  color: var(--hero-bg);
+}
+.hero .who-all {
+  color: var(--hero-ink);
+}
+.who-can-watch .problem {
+  flex-basis: 100%;
+}
+
+/* Settings › Family */
+.family-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0 1.75rem;
+}
+.family-name {
+  font-family: var(--font-display);
+  font-size: var(--t-title);
+  font-weight: 800;
+}
+.family-page section + section {
+  margin-top: 2rem;
+}
+.family-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding-top: 0.9rem;
+}
+.family-tools .lib-chips {
+  margin-right: auto;
+}
+.family-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 0 1 18rem;
+  min-width: min(100%, 12rem);
+  height: 2.4rem;
+  padding: 0 0.8rem;
+  border: 1.5px solid var(--rule);
+  border-radius: var(--pill);
+  color: var(--ink-2);
+}
+.family-search:focus-within {
+  border-color: var(--ink);
+}
+.family-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+}
+.family-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-height: 2.75rem;
+  padding-top: 0.6rem;
+}
+.family-none {
+  padding: 1.5rem 0;
+}
+.family-covers {
+  padding-top: 0.6rem;
+}
+.family-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.5rem;
+}
+.family-card .cover-card {
+  width: 100%;
+}
+/* Not allowed: grey, as a title that isn't here looks. */
+.family-card:not(.allowed) .cover img {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.family-card:not(.allowed) .cover-empty {
+  filter: grayscale(1);
+}
+.family-pick {
+  position: absolute;
+  z-index: 1;
+  top: 0.4rem;
+  left: 0.4rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.4rem;
+  background: var(--paper);
+  box-shadow: 0 0 0 1.5px var(--ink);
+  cursor: pointer;
+}
+.family-pick input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--reverse);
+  cursor: pointer;
+}

@@ -22,6 +22,7 @@ import { Bring, ImportNote, type Import } from "./BringList";
 import MarkControls from "./Marks";
 import { useWithin } from "./search";
 import { Circled, Still } from "./Brand";
+import { AskActions } from "./AskActions";
 import { api, post, type Item, type Job, type User } from "./api";
 import { PickCard, Row, type Pick as Suggestion, type Reason, type Verdict } from "./ForYou";
 import {
@@ -767,18 +768,13 @@ export default function Collection({ user }: { user: User }) {
                     : `${[...new Set(ask.people.map((a) => a.by))].join(" and ")} asked for it`}
                 </span>
                 {!ask.mine && (
-                  <span className="ask-actions">
-                    <Link
-                      className="btn primary"
-                      to={`/title/${ask.media_type}/${ask.tmdb_id}?request=1`}
-                      state={from}
-                    >
-                      Request
-                    </Link>
-                    <button type="button" className="btn" onClick={() => decline(ask)}>
-                      Not now
-                    </button>
-                  </span>
+                  <AskActions
+                    ask={ask}
+                    asks={ask.people}
+                    from={from}
+                    onDecline={() => decline(ask)}
+                    onAnswered={() => void asks.refresh()}
+                  />
                 )}
               </span>
             </div>

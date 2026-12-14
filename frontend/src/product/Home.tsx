@@ -4,6 +4,7 @@ import { useWebSocket } from "../hooks/useWebSocket";
 import { Circled } from "./Brand";
 import { api, post, type Item, type Job, type User } from "./api";
 import { Age, Tonight, continuingOf, type Asked } from "./Collection";
+import { AskActions } from "./AskActions";
 import ForYou, {
   PickCard,
   type Pick as Suggestion,
@@ -208,18 +209,12 @@ export default function Home({
                   </Link>
                 </Circled>
                 <span className="meta">{ask.by} asked for it</span>
-                <span className="ask-actions">
-                  <Link
-                    className="btn primary"
-                    to={`/title/${ask.media_type}/${ask.tmdb_id}?request=1`}
-                    state={from}
-                  >
-                    Request
-                  </Link>
-                  <button type="button" className="btn" onClick={() => decline(ask)}>
-                    Not now
-                  </button>
-                </span>
+                <AskActions
+                  ask={ask}
+                  from={from}
+                  onDecline={() => decline(ask)}
+                  onAnswered={() => void asks.refresh()}
+                />
               </span>
             </div>
           </li>

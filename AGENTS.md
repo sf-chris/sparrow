@@ -227,6 +227,29 @@ Everything new lives in `backend/agents/`:
   checks read by code and a judge model.
 - `curation.py` — personal subscriptions, versioned authority and changed-fact
   checks that wake the Librarian only for eligible work.
+- `family.py` — people who see only the titles an administrator allows (a
+  family's children). People › edit (or the invitation) sets Sees: Everything
+  or Only titles you allow (`users.approved_only`, watch only; a change that
+  leaves the field out keeps it). Allowed titles are `title_allowed` rows
+  keyed like `accounts.title_key` ("movie:603", "tv:1399", or "item:<id>" for
+  a stored title the catalogue doesn't know); a series is allowed whole.
+  The one check is `Accounts.can_see` (storage scope, then allowed), used by
+  `Catalogue.visible_item`, `Catalogue.assets` and `Catalogue.can_watch`
+  (checked again between a stream's pieces, so taking a title away stops it
+  playing), `recs.household` and `recs.requested`, the shelf and artwork; so
+  the catalogue, title pages, playback, For you from what's here, More, the
+  shelf, their list's "stored" and Find's "here" all leave the rest out, as
+  if it weren't here, and they get Ask for it. A new download stays hidden
+  from them until it's allowed. Settings › Family (`/settings/family`) lists
+  each such person's open asks and the home library's titles (in their
+  storage) with Allow per title, All / Allowed / Not allowed, search and
+  Allow selected; a title page shows administrators "Who can watch" with each
+  of them as a toggle and Allow for all. Their asks stay open until allowed:
+  a stored or coming title is answered with Allow (`allow` on the ask, on
+  Tonight, the Library and Family; `AskActions.tsx`), one not here with
+  Request, and an administrator's request made after the ask allows it to
+  them (`Asks.settle`). Unit tests: `tests/test_family.py`; browser:
+  `tests/browser/kids.cjs`.
 - `accounts.py`, `nodes.py`, `node_executor.py`, `catalogue.py`, `playback.py` —
   household preferences/permissions, durable portable storage and media delivery.
   Each playback session also has a signed cast link (`/api/v1/cast/…`) that a
@@ -446,6 +469,10 @@ Everything new lives in `backend/agents/`:
   are connected.
 - `GET|POST /api/v1/asks`, `POST …/cancel`, `POST …/decline` (Not now, people
   who can request) — asks from people who can only watch; `GET /api/v1/shelf`.
+- `GET /api/v1/admin/family` (people who see only allowed titles, their
+  allowed titles and open asks, and the stored titles), `PUT
+  /api/v1/admin/family/{user_id}` (`add`, `remove` title keys), `GET|PUT
+  /api/v1/admin/access` (one title's `key`: who of them may watch it).
 - `GET /api/journal`, `GET /api/agent-sessions` — the ops console.
 - WebSocket `/ws` events: `journal`, `job_added`, `job_update`,
   `session_update` (plus legacy events).
