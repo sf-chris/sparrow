@@ -225,6 +225,11 @@ function Player({
   // preferences decide; null: off). Kept across streams by language, because
   // a soundtrack's prepared subtitles differ from another's.
   const wantedSubtitle = useRef<{ index: number; language: string; title?: string } | null | undefined>(undefined);
+  // Asks again for the chosen subtitles after a failed load (a track still
+  // being read from the file answers "retry shortly"), per stream and track.
+  const [subtitleRetry, setSubtitleRetry] = useState({ for: "", tries: 0 });
+  const retryFor = `${session?.id ?? ""}:${subtitle}`;
+  const subtitleTries = subtitleRetry.for === retryFor ? subtitleRetry.tries : 0;
   const [waiting, setWaiting] = useState(false);
   // Whether the viewer wants it playing; a stall is only a stall while they do.
   const intent = useRef<"play" | "pause">("play");
@@ -938,11 +943,28 @@ function Player({
     const tracks = element ? [...element.querySelectorAll("track")] : [];
     tracks.forEach((t) => t.addEventListener("load", apply));
     element?.textTracks.addEventListener("addtrack", apply);
+    // The chosen track didn't load (still being read out of the file, or the
+    // computer was busy): ask again a little later, a few times.
+    let timer = 0;
+    const failed = (event: Event) => {
+      const el = event.currentTarget as HTMLTrackElement;
+      if (el.dataset.index !== String(subtitle) || subtitleTries >= 6) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => setSubtitleRetry({ for: retryFor, tries: subtitleTries + 1 }),
+        5000,
+      );
+    };
+    tracks.forEach((t) => t.addEventListener("error", failed));
     return () => {
-      tracks.forEach((t) => t.removeEventListener("load", apply));
+      window.clearTimeout(timer);
+      tracks.forEach((t) => {
+        t.removeEventListener("load", apply);
+        t.removeEventListener("error", failed);
+      });
       element?.textTracks.removeEventListener("addtrack", apply);
     };
-  }, [subtitle, session, tvSubtitles]);
+  }, [subtitle, session, tvSubtitles, subtitleTries, retryFor]);
   const selected = session?.subtitles.find((t) => t.index === subtitle);
   return (
     <div
@@ -1025,16 +1047,22 @@ function Player({
         }}
       >
         {!tvSubtitles &&
-          session?.subtitles.map((t) => (
-          <track
-            key={`${session.id}-${t.index}-${t.url}`}
-            kind="subtitles"
-            src={t.url}
-            srcLang={t.language || "und"}
-            label={trackLabel(t, "Subtitles")}
-            data-index={t.index}
-          />
-          ))}
+          session?.subtitles.map((t) => {
+            // Only the chosen track loads (the rest stay disabled), and a
+            // retry mounts it afresh so the browser asks again.
+            const tries = t.index === subtitle ? subtitleTries : 0;
+            return (
+              <track
+                key={`${session.id}-${t.index}-${t.url}-${tries}`}
+                kind="subtitles"
+                src={tries ? `${t.url}${t.url.includes("?") ? "&" : "?"}try=${tries}` : t.url}
+                srcLang={t.language || "und"}
+                label={trackLabel(t, "Subtitles")}
+                data-index={t.index}
+                default={t.index === subtitle}
+              />
+            );
+          })}
       </video>
       {tvShown !== "off" && (
         <div className="screen-status on-tv" role="status">

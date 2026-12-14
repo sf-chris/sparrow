@@ -107,6 +107,47 @@ SCOUT_WORKFLOW = """## How you work (code does the searching; you decide)
    failure — journal it and wake_me for the day after the air date."""
 
 
+CHOOSING = """## Choosing between good copies
+- Sparrow plays every soundtrack as levelled stereo, so Atmos, TrueHD, DTS
+  (-HD, -X) and 5.1/7.1 mixes add nothing here: never prefer a copy for them.
+- HEVC/x265 (10-bit too) and AV1 play fine: Sparrow makes an H.264 copy when
+  a browser needs one. H.264 is no reason to take a bigger file.
+- When prefer_smaller_files is true, among copies that are the right title,
+  fit the quality window and can finish (a healthy swarm), take the smallest.
+  A much bigger copy needs a real reason: the small ones look fake, are the
+  wrong cut, a dub, or can't finish.
+- A sense of size, judged by runtime: a 1080p film is usually 2-6 GB, 720p
+  1-3 GB, 2160p 10-25 GB; an episode is a fraction of that. Far larger is a
+  remux or a bloated encode; far smaller may be a fake. The Media Agent
+  verifies what lands."""
+
+
+def request_settings(job: Job | None, cfg=None) -> dict:
+    """The acquisition settings an agent follows for this request: the job's
+    resolved preference contract (Settings › Defaults and the person's own,
+    `job.preferences`), falling back to the legacy app config only for a job
+    made before contracts, or a setting the contract doesn't carry."""
+    values = ((job.preferences or {}).get("values") or {}) if job is not None else {}
+
+    def pick(key, legacy):
+        return values[key] if key in values else legacy
+
+    settings = {
+        "preferred_quality": pick(
+            "preferred_quality", cfg.quality_preference.value if cfg is not None else None),
+        "prefer_smaller_files": pick(
+            "prefer_smaller_files", cfg.prefer_smaller_files if cfg is not None else False),
+        "max_file_size_gb": pick("max_file_size_gb", 0) or "none",
+    }
+    if cfg is not None:
+        settings["prefer_season_packs"] = cfg.prefer_season_packs
+        settings["season_pack_size_limit_gb"] = (
+            cfg.season_pack_size_limit_gb or
+            "automatic — use your own size judgment for the quality and episode count"
+        )
+    return {k: v for k, v in settings.items() if v is not None}
+
+
 def fetch_system(session: AgentSession, job: Job, inventory_hint: str,
                  cfg=None, scouting: bool = False, allowance=None) -> str:
     contract = {
@@ -120,21 +161,14 @@ def fetch_system(session: AgentSession, job: Job, inventory_hint: str,
         "origin": job.origin,
     }
     settings_block = ""
-    if cfg is not None:
-        settings = {
-            "quality_preference": cfg.quality_preference.value,
-            "prefer_season_packs": cfg.prefer_season_packs,
-            "prefer_smaller_files": cfg.prefer_smaller_files,
-            "season_pack_size_limit_gb": (
-                cfg.season_pack_size_limit_gb or
-                "automatic — use your own size judgment for the quality and episode count"
-            ),
-        }
+    if cfg is not None or (job.preferences or {}).get("values"):
+        settings = request_settings(job, cfg)
         settings_block = f"""
 
-## System settings
-The user's app-wide preferences. Follow them unless the contract above
-explicitly says otherwise — the contract always wins on conflict.
+## Settings for this request
+The household's settings as resolved for this request (Settings › Defaults
+and the person's own). Follow them unless the contract above explicitly says
+otherwise — the contract always wins on conflict.
 {json.dumps(settings, indent=2)}"""
     workflow = SCOUT_WORKFLOW if scouting else MANUAL_WORKFLOW
     if allowance and not scouting:
@@ -172,6 +206,8 @@ any download status.
 - "whenever": hold out for the preferred tier; hibernate on long timers.
 
 {workflow}
+
+{CHOOSING}
 {SHARED_RULES}"""
 
 

@@ -5,8 +5,11 @@ decode their video (H.264, HEVC, AV1) but not the container or the sound, so
 every play used to go through a live conversion. Once a file is in the library,
 the computer holding it makes an MP4 beside it, in its own cache: the video
 copied, the main soundtrack as AAC stereo first (copied when it is AAC
-already), the other soundtracks MP4 can carry copied after it, text subtitles
-as MP4 text, the index at the front (+faststart). Direct play reads that copy.
+already), the other soundtracks MP4 can carry copied after it, the index at
+the front (+faststart). Direct play reads that copy. The same pass reads out
+every text subtitle track (WebVTT, or ASS for styled ones) into small files
+beside it, recorded with the copy, so the server fetches a subtitle with an
+ordinary read instead of reading the whole film again (embedded_subtitles).
 
 Video some browsers can't decode at all (AV1 on most iPhones, HEVC in
 Firefox and on older computers, anything else that isn't H.264) also gets an
@@ -72,7 +75,7 @@ def main_audio(facts):
 
 
 async def make_copy(executor, root_id, relative, source, args):
-    from .node_executor import NodeError, probe_file, run_media
+    from .node_executor import TEXT_SUBTITLE_CODECS, NodeError, probe_file, run_media
 
     version = file_version(source)
     if args.get("version") != version:
@@ -121,12 +124,39 @@ async def make_copy(executor, root_id, relative, source, args):
             audio_out += 1
         codecs += ["-disposition:a", "0", "-disposition:a:0", "default"]
     part = folder / f"{key}.part.mp4"
-    try:
+    # Every text subtitle track, read out in the same pass (the copy reads the
+    # whole file anyway): kept beside the copy for the server to fetch.
+    subtitle_parts = {
+        t["index"]: folder / f"{key}.s{t['index']}.part.{'ass' if t['codec'] in ('ass', 'ssa') else 'vtt'}"
+        for t in facts.get("subtitle_tracks") or [] if t["codec"] in TEXT_SUBTITLE_CODECS
+    }
+
+    async def copy(subtitles):
         await run_media(
             "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
             "-i", source, *maps, *codecs, "-dn", "-movflags", "+faststart",
-            "-f", "mp4", "-y", part, timeout=3600,
+            "-f", "mp4", "-y", part,
+            *[arg for index, target in subtitles.items() for arg in (
+                "-map", f"0:{index}", "-f", "ass" if target.suffix == ".ass" else "webvtt", "-y", target)],
+            timeout=3600,
+            # Reads and writes the whole film: never ahead of a stream.
+            background=True,
         )
+
+    subtitles = {}
+    try:
+        try:
+            await copy(subtitle_parts)
+        except NodeError:
+            if not subtitle_parts:
+                raise
+            # A subtitle track ffmpeg can't write must not cost the copy: the
+            # server reads them out itself.
+            log.info("Subtitles not read out with the copy of %s; copying without them", relative)
+            for spare in subtitle_parts.values():
+                spare.unlink(missing_ok=True)
+            subtitle_parts = {}
+            await copy({})
         made = await probe_file(part)
         if (
             # A file's length can include a subtitle that outlasts the picture.
@@ -139,8 +169,21 @@ async def make_copy(executor, root_id, relative, source, args):
         if file_version(source) != version:
             raise NodeError("The file changed while it was copied.")
         os.replace(part, out)
+        for index, spare in subtitle_parts.items():
+            if not spare.is_file() or spare.stat().st_size > 16 * 1024 * 1024:
+                continue
+            kept = spare.with_name(spare.name.replace(".part.", "."))
+            os.replace(spare, kept)
+            subtitles[str(index)] = {
+                "root_id": "cache",
+                "path": f"playable/{kept.name}",
+                "version": file_version(kept),
+                "format": kept.suffix[1:],
+            }
     finally:
         part.unlink(missing_ok=True)
+        for spare in subtitle_parts.values():
+            spare.unlink(missing_ok=True)
     record = {
         "root_id": "cache",
         "path": f"playable/{out.name}",
@@ -152,6 +195,8 @@ async def make_copy(executor, root_id, relative, source, args):
         "profile": stream.get("profile", ""),
         "loudness": LOUDNESS,
         "made": time.time(),
+        # Text subtitle tracks read out in the same pass: index -> its file.
+        "subtitles": subtitles,
     }
     note.write_text(json.dumps(record))
     return record
@@ -322,8 +367,10 @@ def prune(executor, folder):
             keep = False
         if not keep:
             (folder / (note.stem + ".mp4")).unlink(missing_ok=True)
+            for subtitle in folder.glob(note.stem + ".s*"):
+                subtitle.unlink(missing_ok=True)
             note.unlink(missing_ok=True)
-    for part in folder.glob("*.part.mp4"):
+    for part in [*folder.glob("*.part.mp4"), *folder.glob("*.part.vtt"), *folder.glob("*.part.ass")]:
         if time.time() - part.stat().st_mtime > 4 * 3600:
             part.unlink(missing_ok=True)
 
@@ -336,6 +383,9 @@ class PlayableCopies:
         self.accounts, self.nodes = accounts, nodes
         self.settings = settings  # The server's config, read each pass.
         self.wake = asyncio.Event()
+        # Called with the asset id once a quick copy is made (its subtitles,
+        # read out in the same pass, are then fetched: embedded_subtitles).
+        self.copied = None
         self.quick = asyncio.Lock()  # One pass over quick copies at a time.
 
     def everywhere(self):
@@ -509,6 +559,8 @@ class PlayableCopies:
                 continue
             self._save(asset_id, "playable", record)
             log.info("Browser-ready copy made for %s", asset_id)
+            if self.copied:
+                self.copied(asset_id)
 
     async def loop(self):
         await asyncio.sleep(60)  # Let the server finish starting first.

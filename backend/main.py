@@ -280,6 +280,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(playable.loop())
         if os.getenv("SPARROW_PLAYABLE_COPIES", "on") != "off" else None
     )
+    subtitles_task = asyncio.create_task(embedded_subtitles.loop())
     from .agents import title_index
     titles = title_index.current()
     if titles:
@@ -297,6 +298,7 @@ async def lifespan(app: FastAPI):
     found_task.cancel()
     if playable_task:
         playable_task.cancel()
+    subtitles_task.cancel()
     await agent_service.shutdown()
     await nodes.local().shutdown()
     downloader_task.cancel()
@@ -1407,6 +1409,10 @@ from .agents.playable import PlayableCopies
 # and H.264 copies while Computers → Playback copies is on.
 playable = PlayableCopies(accounts, nodes, storage.get_config)
 app.state.playable = playable
+# Text subtitles inside library files, read out ahead of any play and kept
+# (with the browser-ready copy where it's made, else on their own).
+embedded_subtitles = app.state.embedded_subtitles
+playable.copied = lambda _asset_id: embedded_subtitles.wake.set()
 from .agents.connect import install_connect
 connect = install_connect(app, DATA_DIR)
 from .agents.discovery import install_discovery
