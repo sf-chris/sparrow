@@ -7333,6 +7333,21 @@ button.link:hover {
     align-self: start;
   }
 }
+/* Phone: Everything / Home library / Yours share the row (no scrolling). */
+@media (max-width: 47.99rem) {
+  .lib-chips.lib-from {
+    flex-wrap: nowrap;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+  .lib-chips.lib-from button {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: center;
+    padding: 0 0.55rem;
+  }
+}
 /* A small phone: Everything / Home library / Yours still fit across. */
 @media (max-width: 23rem) {
   .lib-from button {
