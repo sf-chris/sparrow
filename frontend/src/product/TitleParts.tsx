@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, Info, Play } from "lucide-react";
+import { Captions, Download, Info, Play } from "lucide-react";
 import { api, post, type Asset, type Job, type Title as TitleData } from "./api";
 import { Tick } from "./Brand";
 import {
@@ -39,6 +39,13 @@ const airs = (date: string) =>
   new Date(date + "T00:00:00").toLocaleDateString([], {
     day: "numeric",
     month: "short",
+  });
+/** When an episode went out, with its year: "26 Apr 2010". */
+const airedOn = (date: string) =>
+  new Date(date + "T00:00:00").toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
   });
 const open = (job: Job) => ["active", "paused"].includes(job.status);
 
@@ -256,32 +263,38 @@ function EpisodeRow({
             <span className="ep-no num">{episode.episode_number || ""}</span>
           )}
           <strong>{episode.name || `Episode ${episode.episode_number}`}</strong>
-          <span className="meta num">{minutes}</span>
         </p>
         {episode.overview && <p className="ep-blurb">{episode.overview}</p>}
+        {/* Where it stands, then how long it is and when it went out. */}
         <p className="ep-state meta">
-          {ready ? (
-            asset!.watch?.watched ? (
-              <span className="done-note">
-                <Tick /> Watched
-              </span>
-            ) : watching ? (
-              `${progress(asset!)}% watched`
+          <span className="ep-status">
+            {ready ? (
+              asset!.watch?.watched ? (
+                <span className="done-note">
+                  <Tick /> Watched
+                </span>
+              ) : watching ? (
+                `${progress(asset!)}% watched`
+              ) : (
+                "Ready to watch"
+              )
+            ) : asset ? (
+              <Flag value={asset.state} />
+            ) : job ? (
+              transferLine(job)
+            ) : asking ? (
+              "Requesting…"
+            ) : askError ? (
+              <span className="ep-error">{askError}</span>
+            ) : aired ? (
+              "Not downloaded"
             ) : (
-              "Ready to watch"
-            )
-          ) : asset ? (
-            <Flag value={asset.state} />
-          ) : job ? (
-            transferLine(job)
-          ) : asking ? (
-            "Requesting…"
-          ) : askError ? (
-            <span className="ep-error">{askError}</span>
-          ) : aired ? (
-            "Not downloaded"
-          ) : (
-            `Airs ${airs(episode.air_date!)}`
+              `Airs ${airs(episode.air_date!)}`
+            )}
+          </span>
+          {minutes && <span className="num">{minutes}</span>}
+          {aired && episode.air_date && (
+            <span className="num">Aired {airedOn(episode.air_date)}</span>
           )}
         </p>
       </div>
@@ -292,6 +305,7 @@ function EpisodeRow({
             onClick={() => onSubtitles(asset!)}
             aria-label={`Subtitles for ${code}`}
           >
+            <Captions size={17} strokeWidth={2.25} aria-hidden="true" />
             Subtitles
           </button>
           <Link className="btn" data-nav to={`/watch/${asset!.id}`}>

@@ -318,6 +318,26 @@ fs.mkdirSync(out, { recursive: true });
   // The whole season shows; the one episode here is playable.
   await expect(page.locator(".ep")).toHaveCount(3);
   await expect(page.locator(".ep.ready")).toHaveCount(1);
+  // Status, length and air date read as one line under the name; the
+  // buttons sit level with each other, centred on the row.
+  const ready = page.locator(".ep.ready");
+  const line = await ready.locator(".ep-state").innerText();
+  assert.match(line, /Ready to watch|watched/);
+  assert.match(line, /Aired \d/);
+  await expect(ready.locator(".ep-head .meta")).toHaveCount(0);
+  const middle = async (locator) => {
+    const box = await locator.boundingBox();
+    return box.y + box.height / 2;
+  };
+  const subtitles = await middle(ready.getByRole("button", { name: /Subtitles for/ }));
+  const play = await middle(ready.locator(".episode-actions a.btn"));
+  assert.ok(Math.abs(subtitles - play) < 2, `Subtitles ${subtitles} vs Play ${play}`);
+  assert.ok(Math.abs(play - (await middle(ready))) < 3, "Play is centred on its row");
+  for (const row of await page.locator(".ep").all()) {
+    const text = await row.locator(".ep-state").innerText();
+    assert.ok(!/Aired/.test(text) || !/Airs /.test(text), text);
+  }
+  await snapshot("season-list");
   await page
     .getByRole("button", { name: "Request episodes", exact: true })
     .click();
