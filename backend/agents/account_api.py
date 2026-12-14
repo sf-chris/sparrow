@@ -49,10 +49,14 @@ class DefaultPatch(Input):
 class Invite(Input):
     role: Literal["viewer", "requester", "admin"] = "viewer"
     library_scope: list[str] | None = None
+    # Sees only the titles an administrator allows (watch only).
+    approved_only: bool = False
 
 
 class AccessPatch(Invite):
     disabled: bool = False
+    # Left out: unchanged (an older page never lifts the limit by accident).
+    approved_only: bool | None = None
 
 
 def administrator(request: Request):
@@ -111,7 +115,7 @@ def install_accounts(app, storage, get_service):
             if path.startswith("/art/"):
                 allowed = any(
                     path in (i.poster_path, i.backdrop_path)
-                    and accounts.can_access(user, i.metadata.get("library_id", "local"))
+                    and accounts.can_see_item(user, i)
                     for i in storage.get_library()
                 )
                 if not allowed:
@@ -307,7 +311,10 @@ def install_accounts(app, storage, get_service):
     @router.post("/admin/invitations")
     def invitation(body: Invite, request: Request):
         administrator(request)
-        token = accounts.invite(body.role, body.library_scope)
+        try:
+            token = accounts.invite(body.role, body.library_scope, body.approved_only)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         return {"path": "/join#" + token, "expires_in_days": 7}
 
     @router.patch("/admin/users/{user_id}")
@@ -317,11 +324,20 @@ def install_accounts(app, storage, get_service):
             raise HTTPException(
                 422, "Use another administrator to change your own access."
             )
-        if not accounts.user(user_id):
+        current = accounts.user(user_id)
+        if not current:
             raise HTTPException(404, "Account not found.")
+        approved_only = (
+            current["approved_only"] if body.approved_only is None else body.approved_only
+        ) and body.role == "viewer"
+        if body.approved_only and body.role != "viewer":
+            raise HTTPException(
+                422, "Only people who watch only can see just the titles you allow."
+            )
         with accounts.connect() as db:
             db.execute(
-                "UPDATE users SET role=?, library_scope=?, disabled=?, revision=revision+1 WHERE id=?",
+                "UPDATE users SET role=?, library_scope=?, disabled=?, approved_only=?, "
+                "revision=revision+1 WHERE id=?",
                 (
                     body.role,
                     (
@@ -330,6 +346,7 @@ def install_accounts(app, storage, get_service):
                         else None
                     ),
                     int(body.disabled),
+                    int(approved_only),
                     user_id,
                 ),
             )

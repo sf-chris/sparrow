@@ -1083,7 +1083,7 @@ class Recommendations:
             return {}
         out = {}
         for item in self.storage.get_library():
-            if item.tmdb_id and item.id in with_assets and self.accounts.can_access(user, item.metadata.get("library_id", "local")):
+            if item.tmdb_id and item.id in with_assets and self.accounts.can_see_item(user, item):
                 out[key_of(item.media_type.value, item.tmdb_id)] = item.id
         return out
 
@@ -2743,7 +2743,7 @@ class Recommendations:
             key_of(j.media_type, j.tmdb_id)
             for j in service.store.get_jobs()
             if j.status in (JobStatus.ACTIVE, JobStatus.PAUSED) and j.tmdb_id
-            and self.accounts.can_access(user, j.library_id)
+            and self.accounts.can_see(user, j.library_id, key_of(j.media_type, j.tmdb_id))
         }
 
     def asked(self, user: dict) -> set[str]:

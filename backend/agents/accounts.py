@@ -119,12 +119,31 @@ def check_password(password: str, encoded: str) -> bool:
         return False
 
 
+def title_key(media_type: str, tmdb_id=None, item_id: str = "") -> str:
+    """A title as people are allowed it: "movie:603", "tv:1399", or the
+    stored item ("item:<id>") when the catalogue doesn't know it."""
+    return f"{media_type}:{tmdb_id}" if tmdb_id else f"item:{item_id}"
+
+
+def item_key(item) -> str:
+    return title_key(item.media_type.value, item.tmdb_id, item.id)
+
+
+# How long one person's allowed titles are read from memory before the
+# database again (any change through Accounts is seen at once).
+ALLOWED_KEEP = 30.0
+
 # Interface themes each person can choose. The empty value follows Sparrow's
 # official theme, so a change to the default reaches everyone who never chose.
 THEMES = ("", "cinema", "clear", "saturday")
 
 
 class Accounts:
+    # Allowed titles per person, shared by every Accounts on the same
+    # database in this process: (path, user id) -> (generation, read at, keys).
+    _allowed: dict = {}
+    _generation: dict = {}
+
     def __init__(self, data_dir: str | Path):
         self.path = Path(data_dir) / "sparrow.db"
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,6 +169,9 @@ class Accounts:
                 CREATE TABLE IF NOT EXISTS device_links (
                     code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
                     expires REAL NOT NULL, used REAL);
+                CREATE TABLE IF NOT EXISTS title_allowed (
+                    user_id TEXT NOT NULL, title TEXT NOT NULL, by TEXT NOT NULL DEFAULT '',
+                    at REAL NOT NULL, PRIMARY KEY(user_id, title));
             """)
             db.execute(
                 "INSERT OR IGNORE INTO server_preferences VALUES (1, ?, ?, 1)",
@@ -159,6 +181,16 @@ class Accounts:
             if "theme" not in columns:
                 db.execute(
                     "ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT ''"
+                )
+            # Someone who sees only the titles an administrator allows them.
+            if "approved_only" not in columns:
+                db.execute(
+                    "ALTER TABLE users ADD COLUMN approved_only INTEGER NOT NULL DEFAULT 0"
+                )
+            invited = {row["name"] for row in db.execute("PRAGMA table_info(invitations)")}
+            if "approved_only" not in invited:
+                db.execute(
+                    "ALTER TABLE invitations ADD COLUMN approved_only INTEGER NOT NULL DEFAULT 0"
                 )
 
     @contextmanager
@@ -188,6 +220,7 @@ class Accounts:
         )
         user["disabled"] = bool(user["disabled"])
         user["welcomed"] = bool(user["welcomed"])
+        user["approved_only"] = bool(user.get("approved_only")) and user["role"] == "viewer"
         return user
 
     def user(self, user_id):
@@ -221,7 +254,7 @@ class Accounts:
             if bootstrap:
                 if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                     raise ValueError("An owner already exists. Sign in instead.")
-                role, scope = "admin", None
+                role, scope, approved_only = "admin", None, 0
             else:
                 inv = db.execute(
                     "SELECT * FROM invitations WHERE token_hash=? AND used IS NULL AND expires>?",
@@ -232,15 +265,16 @@ class Accounts:
                         "This invitation has expired or has already been used."
                     )
                 role, scope = inv["role"], inv["library_scope"]
+                approved_only = int(bool(inv["approved_only"]) and role == "viewer")
                 db.execute(
                     "UPDATE invitations SET used=? WHERE token_hash=?",
                     (time.time(), inv["token_hash"]),
                 )
             try:
                 db.execute(
-                    "INSERT INTO users(id, username, password, name, role, library_scope, created) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (identity, username, encoded, name, role, scope, time.time()),
+                    "INSERT INTO users(id, username, password, name, role, library_scope, approved_only, created) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (identity, username, encoded, name, role, scope, approved_only, time.time()),
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError("That username is already in use.") from exc
@@ -346,21 +380,100 @@ class Accounts:
                 "DELETE FROM login_sessions WHERE token_hash=?", (digest(token),)
             )
 
-    def invite(self, role="viewer", library_scope=None):
+    def invite(self, role="viewer", library_scope=None, approved_only=False):
         if role not in ("viewer", "requester", "admin"):
             raise ValueError("Choose a valid role.")
+        if approved_only and role != "viewer":
+            raise ValueError("Only people who watch only can see just the titles you allow.")
         token = secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute(
-                "INSERT INTO invitations VALUES (?, ?, ?, ?, NULL)",
+                "INSERT INTO invitations(token_hash, role, library_scope, expires, used, approved_only) "
+                "VALUES (?, ?, ?, ?, NULL, ?)",
                 (
                     digest(token),
                     role,
                     json.dumps(library_scope) if library_scope is not None else None,
                     time.time() + 7 * 86400,
+                    int(bool(approved_only)),
                 ),
             )
         return token
+
+    # Titles an administrator allows someone who sees only those -------------
+
+    def _bump(self):
+        key = str(self.path)
+        Accounts._generation[key] = Accounts._generation.get(key, 0) + 1
+
+    def allowed(self, user) -> frozenset | None:
+        """The titles this person may see (``title_key``s), or None when they
+        see everything their storage holds. Fails closed: a person marked
+        approved-only with nothing allowed sees nothing."""
+        if not user or user.get("role") != "viewer" or not user.get("approved_only"):
+            return None
+        key = (str(self.path), user["id"])
+        generation = Accounts._generation.get(str(self.path), 0)
+        hit = Accounts._allowed.get(key)
+        now = time.time()
+        if hit and hit[0] == generation and now - hit[1] < ALLOWED_KEEP:
+            return hit[2]
+        with self.connect() as db:
+            keys = frozenset(
+                r["title"]
+                for r in db.execute("SELECT title FROM title_allowed WHERE user_id=?", (user["id"],))
+            )
+        if len(Accounts._allowed) > 256:
+            Accounts._allowed.clear()
+        Accounts._allowed[key] = (generation, now, keys)
+        return keys
+
+    def can_see(self, user, library_id, key: str) -> bool:
+        """Storage they can reach and, for someone who sees only what's
+        allowed, a title allowed to them. Every surface that shows or plays
+        a stored title asks this (through ``can_see_item`` and the catalogue)."""
+        if not self.can_access(user, library_id):
+            return False
+        allowed = self.allowed(user)
+        return allowed is None or key in allowed
+
+    def can_see_item(self, user, item) -> bool:
+        return self.can_see(user, item.metadata.get("library_id", "local"), item_key(item))
+
+    def allowed_titles(self, user_id: str) -> dict[str, dict]:
+        """Someone's allowed titles: key -> {by, at}."""
+        with self.connect() as db:
+            return {
+                r["title"]: {"by": r["by"], "at": r["at"]}
+                for r in db.execute(
+                    "SELECT title, by, at FROM title_allowed WHERE user_id=?", (user_id,)
+                )
+            }
+
+    def allow(self, user_id: str, keys, by: str = "") -> int:
+        now = time.time()
+        rows = [(user_id, k, by, now) for k in dict.fromkeys(keys) if k]
+        with self.connect() as db:
+            changed = db.executemany(
+                "INSERT OR IGNORE INTO title_allowed(user_id, title, by, at) VALUES (?,?,?,?)", rows
+            ).rowcount
+        self._bump()
+        return changed
+
+    def disallow(self, user_id: str, keys) -> int:
+        with self.connect() as db:
+            changed = db.executemany(
+                "DELETE FROM title_allowed WHERE user_id=? AND title=?",
+                [(user_id, k) for k in dict.fromkeys(keys)],
+            ).rowcount
+        self._bump()
+        return changed
+
+    def forget_allowed(self, user_id: str):
+        """Everything allowed to someone, gone (their account removed)."""
+        with self.connect() as db:
+            db.execute("DELETE FROM title_allowed WHERE user_id=?", (user_id,))
+        self._bump()
 
     def server_settings(self):
         with self.connect() as db:

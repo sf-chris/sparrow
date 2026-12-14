@@ -48,6 +48,8 @@ export type User = {
   theme: string;
   preferences: Partial<Preferences>;
   library_scope: string[] | null;
+  /** Sees only the titles an administrator allows (watch only). */
+  approved_only?: boolean;
 };
 export type Preferences = {
   preferred_quality: string;

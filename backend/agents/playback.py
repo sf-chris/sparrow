@@ -222,7 +222,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             return bool(
                 open_row(row["id"], user["id"])
                 and signed_in()
-                and accounts.can_access(viewer, asset["node_id"])
+                and catalogue.can_watch(viewer, asset)
             )
 
         if not signed_in():
@@ -281,7 +281,7 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             from .account_api import COOKIE
 
             user = accounts.from_session(request.cookies.get(COOKIE))
-            return bool(user and accounts.can_access(user, asset["node_id"]))
+            return bool(user and catalogue.can_watch(user, asset))
 
         async def chunks():
             offset = start

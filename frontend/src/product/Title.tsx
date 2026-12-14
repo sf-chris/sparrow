@@ -37,6 +37,7 @@ import {
   useResource,
 } from "./ui";
 import { scope, type Asked } from "./Collection";
+import { WhoCanWatch } from "./Family";
 import { CastRow, SeasonEpisodes, TitleInfo } from "./TitleParts";
 import { Liked } from "./ForYou";
 import { decodes } from "./decodes";
@@ -289,6 +290,14 @@ export default function Title({ user }: { user: User }) {
                 />
               </span>
             </div>
+            {user.role === "admin" && (title.items.length > 0 || active) && (
+              <WhoCanWatch
+                titleKey={
+                  title.tmdb_id ? `${title.media_type}:${title.tmdb_id}` : `item:${title.items[0]?.id}`
+                }
+                name={title.title}
+              />
+            )}
             {active && (
               <div className="hero-status">
                 <p>

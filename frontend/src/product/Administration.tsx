@@ -319,6 +319,41 @@ export function ServerSettings() {
   );
 }
 
+/** Everything their storage holds, or only the titles you allow (people
+ *  who watch only; you choose the titles in Settings › Family). */
+function SeesField({
+  role,
+  approved,
+  onChange,
+}: {
+  role: string;
+  approved: boolean;
+  onChange: (approved: boolean) => void;
+}) {
+  const watchOnly = role === "viewer";
+  return (
+    <Field
+      label="Sees"
+      hint={
+        watchOnly
+          ? approved
+            ? "They see a title only once you allow it, on its page or in Family. New downloads stay hidden from them."
+            : "Everything stored where they can watch."
+          : "For people who watch only."
+      }
+    >
+      <select
+        value={watchOnly && approved ? "approved" : "everything"}
+        disabled={!watchOnly}
+        onChange={(e) => onChange(e.target.value === "approved")}
+      >
+        <option value="everything">Everything</option>
+        <option value="approved">Only titles you allow</option>
+      </select>
+    </Field>
+  );
+}
+
 export function People({ currentUser }: { currentUser: User }) {
   const resource = useResource(() => api<User[]>("/admin/users"));
   const nodes = useResource(() => api<NodeInfo[]>("/nodes"));
@@ -326,6 +361,8 @@ export function People({ currentUser }: { currentUser: User }) {
   const [dialog, setDialog] = useState(false);
   const [role, setRole] = useState("viewer");
   const [scope, setScope] = useState("all");
+  // Sees only the titles you allow (watch only): Settings › Family.
+  const [approved, setApproved] = useState(false);
   const [invite, setInvite] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -336,6 +373,7 @@ export function People({ currentUser }: { currentUser: User }) {
     try {
       const result = await post<{ path: string }>("/admin/invitations", {
         role,
+        approved_only: role === "viewer" && approved,
         library_scope:
           scope === "all"
             ? null
@@ -359,6 +397,7 @@ export function People({ currentUser }: { currentUser: User }) {
     try {
       await patch(`/admin/users/${editing.id}`, {
         role,
+        approved_only: role === "viewer" && approved,
         library_scope:
           scope === "all"
             ? null
@@ -382,6 +421,7 @@ export function People({ currentUser }: { currentUser: User }) {
       await patch(`/admin/users/${user.id}`, {
         role: user.role,
         library_scope: user.library_scope,
+        approved_only: !!user.approved_only,
         disabled: !user.disabled,
       });
       await resource.refresh();
@@ -405,6 +445,8 @@ export function People({ currentUser }: { currentUser: User }) {
             setDialog(true);
             setInvite("");
             setCopied(false);
+            setRole("viewer");
+            setApproved(false);
           }}
         >
           <Plus size={18} strokeWidth={2.5} />
@@ -427,9 +469,13 @@ export function People({ currentUser }: { currentUser: User }) {
                 </span>
                 <span className="leader" aria-hidden="true" />
                 <span className="cast-role">
-                  {user.id === currentUser.id
-                    ? `${roleName(user.role)} · you`
-                    : roleName(user.role)}
+                  {[
+                    roleName(user.role),
+                    user.approved_only && "only titles you allow",
+                    user.id === currentUser.id && "you",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
                 {user.disabled && (
                   <span className="flag problem">No access</span>
@@ -442,6 +488,7 @@ export function People({ currentUser }: { currentUser: User }) {
                     onClick={() => {
                       setEditing(user);
                       setRole(user.role);
+                      setApproved(!!user.approved_only);
                       setScope(
                         user.library_scope === null
                           ? "all"
@@ -506,6 +553,7 @@ export function People({ currentUser }: { currentUser: User }) {
                 ))}
               </select>
             </Field>
+            <SeesField role={role} approved={approved} onChange={setApproved} />
             <p className="muted">Saving signs them out everywhere.</p>
           </div>
         </Dialog>
@@ -576,6 +624,7 @@ export function People({ currentUser }: { currentUser: User }) {
                     ))}
                   </select>
                 </Field>
+                <SeesField role={role} approved={approved} onChange={setApproved} />
                 <button
                   className="btn primary"
                   disabled={busy}
