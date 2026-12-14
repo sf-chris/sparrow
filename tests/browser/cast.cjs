@@ -258,10 +258,38 @@ async function signIn(page, origin) {
   if (ended !== 404) fail("The replaced stream's link still works: " + ended);
   await page.keyboard.press("Escape");
   await page.screenshot({ path: path.join(out, "on-tv-controls.png") });
-  // Subtitles in reach on the TV screen itself.
-  const onTvSubtitles = page.getByRole("combobox", { name: "Subtitles", exact: true });
-  await onTvSubtitles.selectOption({ label: "Off" });
+  // Subtitles in reach on the TV screen itself: the shared dropdown, as
+  // wide as its choice and centred with the rest of the screen.
+  const onTvSubtitles = page.getByRole("button", { name: /^Subtitles: / });
+  const chooseOnTv = async (name) => {
+    await onTvSubtitles.click();
+    await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
+    await page.getByRole("listbox").waitFor({ state: "detached" });
+  };
+  const centred = async (width) => {
+    const boxes = await page.evaluate(() => {
+      const box = (el) => el && el.getBoundingClientRect().toJSON();
+      const status = document.querySelector(".screen-status.on-tv");
+      return {
+        screen: box(status),
+        control: box(status.querySelector(".tv-subtitles")),
+        button: box(status.querySelector(".btn.on-screen")),
+        line: box(status.querySelector("p")),
+      };
+    });
+    const middle = (b) => b.x + b.width / 2;
+    const screen = middle(boxes.screen);
+    for (const part of ["control", "button", "line"])
+      if (Math.abs(middle(boxes[part]) - screen) > 2)
+        fail(`At ${width}px the TV screen's ${part} is off centre: ${middle(boxes[part])} vs ${screen}`);
+    if (boxes.control.width > Math.max(boxes.button.width * 1.6, 260))
+      fail(`At ${width}px the subtitle choice is wider than its value: ${boxes.control.width}px`);
+    if (boxes.control.right > width || boxes.control.x < 0) fail(`At ${width}px the subtitle choice overflows`);
+  };
+  await chooseOnTv("Off");
   await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[]");
+  if ((await onTvSubtitles.getAttribute("aria-label")) !== "Subtitles: Off") fail("The TV screen's choice doesn't say Off");
+  await centred(1280);
   // A TV that turns one on by itself is put right.
   const sent = await page.evaluate(() => window.__tv.tracks.length);
   await page.evaluate(() => window.__tv.ownTracks([1]));
@@ -270,11 +298,35 @@ async function signIn(page, origin) {
   await page.getByRole("button", { name: "Audio and subtitles", exact: true }).click();
   if (!(await page.getByRole("group", { name: "Subtitles", exact: true }).getByRole("radio").nth(0).isChecked())) fail("The panel didn't show subtitles off");
   await page.keyboard.press("Escape");
-  await onTvSubtitles.selectOption({ index: 1 });
+  await onTvSubtitles.click();
+  await page.getByRole("listbox").getByRole("option").nth(1).click();
   await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[1]");
+  await centred(1280);
   // Sparrow's mark stands aside for the TV button.
   if (await page.locator(".theatre-top .theatre-mark").count()) fail("Sparrow's mark showed beside the TV button");
+  await page.waitForTimeout(300); // The chevron turns back.
   await page.screenshot({ path: path.join(out, "on-tv-subtitles.png") });
+  await onTvSubtitles.click();
+  await page.getByRole("listbox").waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(out, "on-tv-menu.png") });
+  // The open menu has the keys: Escape closes it.
+  if ((await page.evaluate(() => document.activeElement?.getAttribute("role"))) !== "listbox")
+    fail("The open subtitle menu didn't take focus");
+  await page.keyboard.press("Escape");
+  await page.getByRole("listbox").waitFor({ state: "detached" });
+  // A phone: the same column, the choice as a sheet from the bottom.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText("Playing on Living Room TV", { exact: true }).waitFor();
+  await centred(390);
+  await page.screenshot({ path: path.join(out, "on-tv-phone.png") });
+  await onTvSubtitles.click();
+  await page.getByRole("listbox").waitFor();
+  await page.waitForTimeout(400); // The sheet slides up.
+  await page.screenshot({ path: path.join(out, "on-tv-phone-sheet.png") });
+  await page.keyboard.press("Escape");
+  await page.getByRole("listbox").waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // ── Browse while it plays: the mini player ──────────────────────────────
   const sentBefore = await page.evaluate(() => window.__tv.loads.length);

@@ -37,6 +37,7 @@ import {
 } from "./googleCast";
 import { openSecurely, secureElsewhere } from "./secure";
 import { Logotype } from "./Brand";
+import { Dropdown } from "./Dropdown";
 import { ErrorNote, Loading, episodeCode, useResource } from "./ui";
 
 type Playback = {
@@ -1074,22 +1075,22 @@ function Player({
           </p>
           {onCast && !!session?.subtitles.length && (
             // On the TV, in reach: what this screen chose shows there.
-            <label className="tv-subtitles">
-              <Captions size={20} strokeWidth={2.25} aria-hidden="true" />
-              <span>Subtitles</span>
-              <select
-                className="bar-select"
-                value={subtitle}
-                onChange={(e) => pickSubtitle(Number(e.target.value))}
-              >
-                <option value={-1}>Off</option>
-                {session.subtitles.map((t) => (
-                  <option key={t.index} value={t.index}>
-                    {trackLabel(t, "Subtitles")}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Dropdown
+              variant="bar"
+              className="tv-subtitles"
+              icon={<Captions size={20} strokeWidth={2.25} aria-hidden="true" />}
+              label="Subtitles"
+              title="Subtitles on the TV"
+              value={String(subtitle)}
+              options={[
+                { value: "-1", label: "Off" },
+                ...session.subtitles.map((t) => ({
+                  value: String(t.index),
+                  label: trackLabel(t, "Subtitles"),
+                })),
+              ]}
+              onChange={(value) => pickSubtitle(Number(value))}
+            />
           )}
           {onCast && (
             <button className="btn on-screen" onClick={playHere}>
