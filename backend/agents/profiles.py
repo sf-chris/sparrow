@@ -137,7 +137,8 @@ ROLES: dict[str, Role] = {
         "fetch", "fetch", "Fetch: the cheap model reads the scout's short list and proposes one row",
         note_only_limit=2, idle_backoff=3600, title_letters=8,
         prompt=("backend.agents.prompts:fetch_system", "backend.agents.prompts:SCOUT_WORKFLOW",
-                "backend.agents.prompts:SHARED_RULES"), tools=_FETCH_TOOLS),
+                "backend.agents.prompts:SHARED_RULES", "backend.agents.prompts:CHOOSING",
+                "backend.agents.prompts:request_settings"), tools=_FETCH_TOOLS),
     "fetch_review": Role(
         "fetch", "smart", "Fetch: the smart model approves or vetoes the proposed row in one structured call",
         # Skipped for picks code verified on every point it checks; a veto whose
@@ -152,7 +153,8 @@ ROLES: dict[str, Role] = {
         # old $0.02 cap); dollars are only a ceiling for huge contexts.
         note_only_limit=2, idle_backoff=3600, wave_calls=4, wave_dollars=0.25, waves=3, effort="high",
         prompt=("backend.agents.prompts:fetch_system", "backend.agents.prompts:MANUAL_WORKFLOW",
-                "backend.agents.prompts:SHARED_RULES"), tools=_FETCH_TOOLS),
+                "backend.agents.prompts:SHARED_RULES", "backend.agents.prompts:CHOOSING",
+                "backend.agents.prompts:request_settings"), tools=_FETCH_TOOLS),
     "media": Role(
         "media", "cheap", "Media: probes, names, places and records a landed download",
         note_only_limit=2, idle_backoff=3600,

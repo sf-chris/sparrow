@@ -25,12 +25,16 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .embedded_subtitles import TEXT_SUBTITLES, EmbeddedSubtitles, Pending, wanted_tracks
 from .hls_cache import COPY_CODECS, COPY_GROUP, bit_depth, convert_plan, copy_plan
 from .media_state import language_code
 from .node_executor import NodeError, READ_CHUNK, canonical
 
 log = logging.getLogger("sparrow.playback")
-TEXT_SUBTITLES = ("subrip", "ass", "ssa", "webvtt", "mov_text", "text")
+# A stream's read that fails or times out is asked again this many times, after
+# these pauses (seconds), before the response is cut: a storage computer busy
+# for a moment must not end the film.
+READ_RETRIES = (0.5, 1.5)
 # Converted segments start 1.4 s into the MPEG-TS clock (ffmpeg's default mux
 # delay), so subtitles carried in the stream map cue time 0 to that point.
 STREAM_START_PTS = 126000
@@ -105,6 +109,11 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         """)
     router = APIRouter(prefix="/api/v1")
     key = link_key(storage.data_dir)
+    # Subtitles inside library files, read once per file version and kept.
+    embedded = EmbeddedSubtitles(
+        nodes, Path(storage.data_dir) / "subtitle-cache", accounts=accounts
+    )
+    app.state.embedded_subtitles = embedded
     # What each session's browser has been given and the last preparation
     # error, so a stalled player can ask why (and say so) instead of spinning.
     traces = {}
@@ -283,31 +292,44 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             user = accounts.from_session(request.cookies.get(COOKIE))
             return bool(user and catalogue.can_watch(user, asset))
 
+        async def read(offset):
+            result = await nodes.execute(
+                asset["node_id"],
+                "read",
+                {
+                    "root_id": root_id,
+                    "path": path,
+                    "version": version,
+                    "offset": offset,
+                    "length": min(READ_CHUNK, end - offset + 1),
+                },
+                timeout=30,
+            )
+            block = base64.b64decode(result["bytes"], validate=True)
+            if not block or len(block) > end - offset + 1:
+                raise NodeError("Storage returned an incomplete media range.")
+            return block
+
         async def chunks():
             offset = start
             while offset <= end and size:
                 # Revocation applies during long streams as well as new requests.
                 if not (allowed or signed_in)():
                     return
-                try:
-                    result = await nodes.execute(
-                        asset["node_id"],
-                        "read",
-                        {
-                            "root_id": root_id,
-                            "path": path,
-                            "version": version,
-                            "offset": offset,
-                            "length": min(READ_CHUNK, end - offset + 1),
-                        },
-                        timeout=30,
-                    )
-                    block = base64.b64decode(result["bytes"], validate=True)
-                    if not block or len(block) > end - offset + 1:
-                        raise NodeError("Storage returned an incomplete media range.")
-                except (NodeError, ValueError, OSError):
-                    report(request, asset, "delivery", True)
-                    raise
+                for pause in (*READ_RETRIES, None):
+                    try:
+                        block = await read(offset)
+                        break
+                    except (NodeError, ValueError, OSError) as exc:
+                        if pause is None:
+                            report(request, asset, "delivery", True)
+                            raise
+                        log.info("Read at %s of %s failed, asking again: %s",
+                                 offset, asset["id"][:8], str(exc)[:200])
+                        await asyncio.sleep(pause)
+                        # Ending access stops a retry as it stops the stream.
+                        if not (allowed or signed_in)():
+                            return
                 if offset == start:
                     report(request, asset, "delivery", False)
                 offset += len(block)
@@ -417,10 +439,12 @@ def install_playback(app, storage, accounts, nodes, catalogue):
     warmed = {}  # asset id -> when it was last warmed (monotonic seconds)
     warming = set()  # Running warm-ups, kept so they aren't collected.
 
-    async def warm_files(asset, supported):
+    async def warm_files(asset, supported, values=None):
         """Wake the disk holding what will play and read its opening, so
-        pressing Play doesn't wait on a sleeping drive; and have the keyframe
-        index of the file a copied stream would come from."""
+        pressing Play doesn't wait on a sleeping drive; have the keyframe
+        index of the file a copied stream would come from; then read out the
+        subtitle tracks the viewer's player will want (embedded_subtitles),
+        one whole-file read at a time on that computer."""
         facts = asset["facts"]
         original = {
             "root_id": asset["root_id"],
@@ -448,6 +472,12 @@ def install_playback(app, storage, accounts, nodes, catalogue):
             )
         except Exception as exc:  # A warm-up is a courtesy: Play still works.
             log.debug("Warm-up of %s stopped: %s", asset["id"][:8], exc)
+        indexes = wanted_tracks(facts.get("subtitle_tracks") or [], values or {})
+        if indexes:
+            await embedded.warm(
+                asset["node_id"], asset["root_id"], asset["path"], facts["version"], indexes,
+                stored=embedded.stored(asset),
+            )
 
     @router.post("/assets/{asset_id}/warm", status_code=202)
     async def warm(asset_id: str, body: Warm, request: Request):
@@ -461,7 +491,8 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         warmed[asset_id] = now
         while len(warmed) > 500:
             warmed.pop(next(iter(warmed)))
-        task = asyncio.create_task(warm_files(asset, body.supported_video))
+        values = accounts.resolve(request.state.user["id"])["values"]
+        task = asyncio.create_task(warm_files(asset, body.supported_video, values))
         warming.add(task)
         task.add_done_callback(warming.discard)
         return {"warming": True}
@@ -945,48 +976,29 @@ def install_playback(app, storage, accounts, nodes, catalogue):
                 )
                 raise HTTPException(503, str(exc)) from exc
 
-    converted = {}  # (node, root, path, version, index) -> WebVTT, newest last
-
     async def embedded_vtt(request, data, asset, index):
+        """A subtitle track inside the file, as WebVTT (see embedded_subtitles):
+        kept from when the file landed; read now only as the fallback, once
+        however many ask while it runs."""
         if not any(t["index"] == index for t in asset["facts"]["subtitle_tracks"]):
             raise HTTPException(404, "Subtitle track not found.")
-        key = (asset["node_id"], asset["root_id"], asset["path"], canonical(data["version"]), index)
-        if key in converted:
-            converted[key] = converted.pop(key)
-            return converted[key]
         try:
-            result = await nodes.execute(
-                asset["node_id"],
-                "subtitle_extract",
-                {
-                    "root_id": asset["root_id"],
-                    "path": asset["path"],
-                    "version": data["version"],
-                    "index": index,
-                },
-                timeout=60,
+            vtt = await embedded.vtt(
+                asset["node_id"], asset["root_id"], asset["path"], data["version"], index,
+                stored=embedded.stored(asset),
             )
-            report(request, asset, "captions", False)
-            if "vtt" in result:
-                vtt = result["vtt"]
-            else:
-                from .subtitle_worker import cues_from_text, render
-
-                try:
-                    # A large typeset track takes seconds to parse: off the
-                    # event loop, and once per track version.
-                    vtt = await asyncio.to_thread(
-                        lambda: render(cues_from_text(result["text"], result["format"]), vtt=True)
-                    )
-                except ValueError as exc:
-                    raise NodeError(str(exc)) from exc
-            converted[key] = vtt
-            while len(converted) > 16:
-                converted.pop(next(iter(converted)))
-            return vtt
+        except Pending as exc:
+            # The read goes on and is kept: the player asks again (Watch).
+            raise HTTPException(
+                503,
+                "These subtitles are still being read from the file. They appear shortly.",
+                headers={"Retry-After": "5"},
+            ) from exc
         except NodeError as exc:
             report(request, asset, "captions", True)
             raise HTTPException(422, str(exc)) from exc
+        report(request, asset, "captions", False)
+        return vtt
 
     @router.api_route("/playback/{session_id}/media", methods=["GET", "HEAD"])
     async def media(session_id: str, request: Request):

@@ -306,7 +306,24 @@ Everything new lives in `backend/agents/`:
   conversion is the last resort. HDR is left to the live conversion. An
   update doesn't wait for an encode: it is stopped and asked for again.
   Opening a title calls `POST /assets/{id}/warm`, which reads the opening of
-  what Play would start (waking its drive) and its keyframe index. The
+  what Play would start (waking its drive) and its keyframe index. Text
+  subtitles inside library files are read out ahead of any play and kept
+  (`embedded_subtitles.py`: the data folder's `subtitle-cache/`, keyed by the
+  file's version, a small memory cache in front): the browser-ready copy's
+  pass reads out every text track into small files beside the copy
+  (`playable.subtitles`, fetched with ordinary reads); files with no copy,
+  copies made before and the backfill are read out by the server's own pass
+  (`index_pending`, every 10 minutes and after each copy), one file at a time
+  per computer, every track in one pass where the computer can
+  (`subtitle_batch`; computers not updated yet read one track a pass, so new
+  files only); opening a title reads out the viewer's tracks if not kept yet.
+  A play asking for a track that isn't kept reads it then, as the fallback,
+  once however many ask; past 150 s it answers 503 with Retry-After, the read
+  goes on and is kept, and Watch asks again. Whole-file reads on a computer
+  (subtitles, keyframe index, copies) run at the lowest priority
+  (`run_media(background=True)`: nice 19 and, on Linux, `ionice -c3`) beside
+  the stream being watched, and a stream's read that fails or times out is
+  asked twice more before the response is cut. The
   library file is never changed (`SPARROW_PLAYABLE_COPIES=off` stops both
   kinds of copy). Computers → Playback copies (`universal_copies` in the
   config, `GET /admin/playback-copies`) turns the H.264 copies off: the
@@ -396,7 +413,15 @@ Everything new lives in `backend/agents/`:
   name once the torrent's list is known. Hard searches escalate the session
   to the smart model with the raw search tools, in waves with a small allowance
   each: a new wave needs a genuinely new candidate or a recorded identity
-  conflict, and a request's repeated searches come from the cache. Handles
+  conflict, and a request's repeated searches come from the cache.
+  The Fetch prompt carries the request's resolved settings (the job's
+  preference contract, `prompts.request_settings`; the legacy app config only
+  for a job made without one) and the standards for choosing between good
+  copies (`prompts.CHOOSING`, said the same in the pick review): Sparrow plays
+  every soundtrack as levelled stereo, so Atmos, TrueHD, DTS and 7.1 add
+  nothing; HEVC/x265 and AV1 play fine; with prefer_smaller_files the
+  smallest healthy copy in the quality window, a much bigger one needing a
+  real reason; a plain sense of size by runtime. The agent decides. Handles
   stalls (removing a transfer deletes its unfinished files) and reconciles
   inventory. A copy left by an ended request is taken over by a new request
   for it (resuming what was fetched) and checked by a Media session of its own;

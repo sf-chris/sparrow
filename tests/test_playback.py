@@ -193,6 +193,91 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             self.catalogue.asset(self.owner, self.asset)["watch"]["position"], 21
         )
 
+    async def test_a_read_that_times_out_is_asked_again_before_the_stream_is_cut(self):
+        session = await self.start()
+        real = self.nodes.execute
+        failures = {"left": 2}
+
+        async def busy(node_id, kind, args, timeout=30, **extra):
+            # The storage computer is busy (every worker on a whole-file read)
+            # for the first two asks of the opening.
+            if kind == "read" and args["offset"] == 0 and failures["left"]:
+                failures["left"] -= 1
+                raise NodeError("Storage did not respond in time.")
+            return await real(node_id, kind, args, timeout=timeout, **extra)
+
+        with patch.object(self.nodes, "execute", side_effect=busy), \
+                patch("backend.agents.playback.READ_RETRIES", (0, 0)):
+            response = await self.client.get(session["url"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, self.source.read_bytes())
+        self.assertEqual(failures["left"], 0)
+
+        async def gone(node_id, kind, args, timeout=30, **extra):
+            if kind == "read":
+                raise NodeError("Storage did not respond in time.")
+            return await real(node_id, kind, args, timeout=timeout, **extra)
+
+        calls = []
+        with patch.object(self.nodes, "execute", side_effect=gone) as failing, \
+                patch("backend.agents.playback.READ_RETRIES", (0, 0)):
+            with self.assertRaises(Exception):
+                await self.client.get(session["url"])
+            calls = [c for c in failing.call_args_list if c.args[1] == "read"]
+        # Asked three times (two retries), then the response is cut.
+        self.assertEqual(len(calls), 3)
+
+    async def test_slow_subtitles_answer_retry_later_and_are_kept_when_read(self):
+        session = await self.start()
+        caption = session["subtitles"][0]
+        real = self.nodes.execute
+        release = asyncio.Event()
+        extracted = []
+
+        async def slow(node_id, kind, args, timeout=30, **extra):
+            if kind == "subtitle_extract":
+                extracted.append(args)
+                await release.wait()
+            return await real(node_id, kind, args, timeout=timeout, **extra)
+
+        embedded = self.app.state.embedded_subtitles
+        with patch.object(self.nodes, "execute", side_effect=slow):
+            original = embedded.vtt
+
+            async def impatient(*args, **kwargs):
+                return await original(*args, **{**kwargs, "wait": 0.1})
+
+            with patch.object(embedded, "vtt", side_effect=impatient):
+                first = await self.client.get(caption["url"])
+                self.assertEqual(first.status_code, 503, first.text)
+                self.assertEqual(first.headers["retry-after"], "5")
+                # Asked again while it reads: no second whole-file read.
+                self.assertEqual((await self.client.get(caption["url"])).status_code, 503)
+            release.set()
+            for _ in range(100):
+                if not embedded.tasks:
+                    break
+                await asyncio.sleep(0.05)
+        self.assertEqual(len(extracted), 1)
+        # The late result was kept: served without reading the file again.
+        with patch.object(self.nodes, "execute", AsyncMock(side_effect=AssertionError("read again"))):
+            kept = await self.client.get(caption["url"])
+        self.assertEqual(kept.status_code, 200)
+        self.assertIn("A second caption.", kept.text)
+
+    async def test_the_node_reads_several_subtitle_tracks_in_one_pass(self):
+        self.assertEqual(self.nodes.local().capabilities()["subtitle_batch"], 1)
+        index = self.facts["subtitle_tracks"][0]["index"]
+        args = {"root_id": "library", "path": "fixture.mp4", "version": self.facts["version"]}
+        both = await self.nodes.execute("local", "subtitle_extract", {**args, "indexes": [index]}, timeout=120)
+        self.assertIn("A second caption.", both["tracks"][str(index)]["vtt"])
+        one = await self.nodes.execute("local", "subtitle_extract", {**args, "index": index}, timeout=120)
+        self.assertEqual(one, both["tracks"][str(index)])
+        with self.assertRaises(NodeError):
+            await self.nodes.execute(
+                "local", "subtitle_extract", {**args, "indexes": [self.facts["video_index"]]}, timeout=120
+            )
+
     async def test_media_urls_enforce_personal_sessions_scope_and_revocation(self):
         first = await self.start()
         invitation = self.accounts.invite("viewer", [])
@@ -549,6 +634,47 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other["mode"], "copy")
 
 
+    async def test_subtitles_are_read_out_with_the_copy_and_kept_before_any_play(self):
+        # "You Can See Everything" buffered while every play read its 13 GB
+        # file for a subtitle track. They are read out when the file lands.
+        from backend.agents.playable import PlayableCopies
+
+        mkv, facts, asset = await self.make_mkv()
+        index = facts["subtitle_tracks"][0]["index"]
+        embedded = self.app.state.embedded_subtitles
+        queued = lambda: [i[0] for items in embedded.pending()[0].values() for i in items]
+        # Its copy is coming and reads them out in that pass; the MP4 fixture
+        # (no copy needed) is read out on its own.
+        self.assertEqual(queued(), [self.asset])
+        await PlayableCopies(self.accounts, self.nodes).run_quick()
+        record = self.catalogue.asset(self.owner, asset)["playable"]
+        kept = record["subtitles"][str(index)]
+        self.assertEqual(kept["format"], "vtt")
+        self.assertIn("A second caption.", self.nodes.local().path("cache", kept["path"]).read_text())
+        self.assertEqual((await probe_file(self.nodes.local().path("cache", record["path"])))["subtitle_tracks"], [])
+        real = self.nodes.execute
+        calls = []
+
+        async def watch(node_id, kind, args, timeout=30, **extra):
+            calls.append((kind, args.get("path"), args.get("indexes")))
+            return await real(node_id, kind, args, timeout=timeout, **extra)
+
+        with patch.object(self.nodes, "execute", side_effect=watch):
+            await embedded.index_pending()
+        self.assertIn(("read", kept["path"], None), calls)
+        self.assertIn(("subtitle_extract", "fixture.mp4", None), calls)  # Its one track.
+        self.assertNotIn("fixture.mkv", [c[1] for c in calls])
+        self.assertEqual(queued(), [])
+        # Play: served what was kept, without touching the computer.
+        session = await self.start(asset_id=asset)
+        with patch.object(self.nodes, "execute", AsyncMock(side_effect=AssertionError("read at play"))):
+            caption = await self.client.get(session["subtitles"][0]["url"])
+        self.assertEqual(caption.status_code, 200, caption.text)
+        self.assertIn("A second caption.", caption.text)
+        # Removing the copy removes what was read out with it.
+        await self.nodes.execute("local", "playable_remove", {"root_id": "cache", "path": record["path"]})
+        self.assertFalse((Path(self.nodes.local().cache_root) / kept["path"]).exists())
+
     async def test_video_a_browser_cant_decode_plays_from_a_stored_h264_copy(self):
         # Moneyball (AV1) on an iPhone was converted live at every play. Video
         # some browsers can't decode gets an H.264 copy, made once.
@@ -664,8 +790,10 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(first.status_code, 202, first.text)
             self.assertTrue(first.json()["warming"])
-            for _ in range(100):
-                if any(c[0] == "hls_keyframes" for c in calls):
+            # Then the English track the player will show is read out.
+            embedded = self.app.state.embedded_subtitles
+            for _ in range(200):
+                if any(c[0] == "subtitle_extract" for c in calls) and not embedded.tasks:
                     break
                 await asyncio.sleep(0.05)
             # Opened again soon after: already warm.
@@ -673,6 +801,11 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(again.json()["warming"])
         self.assertIn(("read", "fixture.mp4", 0), calls)
         self.assertIn(("hls_keyframes", "fixture.mp4", None), calls)
+        self.assertIn(("subtitle_extract", "fixture.mp4", None), calls)
+        session = await self.start()
+        with patch.object(self.nodes, "execute", AsyncMock(side_effect=AssertionError("read again"))):
+            caption = await self.client.get(session["subtitles"][0]["url"])
+        self.assertIn("A second caption.", caption.text)
         stranger = self.accounts.create_user(
             "guest", "fixture-password-456", "Guest", invitation=self.accounts.invite("viewer", [])
         )

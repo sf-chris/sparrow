@@ -15,6 +15,8 @@ import re
 import shutil
 import sqlite3
 import stat
+import sys
+import tempfile
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from contextlib import contextmanager
@@ -146,24 +148,41 @@ LOUDNESS = 1
 # Background encodes running now, stopped when Sparrow Node restarts (an
 # update) rather than left running on their own.
 BACKGROUND = set()
+# Reading text subtitles out of a file reads all of it (minutes for a large
+# film on a slow disk, longer at the lowest priority while a stream plays).
+SUBTITLE_TIMEOUT = 1200
+TEXT_SUBTITLE_CODECS = ("subrip", "ass", "ssa", "webvtt", "mov_text", "text")
+
+
+def background_command(tool):
+    """The command that runs ``tool`` at the lowest priority. On Linux that
+    includes the idle disk class (``ionice -c3``): the disk serves it only
+    when nothing else is waiting, so a stream being watched from the same
+    disk keeps its reads (the kernel's schedulers still give idle work a turn
+    after a short wait, so it finishes). CPU priority is set as it starts."""
+    ionice = shutil.which("ionice") if sys.platform.startswith("linux") else None
+    return [ionice, "-c3", tool] if ionice else [tool]
 
 
 async def run_media(binary, *arguments, timeout=60, background=False):
-    """Run a packaged media tool. ``background`` runs it at the lowest priority,
-    so long work (a stored copy's encode) never slows a stream being watched."""
+    """Run a packaged media tool. ``background`` runs it at the lowest priority
+    (processor and, on Linux, disk), so long work (a stored copy's encode, a
+    whole-file read) never slows a stream being watched."""
     tool = executable(binary)
     if not tool:
         raise NodeError(
             f"{binary} is missing. Repair the Sparrow media-tools installation."
         )
     priority = {}
+    command = [tool]
     if background:
         if os.name == "nt":
             priority["creationflags"] = 0x00000040  # IDLE_PRIORITY_CLASS
         else:
             priority["preexec_fn"] = lambda: os.nice(19)
+            command = background_command(tool)
     process = await asyncio.create_subprocess_exec(
-        tool,
+        *command,
         "-nostdin" if binary == "ffmpeg" else "-v",
         *(["error"] if binary == "ffprobe" else []),
         *map(str, arguments),
@@ -471,6 +490,8 @@ class Executor:
             # Removes a title's files on request, and stored copies (remove_media,
             # playable_remove).
             "media_remove": True,
+            # subtitle_extract reads several tracks in one pass ("indexes").
+            "subtitle_batch": 1,
             # The sound copies and streams are made with (see LOUDNESS).
             "loudness": LOUDNESS,
             "subtitle_model": (
@@ -773,6 +794,8 @@ class Executor:
                 raise NodeError("Choose a stored playback copy.")
             path.unlink(missing_ok=True)
             path.with_suffix(".json").unlink(missing_ok=True)
+            for subtitle in path.parent.glob(path.stem + ".s*"):
+                subtitle.unlink(missing_ok=True)  # Read out with the copy.
             return {"removed": True}
         if kind == "playable_universal":
             from .playable import make_universal
@@ -784,41 +807,40 @@ class Executor:
             if args.get("version") != file_version(path):
                 raise NodeError("The file changed since track selection.")
             facts = await probe_file(path)
-            index = int(args["index"])
-            track = next(
-                (t for t in facts["subtitle_tracks"] if t["index"] == index), None
-            )
-            if not track or track["codec"] not in (
-                "subrip",
-                "ass",
-                "ssa",
-                "webvtt",
-                "mov_text",
-                "text",
-            ):
-                raise NodeError(
-                    "This track needs image-subtitle support or a text alternative."
-                )
+            # "indexes": several tracks in one read of the file
+            # (capabilities: subtitle_batch); "index": one, as before.
+            batch = "indexes" in args
+            indexes = list(dict.fromkeys(int(i) for i in (args["indexes"] if batch else [args["index"]])))
+            if not indexes or len(indexes) > 16:
+                raise NodeError("Choose between one and 16 subtitle tracks.")
+            tracks = {t["index"]: t for t in facts["subtitle_tracks"]}
+            for index in indexes:
+                if index not in tracks or tracks[index]["codec"] not in TEXT_SUBTITLE_CODECS:
+                    raise NodeError(
+                        "This track needs image-subtitle support or a text alternative."
+                    )
             # Styled tracks stay ASS so drawings and effect layers can be told
             # from dialogue; WebVTT conversion turns shapes into text.
-            styled = track["codec"] in ("ass", "ssa")
-            output = await run_media(
-                "ffmpeg",
-                "-v",
-                "error",
-                "-i",
-                path,
-                "-map",
-                f"0:{index}",
-                "-f",
-                "ass" if styled else "webvtt",
-                "pipe:1",
-                timeout=60,
-            )
-            if len(output) > 16 * 1024 * 1024:
-                raise NodeError("This subtitle track exceeds the supported size.")
-            text = output.decode("utf-8", errors="replace")
-            return {"text": text, "format": "ass"} if styled else {"vtt": text}
+            styled = {i: tracks[i]["codec"] in ("ass", "ssa") for i in indexes}
+            with tempfile.TemporaryDirectory(prefix="sparrow-subtitles-") as folder:
+                outputs = {i: Path(folder) / f"{i}.{'ass' if styled[i] else 'vtt'}" for i in indexes}
+                # It reads the whole file: at the lowest priority, so a stream
+                # being watched from the same disk keeps its reads.
+                await run_media(
+                    "ffmpeg", "-v", "error", "-i", path,
+                    *[part for i in indexes for part in
+                      ("-map", f"0:{i}", "-f", "ass" if styled[i] else "webvtt", outputs[i])],
+                    timeout=SUBTITLE_TIMEOUT, background=True,
+                )
+                results, total = {}, 0
+                for index in indexes:
+                    output = outputs[index].read_bytes() if outputs[index].exists() else b""
+                    total += len(output)
+                    if len(output) > 16 * 1024 * 1024 or total > 15 * 1024 * 1024:
+                        raise NodeError("This subtitle track exceeds the supported size.")
+                    text = output.decode("utf-8", errors="replace")
+                    results[index] = {"text": text, "format": "ass"} if styled[index] else {"vtt": text}
+            return {"tracks": {str(i): r for i, r in results.items()}} if batch else results[indexes[0]]
         if kind == "probe":
             if path.suffix.lower() not in VIDEO_EXTENSIONS:
                 raise NodeError("Choose a supported video file.")

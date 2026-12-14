@@ -1407,8 +1407,9 @@ def librarian_tools(tb: Toolbox, create_job) -> list[ToolDef]:
     """create_job: async (tmdb_id, wanted_episodes, origin, **knobs) -> Job"""
 
     async def overview(ctx: ToolCtx, args: dict):
-        cfg = tb.cfg()
-        preferred = cfg.quality_preference.value
+        # The household's resolved default (Settings › Defaults), as requests use.
+        preferred = tb.accounts.server_settings()["defaults"].get("preferred_quality") \
+            or tb.cfg().quality_preference.value
         shows = []
         for item in tb.storage.get_library(MediaType.TV):
             mandate = tb.store.get_mandate(item.tmdb_id, "tv") if item.tmdb_id else None

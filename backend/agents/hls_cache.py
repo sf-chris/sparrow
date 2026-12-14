@@ -236,6 +236,8 @@ class HLSCache:
         listing = await run_media(
             "ffprobe", "-select_streams", str(video), "-show_entries", "packet=pts,flags",
             "-of", "csv=p=0", source, timeout=900,
+            # A whole-file read: at the lowest priority, beside streams.
+            background=True,
         )
         found = set()
         for line in listing.decode(errors="replace").splitlines():
