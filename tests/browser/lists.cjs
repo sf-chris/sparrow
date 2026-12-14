@@ -1,7 +1,8 @@
 /* Each person's own list, apart from the household's collection: a child who
    can only watch gets For you from what's here on the Guide and asks for the
-   rest; a parent sees the ask under Asked for and answers it; Your list is
-   theirs alone, each title's status changed where it is. Run after for-you.cjs
+   rest; a parent sees the ask under Asked for and answers it; their titles
+   (the Library's Yours) are theirs alone, each title's status changed where
+   it is. Run after for-you.cjs
    on the isolated fixture server. */
 const { chromium } = require(
   process.env.SPARROW_PLAYWRIGHT ||
@@ -36,6 +37,7 @@ const headers = { "X-Sparrow-Request": "1" };
     audits.push({ name, violations: result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })) });
   }
   const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  const hrefsOfShelf = (titles) => titles.map((t) => `/title/${t.key.replace(":", "/")}`);
 
   const parent = await context("owner");
   // Server setup set aside, so the Guide opens (as later in the suite).
@@ -130,21 +132,21 @@ const headers = { "X-Sparrow-Request": "1" };
   await parent.page.screenshot({ path: `${out}/request-from-ask.png` });
   await parent.page.keyboard.press("Escape");
 
-  // Robin's list: theirs, each status changeable; the parent's doesn't have it.
-  await kid.page.goto(base + "/your-list");
-  const card = (title) => kid.page.locator(".list-covers .pick", { hasText: title });
+  // Robin's titles (the Library's Yours): theirs, each status changeable; the parent's doesn't have it.
+  await kid.page.goto(base + "/library?from=yours&view=covers");
+  const card = (title) => kid.page.locator(".lib-covers .lib-card", { hasText: title });
   await card("Dust and Lanterns").waitFor();
-  assert.equal(await card("Dust and Lanterns").locator(".list-status").getAttribute("data-value"), "want");
-  assert.match(await card("Dust and Lanterns").innerText(), /Asked for/);
+  assert.equal(await card("Dust and Lanterns").locator(".lib-status").getAttribute("data-value"), "want");
+  assert.match(await card("Dust and Lanterns").innerText(), /Waiting for OK/);
   const loved = await (await kid.ctx.request.get(base + "/api/v1/recommendations/list")).json();
   const named = Object.fromEntries(loved.titles.map((t) => [t.tmdb_id, t]));
   assert.equal(named[102].rating, "loved");
   assert.equal(named[103].status, "watched");
-  await kid.page.screenshot({ path: `${out}/your-list-child.png`, fullPage: true });
-  await audit(kid.page, "your-list-child");
+  await kid.page.screenshot({ path: `${out}/library-yours-child.png`, fullPage: true });
+  await audit(kid.page, "library-yours-child");
   // The shared dropdown: open the card's status, pick from the listbox.
   const pick = async (title, option) => {
-    await card(title).locator(".list-status").click();
+    await card(title).locator(".lib-status").click();
     await kid.page
       .getByRole("listbox")
       .getByRole("option")
@@ -165,19 +167,24 @@ const headers = { "X-Sparrow-Request": "1" };
   await kid.page.setViewportSize({ width: 390, height: 844 });
   await kid.page.reload();
   await card("Dust and Lanterns").waitFor();
-  assert.equal(await wide(kid.page), false, "Your list: no sideways scroll at 390");
-  await kid.page.screenshot({ path: `${out}/your-list-child-390.png` });
+  assert.equal(await wide(kid.page), false, "Library, Yours: no sideways scroll at 390");
+  await kid.page.screenshot({ path: `${out}/library-yours-child-390.png` });
   const theirs = await (await parent.ctx.request.get(base + "/api/v1/recommendations/list")).json();
   assert.ok(!theirs.titles.some((t) => [102, 103].includes(t.tmdb_id) && t.verdict === null && !t.seen_here), "Robin's marks aren't the parent's");
   assert.ok(!theirs.titles.some((t) => t.tmdb_id === 242 && t.content === "asked"));
 
-  // The parent's Library: what's here in colour, then coming and not here.
+  // The parent's Library: the home library (a house on each), then their own titles in grey.
+  // An address from before (?show=here) opens Home library.
   await parent.page.goto(base + "/library?view=covers&show=here");
   await parent.page.locator(".lib-covers .cover-card").first().waitFor();
-  for (const name of ["All", "Here", "Not here", "Coming"])
+  for (const name of ["Everything", "Home library", "Yours"])
     await parent.page.getByRole("group", { name: "Show" }).getByRole("button", { name: new RegExp(`^${name} `) }).waitFor();
+  await parent.page.getByRole("group", { name: "Show" }).getByRole("button", { name: /^Home library /, pressed: true }).waitFor();
+  const coming = new Set(
+    hrefsOfShelf((await (await parent.ctx.request.get(base + "/api/v1/shelf")).json()).coming),
+  );
   const guideHrefs = await parent.page.locator(".lib-covers a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
-  assert.ok(guideHrefs.length && guideHrefs.every((h) => stored.has(h)), "Here is what's stored");
+  assert.ok(guideHrefs.length && guideHrefs.every((h) => stored.has(h) || coming.has(h)), "Home library is what's stored or coming");
   await parent.page.screenshot({ path: `${out}/guide-collection.png` });
   // Not here in the parent's Library: their own list or the household's kept
   // titles, never Robin's list.
@@ -186,7 +193,7 @@ const headers = { "X-Sparrow-Request": "1" };
     ...hrefsOf((await (await parent.ctx.request.get(base + "/api/v1/recommendations/list")).json()).titles),
     ...hrefsOf((await (await parent.ctx.request.get(base + "/api/v1/shelf")).json()).not_stored),
   ]);
-  await parent.page.goto(base + "/library?view=covers&show=not_here");
+  await parent.page.goto(base + "/library?view=covers");
   await parent.page.getByRole("group", { name: "Show" }).waitFor();
   await parent.page.waitForTimeout(300);
   const parentNotHere = await parent.page.locator(".lib-card.not_here a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
@@ -198,7 +205,7 @@ const headers = { "X-Sparrow-Request": "1" };
     ),
   );
   await kid.page.setViewportSize({ width: 1440, height: 710 });
-  await kid.page.goto(base + "/library?view=covers&show=not_here");
+  await kid.page.goto(base + "/library?view=covers");
   await kid.page.getByRole("group", { name: "Show" }).waitFor();
   await kid.page.waitForTimeout(300);
   const kidNotHere = await kid.page.locator(".lib-card.not_here a.cover-card").evaluateAll((links) => links.map((a) => a.getAttribute("href")));

@@ -100,7 +100,7 @@ export default function Home({
     )
     .sort((a, b) => b.updated_at - a.updated_at);
   const myAsks = (asks.data?.asks || []).filter((a) => a.mine && a.state !== "done");
-  // What's under Requested isn't repeated in Your list.
+  // What's under Requested isn't repeated in To watch.
   const requestedKeys = new Set([
     ...myAsks.map((a) => a.key),
     ...mine.map((job) => `${job.media_type}:${job.tmdb_id}`),
@@ -275,9 +275,9 @@ export default function Home({
         </div>
       )}
       <div className="guide-main home-main">
-        <section aria-labelledby="your-list">
-          <Bar id="your-list" title="Your list">
-            {upNext.length > 0 && <Link to="/your-list">See all</Link>}
+        <section aria-labelledby="to-watch">
+          <Bar id="to-watch" title="To watch">
+            {upNext.length > 0 && <Link to="/library?status=want">See all</Link>}
           </Bar>
           {upNext.length > 0 ? (
             <ul className="shelf-row home-row">
@@ -296,7 +296,7 @@ export default function Home({
             diary.data && (
               <p className="muted home-empty">
                 Save films and series to watch, from search or your picks, or{" "}
-                <Link to="/your-list">bring your list</Link>.
+                <Link to="/library?bring=1">bring your list</Link>.
               </p>
             )
           )}

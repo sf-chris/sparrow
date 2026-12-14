@@ -233,14 +233,16 @@ fs.mkdirSync(out, { recursive: true });
     .getByRole("button", { name: "Clear filters", exact: true })
     .click();
   const all = Number(
-    (await page.getByRole("button", { name: /^All/ }).locator(".num").innerText()).replace(/\D/g, ""),
+    (await page.getByRole("button", { name: /^Everything/ }).locator(".num").innerText()).replace(/\D/g, ""),
   );
   assert.ok(all >= 6, "everything here and on their list");
   await expect(page.locator(".lib-entry")).toHaveCount(all);
-  // Here in colour; not here in grey, with no words for it.
-  await expect(page.locator(".lib-entry.here")).toHaveCount(
-    Number((await page.getByRole("button", { name: /^Here/ }).locator(".num").innerText()).replace(/\D/g, "")),
+  // The home library's (here, or coming) say so; theirs alone are grey, with no words for it.
+  await expect(page.locator(".lib-entry.here, .lib-entry.coming")).toHaveCount(
+    Number((await page.getByRole("button", { name: /^Home library/ }).locator(".num").innerText()).replace(/\D/g, "")),
   );
+  await expect(page.locator(".lib-entry.here .home-tag")).toHaveCount(await page.locator(".lib-entry.here").count());
+  await expect(page.locator(".lib-entry.not_here .home-tag")).toHaveCount(0);
   assert.equal(await page.getByLabel("Search the library").inputValue(), "");
   const key = (title) => title.replace(/^(the|a|an)\s+/i, "");
   const names = await page.locator(".entry-title").allTextContents();

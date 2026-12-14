@@ -6,7 +6,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { Tv, CircleUser, LogOut, Library, ListChecks } from "lucide-react";
+import { Tv, CircleUser, LogOut, Library } from "lucide-react";
 import { post, type User } from "./api";
 import { ErrorNote, forgetRemembered, sectionOf, useSpatialNavigation, type Section } from "./ui";
 import { Logotype } from "./Brand";
@@ -16,11 +16,10 @@ import TvMini from "./TvMini";
 
 const SECURE_NOTE = "sparrow.secure-note";
 
-/** Tonight is the person's own, with search on it; Your list is what they've
- *  marked; Library is everything here plus their list. */
+/** Tonight is the person's own, with search on it; Library is the home
+ *  library and their own titles on one page. */
 const tabs: { to: Section; label: string; icon: typeof Tv }[] = [
   { to: "/", label: "Tonight", icon: Tv },
-  { to: "/your-list", label: "Your list", icon: ListChecks },
   { to: "/library", label: "Library", icon: Library },
 ];
 /** `requests`: only for people who can request (viewers don't follow titles). */
@@ -60,7 +59,6 @@ const settingsGroups: {
 ];
 const titles: Record<string, string> = {
   "/": "Tonight",
-  "/your-list": "Your list",
   "/library": "Library",
   ...Object.fromEntries(
     settingsGroups.flatMap((group) => group.items.map((i) => [i.to, i.label])),
@@ -96,10 +94,10 @@ export default function Shell({
   const settings = pathname.startsWith("/settings") && user.welcomed;
   const watching = pathname.startsWith("/watch/");
   const guide = pathname === "/" && user.welcomed;
-  // Tonight, Your list and the Library share the band under the top bar.
-  const library = pathname === "/library" || pathname === "/your-list";
+  // Tonight and the Library share the band under the top bar.
+  const library = pathname === "/library";
   // A page inside a place (a title, a request) keeps that place underlined:
-  // the last of the three it came from.
+  // the last of the two it came from.
   const [section, setSection] = useState<Section | null>(() => sectionOf(pathname) || "/");
   useEffect(() => {
     const here = sectionOf(pathname);

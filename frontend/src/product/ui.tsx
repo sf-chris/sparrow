@@ -132,19 +132,17 @@ export function Loading({
 
 const backNames: [RegExp, string][] = [
   [/^\/library/, "Library"],
-  [/^\/your-list/, "Your list"],
   [/^\/settings/, "Settings"],
   [/^\/(\?|$)/, "Tonight"],
   [/^\/for-you\//, "For you"],
 ];
 
-/** The three places in the top bar. A page inside one (a title, a request, a
+/** The places in the top bar. A page inside one (a title, a request, a
  *  theme) keeps the place it was opened from underlined. */
-export const SECTIONS = ["/", "/your-list", "/library"] as const;
+export const SECTIONS = ["/", "/library"] as const;
 export type Section = (typeof SECTIONS)[number];
 export function sectionOf(path: string): Section | null {
   if (path === "/" || path.startsWith("/?") || path.startsWith("/for-you/")) return "/";
-  if (path.startsWith("/your-list")) return "/your-list";
   if (path.startsWith("/library")) return "/library";
   return null;
 }
@@ -486,7 +484,7 @@ export function Cover({
 
 /** What pages last loaded, by key, so a page opened again shows it at once
  *  and reads it afresh behind (no flash of "Loading" going back and forth
- *  between Tonight, Your list and the Library). Forgotten on signing out. */
+ *  between Tonight and the Library). Forgotten on signing out. */
 const remembered = new Map<string, unknown>();
 export function forgetRemembered() {
   remembered.clear();

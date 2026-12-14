@@ -6,7 +6,7 @@ import {
   useOutletContext,
   useSearchParams,
 } from "react-router-dom";
-import { ArrowRight, LayoutGrid, List, Play, Search, X } from "lucide-react";
+import { ArrowRight, Home, LayoutGrid, List, Play, Search, X } from "lucide-react";
 import { Dropdown } from "./Dropdown";
 import {
   STATUSES,
@@ -18,6 +18,7 @@ import {
   type Status,
 } from "./marks";
 import { useUndo } from "./Undo";
+import { Bring, ImportNote, type Import } from "./BringList";
 import MarkControls from "./Marks";
 import { useWithin } from "./search";
 import { Circled, Still } from "./Brand";
@@ -297,7 +298,7 @@ export type Asked = Elsewhere & {
   by: string;
   mine: boolean;
 };
-type Diary = { titles: Entry[] };
+type Diary = { titles: Entry[]; import?: Import | null };
 
 /** Here (stored), coming (a request under way) or not here (on their list,
  *  or the household's, with nothing stored). */
@@ -319,7 +320,9 @@ type LibraryTitle = {
   /** When it came (stored) or went on their list. */
   at: number;
 };
-type Show = "" | "here" | "not_here" | "coming";
+/** Which titles: everything, the home library's (stored or coming, the
+ *  household's), or yours (any status or rating, here or not). */
+type From = "" | "home" | "yours";
 type Sort = "title" | "recent" | "year" | "oldest";
 const VIEW_KEY = "sparrow.library-view";
 const PAGE = 200;
@@ -337,6 +340,12 @@ const playable = (t: LibraryTitle) => {
   }
   return null;
 };
+/** In the home library (stored, or coming to it): its words for the badge. */
+const homeName = (t: LibraryTitle) =>
+  t.where === "here" ? "In the home library" : t.where === "coming" ? "Coming to the home library" : "";
+/** What a cover link says beyond the title: nothing for what's here. */
+const whereWords = (t: LibraryTitle) =>
+  t.where === "here" ? "" : t.where === "coming" ? " (coming)" : " (not in the home library)";
 const statusOf = (t: LibraryTitle) =>
   t.entry?.status || (watchingOf(t) ? ("watching" as Status) : undefined);
 function readView(): "list" | "covers" {
@@ -347,9 +356,10 @@ function readView(): "list" | "covers" {
   }
 }
 
-/** The household's collection and their own list in one place: what's here
- *  (in colour), what's coming, and what's on their list but not here (grey).
- *  Search, filters and the List/Covers switch sit at the top. */
+/** The home library and their own titles in one place: what's here (in
+ *  colour, with a house badge), what's coming, and what's theirs but not here
+ *  (grey, no badge). Everything / Home library / Yours, search, filters and
+ *  the List/Covers switch sit at the top; Bring your list adds to theirs. */
 export default function Collection({ user }: { user: User }) {
   // Kept between visits (the keys), so coming back shows the library at once.
   const resource = useResource(() => api<Item[]>("/catalogue"), [], "/catalogue");
@@ -380,14 +390,23 @@ export default function Collection({ user }: { user: User }) {
     const timer = window.setInterval(resource.refresh, 15000);
     return () => clearInterval(timer);
   }, [resource.refresh]);
+  // While a list brought over is being matched, read theirs again every few seconds.
+  const importing = diary.data?.import?.state === "running";
+  useEffect(() => {
+    if (!importing) return;
+    const timer = window.setInterval(diary.refresh, 2500);
+    return () => clearInterval(timer);
+  }, [importing, diary.refresh]);
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   // Addresses from before: ?state=unfinished|coming|not_stored.
   const old = params.get("state") || "";
   const query = params.get("q") || "";
   const type = params.get("type") || "";
-  const show = (params.get("show") ||
-    (old === "coming" ? "coming" : old === "not_stored" ? "not_here" : "")) as Show;
+  // Addresses from before: ?show=here|coming (the home library), not_here (theirs).
+  const oldShow = params.get("show") || (old === "coming" ? "coming" : old === "not_stored" ? "not_here" : "");
+  const whose = (params.get("from") ||
+    (oldShow === "here" || oldShow === "coming" ? "home" : oldShow === "not_here" ? "yours" : "")) as From;
   const status = params.get("status") || (old === "unfinished" ? "watching" : "");
   const sort = (params.get("sort") || "title") as Sort;
   const view = params.get("view") === "covers" ? "covers" : params.get("view") === "list" ? "list" : readView();
@@ -395,11 +414,18 @@ export default function Collection({ user }: { user: User }) {
   const [search, setSearch] = useState(query);
   const [shown, setShown] = useState(PAGE);
   const [undoBar, offerUndo] = useUndo();
+  // Bring your list: open from its button, or from ?bring=1 (Tonight's link).
+  const [bringing, setBringing] = useState(params.get("bring") === "1");
   function filter(key: string, value: string) {
     // History updates before React finishes the navigation render. Reading it
     // here keeps a preceding change when the next arrives during that render.
     const next = new URLSearchParams(window.location.search);
     next.delete("state");
+    next.delete("bring");
+    if (next.has("show")) {
+      if (whose && !next.has("from")) next.set("from", whose);
+      next.delete("show");
+    }
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
@@ -454,8 +480,6 @@ export default function Collection({ user }: { user: User }) {
         known.poster = known.poster || entry.poster_url || undefined;
         continue;
       }
-      // Turned down and not here: not part of the library.
-      if (entry.status === "not_for_me") continue;
       out.set(entry.key, {
         key: entry.key,
         media_type: entry.media_type,
@@ -479,29 +503,34 @@ export default function Collection({ user }: { user: User }) {
   );
   const { matches, why: foundBy } = useWithin(query, searchKeys);
   const why = (t: LibraryTitle) => foundBy(t.key);
-  // Search, type and status first; the counts on Here/Not here/Coming follow them.
+  // Turned down and not here: only under Not for me.
+  const everyday = useMemo(
+    () => titles.filter((t) => !(t.where === "not_here" && t.entry?.status === "not_for_me")),
+    [titles],
+  );
+  const inHome = (t: LibraryTitle) => t.where === "here" || t.where === "coming";
+  // Search, type and status first; the counts on Everything/Home library/Yours follow them.
   const matching = useMemo(
     () =>
-      titles.filter(
+      (status === "not_for_me" ? titles : everyday).filter(
         (t) =>
           matches(t.title, t.key) &&
           (!type || t.media_type === type) &&
           (!status ||
             (status === "loved" ? t.entry?.rating === "loved" : statusOf(t) === status)),
       ),
-    [titles, type, status, matches],
+    [titles, everyday, type, status, matches],
   );
   const counts = useMemo(
     () => ({
       "": matching.length,
-      here: matching.filter((t) => t.where === "here").length,
-      not_here: matching.filter((t) => t.where === "not_here").length,
-      coming: matching.filter((t) => t.where === "coming").length,
+      home: matching.filter(inHome).length,
+      yours: matching.filter((t) => !!t.entry).length,
     }),
     [matching],
   );
   const items = useMemo(() => {
-    const result = matching.filter((t) => !show || t.where === show);
+    const result = matching.filter((t) => !whose || (whose === "home" ? inHome(t) : !!t.entry));
     const az = (a: LibraryTitle, b: LibraryTitle) =>
       sortKey(a.title).localeCompare(sortKey(b.title));
     // Part way through: the last one watched first.
@@ -513,7 +542,7 @@ export default function Collection({ user }: { user: User }) {
     else if (status === "watching") result.sort((a, b) => watched(b) - watched(a) || az(a, b));
     else result.sort(az);
     return result;
-  }, [matching, show, sort, status]);
+  }, [matching, whose, sort, status]);
   const groups = useMemo(() => {
     const keyed = new Map<string, LibraryTitle[]>();
     for (const t of items.slice(0, shown)) {
@@ -640,11 +669,39 @@ export default function Collection({ user }: { user: User }) {
         ...e,
         rating: "loved",
         status: e.status === "not_for_me" ? "watched" : e.status,
-        verdict: !e.verdict || e.verdict === "dismiss" ? "liked" : e.verdict,
+        verdict: !e.verdict || e.verdict === "dismiss" || e.verdict === "disliked" ? "liked" : e.verdict,
       }),
       { ...blank(t), status: "watched" },
     );
     send(t, ["liked"]);
+  }
+  /** Didn’t like (the broken heart), the same way: again takes it off, and the
+   *  title stays on their list. */
+  function toggleDisliked(t: LibraryTitle) {
+    const prev = t.entry;
+    if (prev?.rating === "disliked") {
+      const marks = unrateMarks(prev);
+      changeDiary(t.key, (e) => ({ ...e, rating: null, verdict: marks.length > 1 ? "seen" : e.verdict }));
+      send(t, marks);
+      offerUndo(
+        <>
+          Took Didn’t like off <strong>{t.title}</strong>
+        </>,
+        () => restore(t, prev, false),
+      );
+      return;
+    }
+    changeDiary(
+      t.key,
+      (e) => ({
+        ...e,
+        rating: "disliked",
+        status: e.status === "not_for_me" ? "watched" : e.status,
+        verdict: !e.verdict || e.verdict === "dismiss" || e.verdict === "liked" ? "disliked" : e.verdict,
+      }),
+      { ...blank(t), status: "watched" },
+    );
+    send(t, ["disliked"]);
   }
 
   const coming = (requests.data || [])
@@ -747,8 +804,11 @@ export default function Collection({ user }: { user: User }) {
         status={t.entry?.status}
         rating={t.entry?.rating}
         onList={!!t.entry}
+        menuClassName="lib-status"
+        placeholder="Add to list"
         onStatus={(value) => setStatus(t, value)}
         onLove={() => toggleLoved(t)}
+        onDislike={() => toggleDisliked(t)}
       />
     ) : null;
   /** Play or Resume what's here; Request (or Ask) what isn't. */
@@ -790,8 +850,17 @@ export default function Collection({ user }: { user: User }) {
 
   const loading = !resource.data || !diary.data;
   const nothing =
-    !loading && !titles.length && !shelf.data?.coming.length;
-  const filtered = !!(query || type || status || show);
+    !loading && !everyday.length && !shelf.data?.coming.length;
+  const bring = (bringing || (nothing && params.get("bring") === "1")) && (
+    <Bring<Diary>
+      onStarted={(list) => {
+        diary.setData(list);
+        setBringing(false);
+      }}
+    />
+  );
+  const importNote = diary.data?.import && <ImportNote state={diary.data.import} />;
+  const filtered = !!(query || type || status || whose);
   const clear = () => {
     setSearch("");
     filter("q", "");
@@ -802,7 +871,7 @@ export default function Collection({ user }: { user: User }) {
       <header className="dayband home-band">
         <div className="dayband-inner">
           <h1 className="display">Library</h1>
-          {titles.length > 0 && (
+          {everyday.length > 0 && (
             <form className="finder" role="search" onSubmit={(event) => event.preventDefault()}>
               <label className="finder-field">
                 <Search size={24} strokeWidth={2.25} aria-hidden="true" />
@@ -811,7 +880,7 @@ export default function Collection({ user }: { user: User }) {
                     type="search"
                     data-search
                     aria-label="Search the library"
-                    placeholder={`Search ${titles.length.toLocaleString()} titles`}
+                    placeholder={`Search ${everyday.length.toLocaleString()} titles`}
                     maxLength={200}
                     autoComplete="off"
                     spellCheck={false}
@@ -841,6 +910,8 @@ export default function Collection({ user }: { user: User }) {
       ) : nothing ? (
         <>
           {comingUp && <div className="guide-coming-only">{comingUp}</div>}
+          {bring}
+          {importNote}
           <Empty
             title="Nothing listed yet."
             action={
@@ -868,25 +939,27 @@ export default function Collection({ user }: { user: User }) {
           </Empty>
         </>
       ) : (
-        <section className="lib" aria-label="Collection">
+        <section className="lib" aria-label="Library">
           <div className="lib-tools">
             <div className="lib-filters">
-              <div className="lib-chips" role="group" aria-label="Show">
+              {/* Whose: the home library's (a house on the cover), or yours
+                  (what you've marked or loved, here or not). */}
+              <div className="lib-chips lib-from" role="group" aria-label="Show">
                 {(
                   [
-                    ["", "All"],
-                    ["here", "Here"],
-                    ["not_here", "Not here"],
-                    ["coming", "Coming"],
-                  ] as [Show, string][]
+                    ["", "Everything"],
+                    ["home", "Home library"],
+                    ["yours", "Yours"],
+                  ] as [From, string][]
                 ).map(([value, label]) => (
                   <button
                     key={value || "all"}
                     type="button"
-                    aria-pressed={show === value}
-                    disabled={!!value && !counts[value] && show !== value}
-                    onClick={() => filter("show", value)}
+                    aria-pressed={whose === value}
+                    disabled={!!value && !counts[value] && whose !== value}
+                    onClick={() => filter("from", value)}
                   >
+                    {value === "home" && <Home size={14} strokeWidth={2.5} aria-hidden="true" />}
                     {label}
                     <span className="num">{counts[value].toLocaleString()}</span>
                   </button>
@@ -898,9 +971,9 @@ export default function Collection({ user }: { user: User }) {
                   value={type}
                   onChange={(value) => filter("type", value)}
                   options={[
-                    { value: "", label: "Films and series", short: "All", count: titles.length },
-                    { value: "movie", label: "Films", count: titles.filter((t) => t.media_type === "movie").length },
-                    { value: "tv", label: "Series", count: titles.filter((t) => t.media_type === "tv").length },
+                    { value: "", label: "Films and series", short: "All", count: everyday.length },
+                    { value: "movie", label: "Films", count: everyday.filter((t) => t.media_type === "movie").length },
+                    { value: "tv", label: "Series", count: everyday.filter((t) => t.media_type === "tv").length },
                   ]}
                 />
                 <Dropdown
@@ -909,7 +982,7 @@ export default function Collection({ user }: { user: User }) {
                   value={status}
                   onChange={(value) => filter("status", value)}
                   options={[
-                    { value: "", label: "Any status", short: "Any", count: titles.length },
+                    { value: "", label: "Any status", short: "Any", count: everyday.length },
                     { separator: true },
                     ...STATUSES.filter((s) => s.value !== "not_for_me").map((s) => ({
                       value: s.value as string,
@@ -918,6 +991,13 @@ export default function Collection({ user }: { user: User }) {
                       count: statusCount(s.value),
                     })),
                     { value: "loved", label: "Loved", count: statusCount("loved") },
+                    // Turned down: kept out of everything else, here on its own.
+                    ...STATUSES.filter((s) => s.value === "not_for_me").map((s) => ({
+                      value: s.value as string,
+                      label: s.label,
+                      dot: s.dot,
+                      count: statusCount(s.value),
+                    })),
                   ]}
                 />
                 <Dropdown
@@ -932,6 +1012,14 @@ export default function Collection({ user }: { user: User }) {
                     { value: "oldest", label: "Oldest first", short: "Oldest" },
                   ]}
                 />
+                <button
+                  type="button"
+                  className="btn list-bring"
+                  aria-expanded={bringing}
+                  onClick={() => setBringing(!bringing)}
+                >
+                  Bring your list
+                </button>
               </div>
               <div className="lib-view" role="group" aria-label="View">
                 <button
@@ -955,11 +1043,15 @@ export default function Collection({ user }: { user: User }) {
               </div>
             </div>
           </div>
+          {bring}
+          {importNote}
           {!items.length ? (
             <Empty
               title={
-                show === "coming" && !query && !type && !status
-                  ? "Nothing coming."
+                whose && !query && !type && !status
+                  ? whose === "home"
+                    ? "Nothing in the home library yet."
+                    : "Nothing of yours yet."
                   : "Nothing in the library matches."
               }
               action={
@@ -987,10 +1079,20 @@ export default function Collection({ user }: { user: User }) {
                       data-nav
                       to={titleLink(t)}
                       state={from}
-                      aria-label={`Open ${t.title}${t.where === "here" ? "" : t.where === "coming" ? " (coming)" : " (not here)"}`}
+                      aria-label={`Open ${t.title}${whereWords(t)}`}
                     >
                       <span className="cover-wrap">
                         <Cover title={t.title} src={t.poster} />
+                        {homeName(t) && (
+                          <span
+                            className={`home-badge ${t.where}`}
+                            role="img"
+                            aria-label={homeName(t)}
+                            title={homeName(t)}
+                          >
+                            <Home size={14} strokeWidth={2.5} aria-hidden="true" />
+                          </span>
+                        )}
                         {watching && (
                           <Meter value={progress(watching)} label={`Watch progress for ${t.title}`} />
                         )}
@@ -1034,7 +1136,7 @@ export default function Collection({ user }: { user: User }) {
                           data-nav
                           to={titleLink(t)}
                           state={from}
-                          aria-label={`Open ${t.title}${t.where === "here" ? "" : t.where === "coming" ? " (coming)" : " (not here)"}`}
+                          aria-label={`Open ${t.title}${whereWords(t)}`}
                         >
                           <span className="entry-line">
                             <span className="entry-title">
@@ -1047,6 +1149,12 @@ export default function Collection({ user }: { user: User }) {
                           </span>
                         </Link>
                         <div className="lib-notes">
+                          {homeName(t) && (
+                            <span className={`home-tag ${t.where}`} title={homeName(t)}>
+                              <Home size={13} strokeWidth={2.5} aria-hidden="true" />
+                              {t.where === "here" ? "Home library" : "Coming"}
+                            </span>
+                          )}
                           {mine(t)}
                           {progressOf(t)}
                           {t.item && t.item.state !== "ready" && <Flag value={t.item.state} />}

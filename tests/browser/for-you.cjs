@@ -1,6 +1,6 @@
 /* For you on Home: picks, shelves, Seen it → Liked it?, Not for me → why,
    Your taste (set by hand, and talked through), a shelf's theme page with its moods, thumbs on
-   a title, Your list and saved titles in the guide. Use the isolated fixture server after check.cjs. */
+   a title, the Library's Yours and Home library, and saved titles in the guide. Use the isolated fixture server after check.cjs. */
 const { chromium } = require(
   process.env.SPARROW_PLAYWRIGHT ||
     require.resolve("playwright", { paths: [process.cwd() + "/frontend"] }),
@@ -353,23 +353,30 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.waitForTimeout(300);
   const wanted = await context.request.get(`${base}/api/v1/recommendations/verdict/movie/202`, { headers });
   assert.equal((await wanted.json()).verdict, "want");
+  // Your list is the Library's Yours now: the old address lands there.
   await page.goto(base + "/your-list");
-  await page.locator(".list-covers .pick").first().waitFor();
-  const status = (title) =>
-    page.locator(".list-covers .pick", { hasText: title }).locator(".list-status").getAttribute("data-value");
+  await page.waitForURL((url) => url.pathname === "/library" && url.searchParams.get("from") === "yours");
+  await page.getByRole("button", { name: "Covers", exact: true }).click();
+  const yours = (title) => page.locator(".lib-covers .lib-card", { hasText: title });
+  await yours("The Glass Orchard").waitFor();
+  const status = (title) => yours(title).locator(".lib-status").getAttribute("data-value");
   assert.equal(await status("The Glass Orchard"), "want");
-  // Not here: a grey cover, no words for it.
+  // Yours: only titles they've marked (each has a status of theirs).
+  const yourStatuses = await page.locator(".lib-covers .lib-card .lib-status").evaluateAll((menus) =>
+    menus.map((m) => m.getAttribute("data-value")),
+  );
+  assert.ok(yourStatuses.length && yourStatuses.every(Boolean), "Yours: only what they've marked");
+  // Not in the home library: a grey cover, no house, no words for it.
+  const orchard = yours("The Glass Orchard");
+  assert.match(await orchard.getAttribute("class"), /\bnot_here\b/);
+  assert.equal(await orchard.locator(".home-badge").count(), 0);
   assert.match(
-    await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).getAttribute("class"),
-    /\baway\b/,
+    await orchard.locator(".cover img, .cover-empty").first().evaluate((el) => getComputedStyle(el).filter),
+    /grayscale/,
   );
-  assert.doesNotMatch(
-    await page.locator(".list-covers .pick", { hasText: "The Glass Orchard" }).innerText(),
-    /not (stored|here)/i,
-  );
+  assert.doesNotMatch(await orchard.innerText(), /not (stored|here)/i);
   // Where they are with it and what they thought are apart: Loved and To
   // watch together (a rewatch).
-  const orchard = page.locator(".list-covers .pick", { hasText: "The Glass Orchard" });
   await orchard.getByRole("button", { name: "Loved: The Glass Orchard" }).click();
   await orchard.getByRole("button", { name: "Loved: The Glass Orchard", pressed: true }).waitFor();
   assert.equal(await status("The Glass Orchard"), "want");
@@ -380,46 +387,55 @@ const headers = { "X-Sparrow-Request": "1" };
   await page.reload();
   await orchard.getByRole("button", { name: "Loved: The Glass Orchard", pressed: true }).waitFor();
   assert.equal(await status("The Glass Orchard"), "want");
-  // Each card's menu sits level across its row, however long the titles.
-  const uneven = await page.$$eval(".list-covers .pick", (cards) => {
-    const rows = new Map();
-    for (const card of cards) {
-      const top = Math.round(card.getBoundingClientRect().top);
-      rows.set(top, [...(rows.get(top) || []), card.querySelector(".list-status").getBoundingClientRect().top]);
-    }
-    return [...rows.values()].filter((tops) => Math.max(...tops) - Math.min(...tops) > 1).length;
-  });
-  assert.equal(uneven, 0, "the menus are level across each row");
-  // Bring a list over: pasted titles, marked Loved; matched in the background.
+  // The broken heart sits beside it, off.
+  await orchard.getByRole("button", { name: "Didn’t like: The Glass Orchard", pressed: false }).waitFor();
+  // Bring a list over from the Library: pasted titles, marked Loved; matched in the background.
   await page.getByRole("button", { name: "Bring your list" }).click();
   await page.locator("#bring-text").fill("Salt and Iron\nNot A Real Title At All");
-  await page.getByRole("button", { name: "Add to your list" }).click();
+  await page.getByRole("button", { name: "Add to your list", exact: true }).click();
   await page.getByText(/Added 1 of 2/).waitFor({ timeout: 15000 });
   await page.getByText("Couldn’t find: Not A Real Title At All").waitFor();
-  await page.locator(".list-covers .pick", { hasText: "Salt and Iron" }).waitFor();
+  await yours("Salt and Iron").waitFor();
   assert.equal(await status("Salt and Iron"), "watched");
-  await page.locator(".list-covers .pick", { hasText: "Salt and Iron" })
-    .getByRole("button", { name: "Loved: Salt and Iron", pressed: true }).waitFor();
+  await yours("Salt and Iron").getByRole("button", { name: "Loved: Salt and Iron", pressed: true }).waitFor();
   const jobs = await context.request.get(`${base}/api/jobs`, { headers });
   const requested = (await jobs.json()).filter?.((job) => /Salt and Iron/.test(job.title || "")) || [];
   assert.equal(requested.length, 0, "a list brought over downloads nothing");
-  await page.screenshot({ path: `${out}/your-list.png`, fullPage: true });
+  await page.screenshot({ path: `${out}/library-yours.png`, fullPage: true });
   for (const width of [390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.reload();
-    await page.locator(".list-covers .pick").first().waitFor();
-    assert.equal(await wide(), false, `Your list: no sideways page scroll at ${width}`);
-    await page.screenshot({ path: `${out}/your-list-${width}.png` });
+    await yours("The Glass Orchard").waitFor();
+    assert.equal(await wide(), false, `Library, Yours: no sideways page scroll at ${width}`);
+    await page.screenshot({ path: `${out}/library-yours-${width}.png` });
   }
   await page.setViewportSize({ width: 1440, height: 710 });
 
-  // Saving is personal: their Library holds what's here plus their own list,
-  // and what they saved that isn't here is in grey (no words for it).
+  // Saving is personal: their Library holds the home library plus their own
+  // titles; what they saved that isn't here is grey, with no house on it.
   await page.goto(base + "/library?view=covers");
   await page.locator(".lib-covers .cover-card").first().waitFor();
   await page.locator(".lib-card.not_here .cover-card[href='/title/movie/202']").waitFor();
   assert.equal(await page.locator(".lib-card.here .cover-card[href='/title/movie/202']").count(), 0);
   assert.doesNotMatch(await page.locator(".lib-card.here").allInnerTexts().then((t) => t.join("\n")), /Glass Orchard/);
+  // Every stored title carries the house; none of theirs alone does.
+  const hereCards = await page.locator(".lib-card.here").count();
+  assert.ok(hereCards > 0);
+  assert.equal(await page.locator(".lib-card.here .home-badge[aria-label='In the home library']").count(), hereCards);
+  assert.equal(await page.locator(".lib-card.not_here .home-badge").count(), 0);
+  // Home library: only what's stored or coming, each with its house.
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: /^Home library/ }).click();
+  await page.waitForURL((url) => url.searchParams.get("from") === "home");
+  await page.waitForFunction(() => !document.querySelector(".lib-card.not_here"));
+  const homeClasses = await page.locator(".lib-card").evaluateAll((cards) => cards.map((c) => c.className));
+  assert.ok(homeClasses.length && homeClasses.every((c) => /\b(here|coming)\b/.test(c)), "Home library: stored or coming");
+  assert.equal(await page.locator(".lib-card .home-badge").count(), homeClasses.length);
+  await page.screenshot({ path: `${out}/library-home.png`, fullPage: true });
+  // Tonight's To watch row: See all opens the Library at To watch.
+  await page.goto(base + "/");
+  await page.locator('section[aria-labelledby="to-watch"]').getByRole("link", { name: "See all" }).click();
+  await page.waitForURL((url) => url.pathname === "/library" && url.searchParams.get("status") === "want");
+  await page.locator(".lib-card, .lib-entry", { hasText: "The Glass Orchard" }).first().waitFor();
 
   // Save from anywhere: To watch in a For you cover's menu, a bookmark on a
   // search result; saved stays put. Titles in the collection have none.

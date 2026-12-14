@@ -312,7 +312,7 @@ export default function ForYou({
             {data.cold ? (
               <>
                 Popular this week. Say what you’ve seen and liked, or{" "}
-                <Link to="/your-list">bring your list</Link>, and these become yours.
+                <Link to="/library?bring=1">bring your list</Link>, and these become yours.
               </>
             ) : (
               data.persona
