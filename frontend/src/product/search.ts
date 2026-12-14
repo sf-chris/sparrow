@@ -11,7 +11,7 @@ export const squash = (text: string) =>
 
 type Answer = { q: string; keys: Set<string>; why: Record<string, string> };
 
-/** Searching a page's own titles (the Library, Your list) with Find's
+/** Searching a page's own titles (the Library) with Find's
  *  matching: names with typos, spacing and initials, then people, studios,
  *  film series, genres and years, kept to the keys given ("movie:11").
  *  Plain text matches show at once; the server's answer joins them as it

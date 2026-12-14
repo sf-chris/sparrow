@@ -5293,7 +5293,8 @@ button.link:hover {
     inset: auto 0 0;
     z-index: 30;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
     padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom));
     background: var(--paper);
     border-top: 3px solid var(--ink);
@@ -5953,7 +5954,6 @@ button.link:hover {
   height: 1.6rem;
 }
 
-/* Your list: titles kept without downloading. */
 .bar-button {
   min-height: 0;
   padding: 0;
@@ -5966,18 +5966,11 @@ button.link:hover {
 .bar-button:hover {
   text-decoration: underline;
 }
-/* Your list: the Library's band, toolbar and covers; a line on what it's for. */
-.list-lede {
-  max-width: 44rem;
-  margin: 0.9rem 0 0;
-  font-size: var(--t-small);
-}
+/* Bring your list (the Library's toolbar): paste titles or a site's export. */
 .list-bring {
+  flex: none;
   min-height: 2.4rem;
   padding: 0 1rem;
-}
-.list-covers {
-  margin-top: 1rem;
 }
 /* What is stored for a saved title: a quiet word, stronger once it's here. */
 .content-state {
@@ -5994,12 +5987,6 @@ button.link:hover {
 .content-state.asked {
   color: var(--blue);
 }
-/* A title's status on their list, then what they thought (a heart and a
-   broken heart), changed where it is: the shared controls (Marks.tsx). */
-.list-controls {
-  width: 100%;
-  margin-top: 0.4rem;
-}
 /* Cards with a state under them: the state and controls sit at the foot,
    level across a row, however many lines a title takes. */
 .pick.level {
@@ -6015,9 +6002,6 @@ button.link:hover {
 .pick.level .content-state {
   margin-top: auto;
   padding-top: 0.15rem;
-}
-.list-more {
-  margin-top: 1rem;
 }
 .bring-list .field-label {
   padding-top: 0.45rem;
@@ -6556,7 +6540,7 @@ button.link:hover {
   .home-columns > .guide-main > * { order: 5; }
   .home-columns [aria-labelledby="for-you"] { order: 6; }
   .home-columns [aria-labelledby="tonight"] { order: 1; }
-  .home-columns [aria-labelledby="collection"] { order: 2; }
+  .home-columns [aria-labelledby="to-watch"] { order: 2; }
   .home-columns [aria-labelledby="requested"] { order: 3; }
   .home-columns [aria-labelledby="waiting"] { order: 4; }
 }
@@ -7185,8 +7169,8 @@ button.link:hover {
   font-weight: 700;
   white-space: nowrap;
 }
-/* Not here (or not here yet): the cover in grey, in the Library, on Your
-   list and in Tonight's Your list row. Words only on the title page. */
+/* Not here (or not here yet): the cover in grey, in the Library and in
+   Tonight's To watch row. Words only on the title page. */
 .lib-entry:not(.here) .cover img,
 .lib-card:not(.here) .cover img,
 .pick.away .cover img {
@@ -7265,15 +7249,19 @@ button.link:hover {
   .lib-view button {
     padding: 0 0.65rem;
   }
-  /* Phone: the show chips (scrolling) with List/Covers beside them, then the
-     dropdowns. */
+  /* Phone: Everything / Home library / Yours across the top, then the
+     dropdowns and Bring your list (scrolling) with List/Covers beside them. */
   .lib-filters {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "chips view"
-      "dds dds";
+      "chips chips"
+      "dds view";
     gap: 0.55rem 0.5rem;
+  }
+  .lib-from button {
+    gap: 0.3rem;
+    padding: 0 0.7rem;
   }
   .lib-chips {
     grid-area: chips;
@@ -7293,7 +7281,7 @@ button.link:hover {
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .lib-chips {
+  .lib-dropdowns {
     margin-right: 0;
     padding-right: 0;
   }
@@ -7313,6 +7301,44 @@ button.link:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .lib-card-mine .dd-pill .dot {
+    display: none;
+  }
+  /* A row's status and hearts close up as on a cover, so the status reads in full. */
+  .lib-notes .lib-mine {
+    gap: 0.1rem;
+  }
+  .lib-notes .dd-pill {
+    padding: 0 0.6rem;
+  }
+  .lib-notes .dd-pill .dd-chevron,
+  .lib-notes .dd-pill .dot {
+    display: none;
+  }
+  .lib-notes .heart {
+    width: 1.75rem;
+  }
+  .lib-act .lib-play,
+  .lib-act .lib-request {
+    min-height: 2rem;
+    padding: 0 0.8rem;
+    font-size: var(--t-meta);
+  }
+  /* Play or Request beside the title; the status row runs under it. */
+  .lib-entry {
+    grid-template-areas:
+      "cover link act"
+      "cover notes notes";
+  }
+  .lib-act {
+    align-self: start;
+  }
+}
+/* A small phone: Everything / Home library / Yours still fit across. */
+@media (max-width: 23rem) {
+  .lib-from button {
+    padding: 0 0.6rem;
+  }
+  .lib-from button svg {
     display: none;
   }
 }
@@ -7426,23 +7452,60 @@ button.link:hover {
   flex: 0 1 auto;
   min-width: 0;
 }
-/* In a cover's width (For you picks, Your list) the menu drops its arrow and
-   the hearts close up, so the status reads in full ("Watching", "To watch"). */
+/* In a cover's width (For you picks, the Library's covers) the menu drops
+   its arrow and the hearts close up, so the status reads in full
+   ("Watching", "To watch"). */
 .pick-marks,
-.list-controls {
+.lib-card-mine .lib-mine {
   gap: 0.1rem;
 }
 .pick-marks .dd-pill,
-.list-controls .dd-pill {
+.lib-card-mine .dd-pill {
   padding: 0 0.6rem;
 }
 .pick-marks .dd-pill .dd-chevron,
-.list-controls .dd-pill .dd-chevron {
+.lib-card-mine .dd-pill .dd-chevron {
   display: none;
 }
 .pick-marks .heart,
-.list-controls .heart {
+.lib-card-mine .heart {
   width: 1.75rem;
+}
+
+/* The home library's titles: a house on the cover (dashed while coming),
+   "Home library" in a row; titles only theirs have none (and are grey). */
+.home-badge {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 3px oklch(0% 0 0 / 0.25);
+}
+.home-badge.coming {
+  border-style: dashed;
+  background: var(--paper-lift);
+}
+.home-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--ink);
+  font-size: var(--t-meta);
+  font-weight: 750;
+  white-space: nowrap;
+}
+.home-tag.coming {
+  color: var(--ink-2);
+}
+.lib-from button svg {
+  flex: none;
 }
 
 /* ─── More on Tonight (MoreRows.tsx): rows added a press at a time ─── */

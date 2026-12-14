@@ -97,18 +97,26 @@ Everything new lives in `backend/agents/`:
   facts arrive; until there are any, Find is titles alone.
 - `taste.py`, `recommendations.py`, `shelves.py`, `themes.py`, `title_profiles.py`,
   `list_import.py` — For you on Home, per person. The household's shelf and
-  each person's list are separate things: the collection (stored titles, plus
-  what's coming and, for people who can request, titles no longer stored) is
-  shared; Your list (`/your-list`, `recommendations.diary`) is theirs alone and
-  is exactly what For you reads. Every title on it has a status (To watch,
+  each person's list are separate things, shown on one page, the Library
+  (`/library`; `/your-list` redirects to `/library?from=yours`): the home
+  library (stored titles and what's coming, a house badge on each cover, "Home
+  library" on each row; for people who can request, titles no longer stored
+  too) is shared; their own titles (`recommendations.diary`, Yours) are theirs
+  alone and exactly what For you reads, grey when not in the home library.
+  Everything / Home library / Yours at the top of the Library chooses which
+  (`from` = "" | home | yours; old `show=` addresses map onto it); Not for me
+  titles that aren't here show only under that status. Tonight's To watch row
+  holds their To watch titles, See all opening the Library at To watch, and
+  Bring your list sits in the Library's toolbar (`BringList.tsx`,
+  `/library?bring=1` opens it). Every title of theirs has a status (To watch,
   Watching, Watched, Dropped, Not for me) and, apart from it, a rating
   (Loved, Didn't like: Loved and To watch is a rewatch; Not for me and a
   rating replace each other), kept in one row (`put_mark`, `split_mark`;
   `unrate` takes the rating away, `clear` the status), and where it stands
   (stored, coming, asked for, not stored: grey covers, no words); a menu on
   each cover sets the status, a heart (Loved) and a broken heart (Didn't like)
-  beside it the rating, the same controls (`Marks.tsx`) in the Library, on Your
-  list and on For you picks, or it comes off the list (`remove`, which also forgets earlier
+  beside it the rating, the same controls (`Marks.tsx`) in the Library and on
+  For you picks, or it comes off the list (`remove`, which also forgets earlier
   watches, requests and follows of it: someone else watched on their
   account). Watching in Sparrow adds titles by itself (finished: Watched; part
   way: Watching; a tenth or less and a month untouched: Dropped). Marks come
@@ -283,7 +291,7 @@ Everything new lives in `backend/agents/`:
 - `content.py` — the household's shelf and what is stored for it. `GET
   /api/v1/shelf` lists what's coming (active requests in storage they can
   reach) and, for people who can request, kept titles no longer stored; the
-  Library shows them under Not here. `POST /items/{id}/remove-files` (administrators; `season` for one
+  Library shows them in grey under Everything. `POST /items/{id}/remove-files` (administrators; `season` for one
   season) removes each file on its computer (`remove_media`: the exact
   checked version, its subtitle files, emptied folders, its playback
   copies), ends streams of it and keeps watch progress. A title with nothing

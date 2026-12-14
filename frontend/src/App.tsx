@@ -26,7 +26,6 @@ import Storage from "./product/Storage";
 import { Defaults, People, ServerSettings } from "./product/Administration";
 import Discover from "./product/Discover";
 import ThemePage from "./product/ThemePage";
-import YourList from "./product/YourList";
 import Watch from "./product/Watch";
 import Onboarding from "./product/Onboarding";
 import "./product/product.css";
@@ -211,7 +210,7 @@ export default function App() {
               <Route path="/request/:jobId" element={<RequestDetail />} />
               <Route path="/discover" element={<ToHome />} />
               <Route path="/for-you/:themeId" element={<ThemePage />} />
-              <Route path="/your-list" element={<YourList />} />
+              <Route path="/your-list" element={<ToYours />} />
               <Route
                 path="/settings"
                 element={<Preferences user={user} onChanged={auth.refresh} />}
@@ -258,4 +257,16 @@ export default function App() {
 function ToHome() {
   const { search } = useLocation();
   return <Navigate to={{ pathname: "/", search }} replace />;
+}
+
+/** Your list is the Library's Yours now: old addresses keep their status and search. */
+function ToYours() {
+  const { search } = useLocation();
+  const old = new URLSearchParams(search);
+  const next = new URLSearchParams({ from: "yours" });
+  for (const key of ["status", "q"]) {
+    const value = old.get(key);
+    if (value) next.set(key, value);
+  }
+  return <Navigate to={{ pathname: "/library", search: `?${next}` }} replace />;
 }
