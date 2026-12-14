@@ -39,6 +39,7 @@ import {
   inProgress,
   itemLink,
   progress,
+  useRememberedState,
   useResource,
 } from "./ui";
 
@@ -392,6 +393,12 @@ export default function Collection({ user }: { user: User }) {
   }, [resource.refresh]);
   // While a list brought over is being matched, read theirs again every few seconds.
   const importing = diary.data?.import?.state === "running";
+  // The note on a list brought over shows while it's matched and after, on
+  // this visit; an import from another day isn't news (it has no date).
+  const [followed, follow] = useRememberedState<boolean>("/library/import");
+  useEffect(() => {
+    if (importing && !followed) follow(true);
+  }, [importing, followed, follow]);
   useEffect(() => {
     if (!importing) return;
     const timer = window.setInterval(diary.refresh, 2500);
@@ -855,11 +862,14 @@ export default function Collection({ user }: { user: User }) {
     <Bring<Diary>
       onStarted={(list) => {
         diary.setData(list);
+        follow(true);
         setBringing(false);
       }}
     />
   );
-  const importNote = diary.data?.import && <ImportNote state={diary.data.import} />;
+  const importNote = diary.data?.import && (importing || followed || bringing) && (
+    <ImportNote state={diary.data.import} />
+  );
   const filtered = !!(query || type || status || whose);
   const clear = () => {
     setSearch("");
