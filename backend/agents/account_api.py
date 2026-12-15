@@ -79,9 +79,11 @@ def install_accounts(app, storage, get_service):
     @app.middleware("http")
     async def identity_boundary(request: Request, call_next):
         path = request.url.path
-        if path.startswith("/api/v1/node/") or path.startswith("/api/v1/cast/"):
+        if path.startswith(("/api/v1/node/", "/api/v1/cast/", "/api/v1/screen/", "/api/v1/tv/")):
             # Node routes enforce their own unique credentials; a cast link is
-            # a signed, session-bound address checked by the playback routes.
+            # a signed, session-bound address checked by the playback routes;
+            # the TV app holds its own key (screens.py), and the app and its
+            # install script are public downloads (tv_app.py).
             return await call_next(request)
         protected = path.startswith("/api/") or path.startswith("/art/")
         if not protected:

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sparrow's look on a TV: warm off-black, newsprint cream, marigold for the code. -->
+    <color name="bg">#FF14120F</color>
+    <color name="cream">#FFF3F2EC</color>
+    <color name="muted">#FFA9A498</color>
+    <color name="faint">#FF5E5A52</color>
+    <color name="accent">#FFF1C45E</color>
+    <color name="teal">#FF156068</color>
+    <color name="track">#4DF3F2EC</color>
+</resources>

@@ -1290,4 +1290,10 @@ def install_playback(app, storage, accounts, nodes, catalogue):
         return {"ok": True}
 
     app.include_router(router)
-    return {"session": session, "read_response": read_response}
+    return {
+        "session": session,
+        "read_response": read_response,
+        # For the TV app (screens.py), which plays a session from its cast links.
+        "cast_token": cast_token,
+        "poster_file": poster_file,
+    }

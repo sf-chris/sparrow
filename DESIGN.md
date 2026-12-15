@@ -11,8 +11,10 @@ accounts and guided self-hosting as core requirements. The owner subsequently
 parked all TV/Emby/casting work and the setup agent. On 2026-11-26 the owner
 made the phone as a remote, casting to a TV (AirPlay, then Chromecast) and an
 opt-in Sparrow Connect service current work
-([issue #38](https://github.com/sf-chris/sparrow/issues/38)); Emby, native TV
-apps and the setup agent stay parked. Read
+([issue #38](https://github.com/sf-chris/sparrow/issues/38)). On 2026-12-15
+the owner made Sparrow's own Android TV app current (`android-tv/`: a phone in
+any browser sends to it, for a TV an iPhone can't cast to); Emby, other native
+TV apps and the setup agent stay parked. Read
 [docs/PRODUCT_PLAN.md](docs/PRODUCT_PLAN.md) and [ROADMAP.md](ROADMAP.md) for the
 current target and acceptance criteria. The implementation and its measured checks are recorded in
 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md). Household accounts, browser

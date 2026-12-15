@@ -17,3 +17,6 @@ packaging/build
 packaging/output
 docs/redesign
 .impeccable
+android-tv/.gradle
+android-tv/**/build
+android-tv/local.properties

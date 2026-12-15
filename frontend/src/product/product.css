@@ -3404,6 +3404,57 @@ a.tonight-art:hover .still img {
 .theatre-offer .btn.quiet:hover {
   background: oklch(100% 0 0 / 0.1);
 }
+/* Play on TV with TVs of one's own: the TVs, then the browser's other way. */
+.tv-choice {
+  width: min(20rem, calc(100% - 2.5rem));
+}
+.tv-choice ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tv-choice li button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-screen);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+.tv-choice li button:hover,
+.tv-choice li button:focus-visible {
+  background: oklch(100% 0 0 / 0.1);
+}
+.tv-choice li button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-choice li button small {
+  color: var(--on-screen-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.tv-choice li button.on small {
+  color: var(--accent);
+}
+.tv-choice .offer-actions {
+  justify-content: space-between;
+  margin-top: 0;
+}
 /* Play on TV sits top right, where people look for it, with its name. */
 .tv-button {
   flex: none;
@@ -7545,4 +7596,17 @@ button.link:hover {
   .home-columns .more-rows {
     order: 7;
   }
+}
+/* Connect a TV: putting the app on one, from a laptop. */
+.tv-install ol {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 44rem;
+  margin: 0.6rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.tv-install .dl-command {
+  margin-top: 0.4rem;
 }

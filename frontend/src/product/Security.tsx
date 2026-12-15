@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { Monitor, Smartphone } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Monitor, Smartphone, Tv } from "lucide-react";
 import { api } from "./api";
+import { type Screen } from "./googleCast";
 import PasswordSettings from "./PasswordSettings";
 import AddPhone from "./PhoneSignIn";
 import { Empty, ErrorNote, Loading, Page, Section, useResource } from "./ui";
 
 type Session = { id: string; label: string; created: number; current: boolean };
+type TvScreen = Screen & { seen: number };
 
 /** "today, 9:41 pm", "3 Nov, 9:41 pm", or with the year when it isn't this one. */
 function signedIn(seconds: number) {
@@ -23,6 +26,19 @@ function signedIn(seconds: number) {
 
 export default function Security({ admin = false }: { admin?: boolean }) {
   const resource = useResource(() => api<Session[]>("/sessions"));
+  const tvs = useResource(() => api<{ screens: TvScreen[] }>("/screens"));
+  async function forget(id: string) {
+    setBusy(id);
+    setError("");
+    try {
+      await api(`/screens/${id}`, { method: "DELETE" });
+      await tvs.refresh();
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   async function revoke(id: string) {
@@ -107,6 +123,38 @@ export default function Security({ admin = false }: { admin?: boolean }) {
               Sign in again to manage this account.
             </Empty>
           ))
+        )}
+      </Section>
+      <Section
+        title="TVs"
+        description="TVs with Sparrow’s TV app that you can play on."
+        action={
+          <Link className="btn" to="/tv?back=/settings/security">
+            Connect a TV
+          </Link>
+        }
+      >
+        <ErrorNote error={tvs.error} retry={tvs.refresh} />
+        {!!tvs.data?.screens.length && (
+          <ul className="rows">
+            {tvs.data.screens.map((tv) => (
+              <li className="row" key={tv.id}>
+                <div className="device">
+                  <Tv size={22} strokeWidth={2} aria-hidden="true" />
+                  <div>
+                    <h3>{tv.name}</h3>
+                    <p className="num">
+                      {tv.online ? "On now" : `Last on ${signedIn(tv.seen)}`}
+                    </p>
+                  </div>
+                </div>
+                <button className="btn" disabled={!!busy} onClick={() => forget(tv.id)}>
+                  {busy === tv.id ? "Forgetting…" : "Forget"}
+                  <span className="sr-only"> {tv.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </Section>
     </Page>

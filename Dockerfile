@@ -26,6 +26,22 @@ COPY --from=media /output/sources /ffmpeg-sources
 COPY packaging/node_tools/assemble.sh /assemble.sh
 RUN sh /assemble.sh /node-tools /ffmpeg-native /ffmpeg-other /ffmpeg-sources /output
 
+# Sparrow's TV app (android-tv/), unsigned: each server signs its own copy
+# with a key it makes and keeps (backend/agents/tv_app.py).
+FROM gradle:8.10.2-jdk17 AS tv-app
+ENV ANDROID_HOME=/opt/android-sdk
+RUN mkdir -p "$ANDROID_HOME/cmdline-tools" && cd /tmp \
+    && curl -fsSL -o tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+    && jar xf tools.zip && mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest" && rm tools.zip \
+    && chmod +x "$ANDROID_HOME"/cmdline-tools/latest/bin/* \
+    && yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null \
+    && "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+WORKDIR /build
+COPY android-tv/ ./
+RUN gradle --no-daemon --quiet assembleRelease \
+    && mkdir /out && cp app/build/outputs/apk/release/app-release-unsigned.apk /out/sparrow-tv.apk \
+    && cp VERSION /out/VERSION
+
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /build
 COPY frontend/package*.json ./
@@ -49,6 +65,7 @@ COPY --from=media /output/bin /opt/sparrow/bin
 COPY --from=media /output/sources /opt/sparrow/sources
 COPY --from=node-tools /output /opt/sparrow/node-tools
 COPY --from=dependencies /licenses /opt/sparrow/licenses
+COPY --from=tv-app /out /opt/sparrow/tv
 COPY packaging/THIRD_PARTY.md /opt/sparrow/THIRD_PARTY.md
 WORKDIR /app
 COPY backend /app/backend

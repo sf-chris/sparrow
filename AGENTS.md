@@ -14,12 +14,16 @@ qualifies. Agents own uncertain discovery/acquisition/curation decisions and
 quality review. Predictable subtitle processing runs automatically under resolved
 policy; tools establish facts and enforce limits. Opt-in Sparrow Connect is
 current work ([issue #38](https://github.com/sf-chris/sparrow/issues/38)).
-Playing on a TV is AirPlay (on an iPhone, its full-screen player) or Google
-Cast from Chrome (`googleCast.ts`, on the secure address only); the Play on TV
-list with TVs paired by code (PR #61) was taken out on 5 December 2026 at the
-owner's request. The setup agent,
-Emby and native TV apps stay parked, so don't treat retained TV option notes as
-active implementation requirements. Follow the delivery sequence at the top of ROADMAP.md.
+Playing on a TV is AirPlay (on an iPhone, its full-screen player), Google
+Cast from Chrome (`googleCast.ts`, on the secure address only), or Sparrow's
+own TV app on an Android TV, Google TV or Fire TV (`android-tv/`, current since
+15 December 2026 at the owner's request, for a parent's TV an iPhone can't
+cast to): the TV shows a code, a phone connects it once, and from then on Play
+on TV in any browser lists it and the phone is the remote (`screens.py`,
+`tv_app.py`; installed from a laptop on the TV's network with
+`/api/v1/tv/install.sh`). The setup agent, Emby and other native TV apps stay
+parked, so don't treat retained TV option notes as active implementation
+requirements. Follow the delivery sequence at the top of ROADMAP.md.
 
 The agentic reliability phase, [issue #3](https://github.com/sf-chris/sparrow/issues/3),
 closed on 26 November 2026. Its audit is [docs/AGENTIC_PLAN.md](docs/AGENTIC_PLAN.md);
@@ -328,6 +332,24 @@ Everything new lives in `backend/agents/`:
   kinds of copy). Computers → Playback copies (`universal_copies` in the
   config, `GET /admin/playback-copies`) turns the H.264 copies off: the
   next pass removes them (`playable_remove`) and makes none.
+- `screens.py`, `tv_app.py`, `apk_sign.py` — Sparrow's TV app (`android-tv/`:
+  Kotlin, Media3's player, no web view). The app connects out to the server
+  (`POST /api/v1/screen/start`, then a 25-second `GET /screen/wait` for
+  commands, `POST /screen/state` reports; its own long key, no sign-in), shows
+  a six-character code and a QR code for `/tv?code=`, and a signed-in phone
+  connects it (`POST /screens/pair`, 15-minute single-use codes, limited
+  tries). Play on TV lists the person's TVs (`GET /screens`); choosing one
+  makes a session in the codecs the TV reported and `POST /screens/{id}/play`
+  sends its cast links; pause, resume, seek, subtitle, mute and stop go to
+  `/control`. The TV's reports save the place (claiming progress like a cast
+  does) until the phone stops it. A foreground service keeps listening, and
+  the app opens itself when something is sent (the install script grants
+  that over adb). The server signs the app with its own key, made once in the
+  data folder (`apk_sign.py`, APK Signature Scheme v2), so the image carries it
+  unsigned (`/opt/sparrow/tv`, built by the Dockerfile's `tv-app` stage), and
+  the app updates itself from `/api/v1/tv/app`. `googleCast.ts` drives either
+  kind of TV through the same calls, so Watch's "Playing on" screen and the
+  mini player work for both; Account lists TVs and forgets them.
 - `content.py` — the household's shelf and what is stored for it. `GET
   /api/v1/shelf` lists what's coming (active requests in storage they can
   reach) and, for people who can request, kept titles no longer stored; the

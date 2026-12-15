@@ -23,7 +23,9 @@ import { type Caption } from "./SubtitleRepair";
 import { NATIVE_HLS, decodes } from "./decodes";
 import {
   castBrowser,
+  chooseScreen,
   chooseTv as castPicker,
+  loadScreens,
   muteTv,
   playOnTv,
   seekTv,
@@ -32,9 +34,11 @@ import {
   subtitleOnTv,
   toggleTv,
   tvPlace,
+  tvVideo,
   useCast,
   type TvPlayback,
 } from "./googleCast";
+import TvChoice from "./TvChoice";
 import { openSecurely, secureElsewhere } from "./secure";
 import { Logotype } from "./Brand";
 import { Dropdown } from "./Dropdown";
@@ -282,7 +286,10 @@ function Player({
       : tv;
   tvState.current = tvShown;
   // The top bar's Play on TV button: a TV to play on, or one playing.
-  const tvButton = tvs || tvShown !== "off" || secureTv || (cast.ready && !!cast.devices);
+  const tvButton =
+    tvs || tvShown !== "off" || secureTv || (cast.ready && !!cast.devices) || !!cast.screens.length;
+  // With TVs of the person's own (Sparrow's TV app), the button opens a list.
+  const [choosing, setChoosing] = useState(false);
   // On the TV, the clock, play state and sound are the TV's.
   const now = castMedia ? castMedia.time : time;
   const isPlaying = castMedia ? !castMedia.paused : playing;
@@ -772,7 +779,18 @@ function Player({
         void remote.cancelWatchAvailability(id).catch(() => {});
     };
   }, [source, cast.ready]);
-  function chooseTv() {
+  /** The other way to a TV in this browser, if any: Google Cast, AirPlay or
+   * the browser's own cast. */
+  const otherTv: { name: string; airplay: boolean } | null =
+    cast.ready || secureTv
+      ? { name: "Chromecast", airplay: false }
+      : AIRPLAY && tvs
+        ? { name: "AirPlay", airplay: true }
+        : tvs
+          ? { name: "Other TVs", airplay: false }
+          : null;
+  function otherTvs() {
+    setChoosing(false);
     if (cast.ready) {
       // Chrome's list of TVs; once one connects, the video goes to it.
       void castPicker().catch(() => {});
@@ -783,7 +801,15 @@ function Player({
     if (AIRPLAY) element?.webkitShowPlaybackTargetPicker?.();
     else void element?.remote?.prompt().catch(() => {});
   }
+  function chooseTv() {
+    if (cast.screens.length) {
+      void loadScreens();
+      return setChoosing((open) => !open);
+    }
+    otherTvs();
+  }
   useEffect(() => {
+    void loadScreens();
     void startCast().then((ready) => {
       if (!ready && wantsTvRef.current) {
         wantsTvRef.current = false;
@@ -847,7 +873,8 @@ function Player({
         audio_index: options.audio ?? choice.current.audio ?? active.current?.audio_index ?? undefined,
         position: at,
         avoid,
-        supported_video: ["h264"],
+        // What the TV plays as it is: every Chromecast H.264; a Sparrow TV says.
+        supported_video: tvVideo(),
       });
       if (created.mode !== "direct") await post(`/playback/${created.id}/prepare`);
       // Before it plays: the subtitle chosen here is found among these.
@@ -1069,9 +1096,13 @@ function Player({
         <div className="screen-status on-tv" role="status">
           <Tv size={40} strokeWidth={1.75} aria-hidden="true" />
           <p>
-            {tvShown === "on"
-              ? `Playing on ${onCast ? cast.device : "your TV"}`
-              : `Connecting to ${sending || cast.device || "your TV"}`}
+            {castMedia?.waiting === "away"
+              ? `Waiting for ${cast.device} to open Sparrow`
+              : castMedia?.waiting === "starting"
+                ? `Starting on ${cast.device}`
+                : tvShown === "on"
+                  ? `Playing on ${onCast ? cast.device : "your TV"}`
+                  : `Connecting to ${sending || cast.device || "your TV"}`}
           </p>
           {onCast && !!session?.subtitles.length && (
             // On the TV, in reach: what this screen chose shows there.
@@ -1117,6 +1148,23 @@ function Player({
           </button>
         </div>
       )}
+      {choosing && (
+        <TvChoice
+          screens={cast.screens}
+          current={cast.via === "sparrow" && tvShown !== "off" ? cast.device : ""}
+          other={otherTv}
+          onScreen={(target) => {
+            setChoosing(false);
+            chooseScreen(target);
+          }}
+          onOther={otherTvs}
+          onConnect={() => {
+            setChoosing(false);
+            navigate(`/tv?back=${encodeURIComponent(location.pathname)}`);
+          }}
+          onClose={() => setChoosing(false)}
+        />
+      )}
       {offerSecure && (
         <div className="theatre-offer" role="dialog" aria-labelledby="tv-offer-title">
           <h2 id="tv-offer-title">Play on your TV</h2>
@@ -1160,7 +1208,8 @@ function Player({
             aria-label={
               tvShown === "on" ? "On your TV. Choose where to play" : undefined
             }
-            aria-haspopup={secureTv ? "dialog" : undefined}
+            aria-haspopup={secureTv || cast.screens.length ? "dialog" : undefined}
+            aria-expanded={cast.screens.length ? choosing : undefined}
             onClick={chooseTv}
           >
             {AIRPLAY ? (

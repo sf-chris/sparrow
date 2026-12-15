@@ -4,6 +4,15 @@ All notable changes to Sparrow are documented here.
 
 ## Unreleased — the household guide and product foundation
 
+- Sparrow has a TV app for Android TV, Google TV and Fire TV, for a TV an
+  iPhone can't cast to (a parent's, say). A laptop on the TV's Wi-Fi installs
+  it with one command (Connect a TV shows it). The TV shows a code; a phone
+  enters it once (or scans the TV's QR code), and from then on Play on TV in
+  any browser lists that TV, wherever the phone is. The phone is the remote:
+  pause, skip, subtitles, Play here. The TV fetches the video from this
+  server itself, saves its place as it plays, opens Sparrow by itself when
+  something is sent, and updates itself. Account lists connected TVs.
+
 - Find is instant and forgives typos. Titles appear from the first letter and
   change with every keystroke; "gladiater", "brekaing bad" and "spiderman"
   find what was meant, and "the" lists the best-known titles. The rest of the
