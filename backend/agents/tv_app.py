@@ -162,8 +162,8 @@ curl -fsSL -o "$APK" "$SERVER/api/v1/tv/sparrow-tv.apk"
 say "Installing it on the TV..."
 if ! out="$("$ADB" -s "$SERIAL" install -r "$APK" 2>&1)"; then
   case "$out" in
-    *UPDATE_INCOMPATIBLE*|*signatures*)
-      say "A Sparrow TV app from another server is on this TV; replacing it."
+    *UPDATE_INCOMPATIBLE*|*signatures*|*VERSION_DOWNGRADE*)
+      say "Replacing the Sparrow TV app already on this TV."
       "$ADB" -s "$SERIAL" uninstall "$PACKAGE" >/dev/null 2>&1 || true
       "$ADB" -s "$SERIAL" install "$APK" ;;
     *) say "$out"; exit 1 ;;
