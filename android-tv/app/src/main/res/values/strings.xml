@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sparrow</string>
+    <string name="connect_title">Connect this TV</string>
+    <string name="connect_line">Scan with your phone, or enter the code in Sparrow on your phone.</string>
+    <string name="ready_title">Ready</string>
+    <string name="ready_line">Choose something on your phone and press Play on TV.</string>
+    <string name="setup_title">Sparrow’s address</string>
+    <string name="setup_line">The address you open Sparrow at on your phone.</string>
+    <string name="setup_button">Connect</string>
+    <string name="setup_bad">That doesn’t look like an address.</string>
+    <string name="starting">Connecting to Sparrow…</string>
+    <string name="offline">Can’t reach Sparrow. Trying again…</string>
+    <string name="failed">Couldn’t play this.</string>
+    <string name="paused">Paused</string>
+    <string name="listening">Ready for your phone</string>
+</resources>

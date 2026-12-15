@@ -20,6 +20,7 @@ import { RequestDetail } from "./product/Request";
 import { Following } from "./product/CollectionCare";
 import Preferences from "./product/Preferences";
 import Security from "./product/Security";
+import TvConnect from "./product/TvConnect";
 import SparrowConnect from "./product/SparrowConnect";
 import Logs from "./product/Logs";
 import Storage from "./product/Storage";
@@ -212,6 +213,7 @@ export default function App() {
               <Route path="/discover" element={<ToHome />} />
               <Route path="/for-you/:themeId" element={<ThemePage />} />
               <Route path="/your-list" element={<ToYours />} />
+              <Route path="/tv" element={<TvConnect />} />
               <Route
                 path="/settings"
                 element={<Preferences user={user} onChanged={auth.refresh} />}

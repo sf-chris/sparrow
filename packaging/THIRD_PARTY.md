@@ -17,6 +17,10 @@ licences and notices continue to apply; Sparrow does not claim ownership of them
   The Windows installer includes the pinned Microsoft installer for the native
   speech-processing runtime. https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
 - HLS.js: BSD-2-Clause. https://github.com/video-dev/hls.js
+- Sparrow's TV app (`/opt/sparrow/tv`, `android-tv/`): AndroidX Media3 1.9.4
+  (Apache-2.0, https://github.com/androidx/media), ZXing core 3.5.3 (Apache-2.0,
+  https://github.com/zxing/zxing) and the Archivo typeface (SIL Open Font
+  Licence 1.1, its text in the app's `assets/fonts`).
 - Transmission 3.00 (container image only): GPL-2.0-or-later or GPL-3.0, the
   Debian bookworm `transmission-daemon` package, run as a separate program when
   the owner asks Sparrow to set up downloads. Its copyright notice is at

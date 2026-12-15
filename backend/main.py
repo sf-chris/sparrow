@@ -1410,6 +1410,12 @@ install_curation(app, accounts, lambda: agent_service)
 subtitles = install_subtitles(app, accounts, nodes, catalogue, lambda: agent_service)
 from .agents.playback import install_playback
 playback = install_playback(app, storage, accounts, nodes, catalogue)
+from .agents.screens import install_screens
+# TVs with Sparrow's TV app, connected by code, that play what a phone sends.
+install_screens(app, accounts, catalogue, playback)
+from .agents.tv_app import install_tv_app
+# The TV app itself and the laptop script that installs it.
+install_tv_app(app, storage)
 from .agents.playable import PlayableCopies
 # Browser-ready copies beside the library (SPARROW_PLAYABLE_COPIES=off to stop),
 # and H.264 copies while Computers → Playback copies is on.

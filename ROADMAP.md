@@ -121,7 +121,10 @@ persistent state and packaging change, rather than waiting until stage 7.
 then Chromecast) and opt-in Sparrow Connect for HTTPS addresses, issue #38. Homes
 that can't open a port (relay, peer-to-peer) follow later, issue #37.
 
-**Parked:** Emby integration, native TV apps and the setup/deployment agent. Retain the
+**Current (2026-12-15):** Sparrow's TV app for Android TV, Google TV and Fire TV
+(`android-tv/`), connected by code and sent to from any phone browser.
+
+**Parked:** Emby integration, other native TV apps and the setup/deployment agent. Retain the
 TV option notes in the product plan, but do not investigate or implement them
 as dependencies of this sequence. Normal guided setup remains core. Source
 expansion, music, native phone apps and an operated relay service remain later
