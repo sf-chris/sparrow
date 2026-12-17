@@ -934,6 +934,21 @@ function Player({
     const target = tvOffer.current.length ? subtitleFor(tvOffer.current) : subtitle;
     if (target !== castMedia?.subtitle) subtitleOnTv(target);
   }, [subtitle, onCast]);
+  // One changed on the TV itself (its own Captions button) is chosen here too,
+  // so it isn't sent back.
+  useEffect(() => {
+    if (!onCast || !castMedia) return;
+    const shown = castMedia.subtitle;
+    const here = tvOffer.current.length ? subtitleFor(tvOffer.current) : subtitle;
+    if (shown === here) return;
+    if (shown === -1) return pickSubtitle(-1);
+    const offered = tvOffer.current.find((t) => t.index === shown);
+    const same =
+      session?.subtitles.find(
+        (t) => t.index === shown && (!offered || t.language === offered.language),
+      ) ?? (offered && session?.subtitles.find((t) => t.language === offered.language));
+    if (same) pickSubtitle(same.index);
+  }, [castMedia?.subtitle, onCast]);
   // Back from the TV (Play here, or it went): carry on here from its place.
   const wasOnCast = useRef(false);
   const playHereNext = useRef(false);

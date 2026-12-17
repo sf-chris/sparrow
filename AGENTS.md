@@ -283,7 +283,10 @@ Everything new lives in `backend/agents/`:
   kept). Copies carry no subtitles: Sparrow sends its own, and a TV playing a
   copy showed one the file marked "default" whatever the viewer chose. On the
   TV, the "Playing on" screen has the subtitle choice in reach, and
-  `googleCast.ts` puts right a subtitle the TV turns on by itself. Leaving
+  `googleCast.ts` puts right a TV that hasn't shown what it was just asked
+  (within 10 s); after that, a change made on the TV itself (its own
+  Captions button) is the viewer's choice and the page follows it, and a
+  page that rejoins reads the TV's subtitle, not the one it was sent. Leaving
   Watch while the TV plays keeps it playing: `TvMini.tsx` (in the shell) shows
   it in the corner on every other page (back to it, play/pause, stop on the
   TV, hide), and a page loaded meanwhile joins the TV (`resumeCast`, flagged

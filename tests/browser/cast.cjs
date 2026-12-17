@@ -33,9 +33,33 @@ const SENDER = `(() => {
   const cast = (value) => { castState = value; emit(on.context, "caststatechanged", { castState: value }); };
   const media = { playerState: "IDLE", idleReason: null, media: null, listeners: [], activeTrackIds: [],
     addUpdateListener(f) { this.listeners.push(f); },
-    editTracksInfo(request, ok) { tv.tracks.push(request.activeTrackIds); media.activeTrackIds = request.activeTrackIds; ok(); } };
-  // The TV turning a subtitle on of its own accord (one marked to show).
-  tv.ownTracks = (ids) => { media.activeTrackIds = ids; media.listeners.forEach((f) => f(true)); };
+    editTracksInfo(request, ok) {
+      tv.tracks.push(request.activeTrackIds);
+      ok();
+      // A TV that hasn't taken it yet (tv.slow): it shows what it did.
+      if (tv.slow) return void (tv.slow -= 1);
+      media.activeTrackIds = request.activeTrackIds;
+      setTimeout(tv.status, 0);
+    } };
+  // The TV's status, sent as anything changes there.
+  tv.status = () => media.listeners.forEach((f) => f(true));
+  // The TV showing a subtitle (or none) of its own accord, or from its own
+  // Captions button.
+  tv.ownTracks = (ids) => { media.activeTrackIds = ids; tv.status(); };
+  // The connection lost and found again while the TV plays on, as a reload
+  // or a computer waking from sleep finds it.
+  tv.drop = () => {
+    session = null;
+    player.isConnected = false;
+    emit(on.context, "sessionstatechanged", { sessionState: "SESSION_ENDED" });
+    cast("NOT_CONNECTED");
+  };
+  tv.rejoin = () => {
+    session = connect();
+    player.isConnected = true;
+    emit(on.context, "sessionstatechanged", { sessionState: "SESSION_RESUMED" });
+    cast("CONNECTED");
+  };
   const connect = () => ({
     getCastDevice: () => ({ friendlyName: "Living Room TV" }),
     getMediaSession: () => (media.media ? media : null),
@@ -45,7 +69,8 @@ const SENDER = `(() => {
         tv.refuse = null;
         return Promise.reject("load_media_failed");
       }
-      media.media = request.media;
+      // The TV's own copy: what it was sent, as it was then.
+      media.media = JSON.parse(JSON.stringify(request.media));
       media.activeTrackIds = request.activeTrackIds || [];
       media.playerState = request.autoplay ? "PLAYING" : "PAUSED";
       Object.assign(player, { isMediaLoaded: true, currentTime: request.currentTime, duration: request.media.duration, isPaused: !request.autoplay, playerState: media.playerState });
@@ -286,14 +311,37 @@ async function signIn(page, origin) {
       fail(`At ${width}px the subtitle choice is wider than its value: ${boxes.control.width}px`);
     if (boxes.control.right > width || boxes.control.x < 0) fail(`At ${width}px the subtitle choice overflows`);
   };
+  const saysOnTv = async (label, says = true) => {
+    const right = async () => ((await onTvSubtitles.getAttribute("aria-label")) === label) === says;
+    for (let i = 0; i < 40 && !(await right()); i++) await page.waitForTimeout(100);
+    if (!(await right()))
+      fail(`The TV screen's choice says "${await onTvSubtitles.getAttribute("aria-label")}"${says ? `, not "${label}"` : ""}`);
+  };
+  const tracksSent = () => page.evaluate(() => window.__tv.tracks.length);
   await chooseOnTv("Off");
   await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[]");
   if ((await onTvSubtitles.getAttribute("aria-label")) !== "Subtitles: Off") fail("The TV screen's choice doesn't say Off");
   await centred(1280);
-  // A TV that turns one on by itself is put right.
-  const sent = await page.evaluate(() => window.__tv.tracks.length);
+  // Changed on the TV itself (its own Captions button): this page follows,
+  // and sends nothing back.
+  let sent = await tracksSent();
   await page.evaluate(() => window.__tv.ownTracks([1]));
-  await page.waitForFunction((n) => window.__tv.tracks.length > n && JSON.stringify(window.__tv.tracks.at(-1)) === "[]", sent);
+  await saysOnTv("Subtitles: Off", false);
+  await page.evaluate(() => window.__tv.ownTracks([]));
+  await saysOnTv("Subtitles: Off");
+  await page.waitForTimeout(500);
+  if ((await tracksSent()) !== sent)
+    fail("A subtitle changed on the TV was sent back: " + JSON.stringify(await page.evaluate((n) => window.__tv.tracks.slice(n), sent)));
+  // One the TV turns on by itself as it takes a choice is put right.
+  await onTvSubtitles.click();
+  await page.getByRole("listbox").getByRole("option").nth(1).click();
+  await page.waitForFunction(() => JSON.stringify(window.__tv.tracks.at(-1)) === "[1]");
+  sent = await tracksSent();
+  await page.evaluate(() => (window.__tv.slow = 1));
+  await chooseOnTv("Off");
+  await page.evaluate(() => window.__tv.ownTracks([1]));
+  await page.waitForFunction((n) => window.__tv.tracks.length > n + 1 && JSON.stringify(window.__tv.tracks.at(-1)) === "[]", sent);
+  await saysOnTv("Subtitles: Off");
   // The panel agrees, and a subtitle chosen there shows again.
   await page.getByRole("button", { name: "Audio and subtitles", exact: true }).click();
   if (!(await page.getByRole("group", { name: "Subtitles", exact: true }).getByRole("radio").nth(0).isChecked())) fail("The panel didn't show subtitles off");
@@ -327,6 +375,26 @@ async function signIn(page, origin) {
   await page.keyboard.press("Escape");
   await page.getByRole("listbox").waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1280, height: 800 });
+
+  // ── Lost and found again: the TV's subtitle, not the one it was sent with
+  await page.evaluate(() => window.__tv.ownTracks([]));
+  await saysOnTv("Subtitles: Off");
+  sent = await tracksSent();
+  const loadsBefore = await page.evaluate(() => window.__tv.loads.length);
+  const openedBefore = started.length;
+  await page.evaluate(() => window.__tv.drop());
+  await page.getByText("Playing on Living Room TV", { exact: true }).waitFor({ state: "detached" });
+  for (let i = 0; i < 50 && started.length === openedBefore; i++) await page.waitForTimeout(100);
+  await page.evaluate(() => window.__tv.rejoin());
+  await page.getByText("Playing on Living Room TV", { exact: true }).waitFor();
+  // Straight away, before the TV next says anything.
+  await saysOnTv("Subtitles: Off");
+  await page.evaluate(() => window.__tv.status());
+  await page.waitForTimeout(500);
+  if ((await tracksSent()) !== sent)
+    fail("Rejoining turned the TV's subtitles back on: " + JSON.stringify(await page.evaluate((n) => window.__tv.tracks.slice(n), sent)));
+  if ((await page.evaluate(() => window.__tv.loads.length)) !== loadsBefore) fail("Rejoining sent it to the TV again");
+  await saysOnTv("Subtitles: Off");
 
   // ── Browse while it plays: the mini player ──────────────────────────────
   const sentBefore = await page.evaluate(() => window.__tv.loads.length);
