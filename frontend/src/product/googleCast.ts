@@ -159,8 +159,12 @@ let playing: {
 } | null = null;
 let ended = false;
 let failed = false;
-// Subtitle corrections sent to the TV since the last choice (see watch).
+// The subtitle this page last asked the TV for (its track ids), until the TV
+// shows it, and the corrections sent since (see watch).
+let asked: { ids: number[]; at: number } | null = null;
 let corrections = 0;
+// How long a TV has to show what was asked before a difference is its own.
+const SETTLE_MS = 10000;
 let saved = 0;
 // The TV's last place: the remote player forgets it as the TV goes.
 let place = 0;
@@ -287,35 +291,54 @@ function sessionChanged(event: { sessionState: string }) {
   }
 }
 
-/** What the TV plays, if this app put it there (after a reload). */
+/** What the TV plays, if this app put it there (after a reload). The
+ * subtitle is the one the TV shows now: customData says only what was
+ * chosen when it was sent. */
 function adopt() {
   const media = context.getCurrentSession()?.getMediaSession();
   const mine = media?.media?.customData?.sparrow;
   if (!mine || playing?.session === mine.session) return;
-  playing = { title: "", detail: "", poster: null, ...mine, subtitle: mine.subtitle ?? -1 };
+  playing = { title: "", detail: "", poster: null, ...mine, subtitle: -1 };
+  if (playing) playing.subtitle = shownOnTv(media);
   ended = failed = false;
+  asked = null;
   corrections = 0;
   watch(media);
   publish();
 }
 
-/** A media session's end: finished, or the TV couldn't play it. And the
- * subtitle chosen here, kept on the TV: one it turns on by itself (a TV can
- * pick a track of its own accord) is put right, a few times at most. */
+/** The subtitle the TV shows (an index of the session's), or -1. */
+function shownOnTv(media: any) {
+  const count = playing?.subtitles.length ?? 0;
+  const id = (media?.activeTrackIds || []).find((id: number) => id >= 1 && id <= count);
+  return id && playing ? playing.subtitles[id - 1] : -1;
+}
+
+/** A media session's end: finished, or the TV couldn't play it. And its
+ * subtitle: what this page asked for is put right if the TV doesn't show it
+ * (a TV can pick a track of its own accord as it loads), a few times at most.
+ * A change made on the TV itself (its own Captions button, or another phone)
+ * is the viewer's choice, and this page follows it. */
 function watch(media: any) {
   media?.addUpdateListener?.(() => {
-    if (playing && media.playerState !== "IDLE" && corrections < 3) {
-      const want = trackIds(playing.subtitle);
-      const ours = (media.activeTrackIds || []).filter(
-        (id: number) => id >= 1 && id <= (playing?.subtitles.length ?? 0),
-      );
-      if (ours.join() !== want.join()) {
+    const sent = media.media?.customData?.sparrow?.session;
+    if (playing && media.playerState !== "IDLE" && (!sent || sent === playing.session)) {
+      const shown = shownOnTv(media);
+      const ids = trackIds(shown);
+      if (asked && ids.join() === asked.ids.join()) asked = null;
+      else if (asked && Date.now() - asked.at < SETTLE_MS && corrections < 3) {
         corrections += 1;
         media.editTracksInfo(
-          new window.chrome.cast.media.EditTracksInfoRequest(want),
+          new window.chrome.cast.media.EditTracksInfoRequest(asked.ids),
           () => {},
           () => {},
         );
+      } else {
+        asked = null;
+        if (shown !== playing.subtitle) {
+          playing.subtitle = shown;
+          publish();
+        }
       }
     }
     if (media.playerState !== "IDLE" || !playing) return;
@@ -522,6 +545,7 @@ export async function playOnTv(
   localStorage.setItem(ON_TV, "1");
   place = playback.position;
   ended = failed = false;
+  asked = { ids: request.activeTrackIds, at: Date.now() };
   corrections = 0;
   watch(session.getMediaSession());
   publish();
@@ -553,7 +577,7 @@ function trackIds(index: number) {
   return index === -1 || !id ? [] : [id];
 }
 /** Show a subtitle of the session's on the TV, or none (-1). It counts as
- * chosen at once, so the watcher keeps the TV to it. */
+ * chosen at once, and the watcher sees that the TV shows it. */
 export function subtitleOnTv(index: number) {
   if (state.via === "sparrow") {
     if (!playing) return;
@@ -566,12 +590,15 @@ export function subtitleOnTv(index: number) {
   const ids = trackIds(index);
   const before = playing.subtitle;
   playing.subtitle = ids.length ? index : -1;
+  asked = { ids, at: Date.now() };
   corrections = 0;
   publish();
   media.editTracksInfo(
     new window.chrome.cast.media.EditTracksInfoRequest(ids),
     () => {},
     () => {
+      // Refused: the TV still shows what it did, and so does this page.
+      asked = null;
       if (playing) playing.subtitle = before;
       publish();
     },
